@@ -61,11 +61,13 @@ the request fail with 409 instead of overwriting someone else's edit.
 
 `server/http.js` serves the API, server-sent events (`change` after any vault change) and the web
 UI, on loopback only. It refuses other `Host` headers (DNS rebinding) and requires an `x-tro`
-header on writes, which a web page can't send to it.
+header on writes, which a web page can't send to it. The app starts it with a secret of its own
+(`TRO_SECRET`), which every request then has to bring as the `tro` cookie, so other programs and other
+users of the Mac don't get at the vault through the port.
 
 `server/suggest.js` finds similar tasks with an embedding model: by default multilingual-e5-small
-in the gateway itself (`server/local-model.js`, transformers.js, weights from Hugging Face on first
-use), or EmbeddingGemma, or one in Ollama. The settings (`server/settings.js`, kept per Mac in
+in the gateway itself (`server/local-model.js`, transformers.js, weights from the app bundle, or from Hugging
+Face on first use without the app), or EmbeddingGemma, or one in Ollama. The settings (`server/settings.js`, kept per Mac in
 `~/Library/Application Support/TRO/settings.json`) pick the model and the bar each kind of label has
 to clear. Vectors are kept per model in `~/Library/Caches/TRO/`; the nearest neighbours vote on the
 labels, and only if `TRO_CHAT_MODEL` names one, a chat model in Ollama picks them, held to a JSON
@@ -73,6 +75,16 @@ schema of the labels in use. While a model downloads, a question gets no suggest
 that says how far it is. It takes one question at a time and remembers answers per task line and
 settings. Being behind the API, suggestions reach every surface, a relayed one too, while the
 models stay on the Mac.
+
+`mac/build.sh` makes the app in two editions from the same sources; `STORE` (Swift) and `--store` (gateway)
+leave out what the App Store edition doesn't have. Both carry Node, the gateway, the packages it loads
+and the embedding model. transformers.js imports sharp for images; `mac/sharp` stands in for it, so its
+libraries don't ship.
+
+The App Store edition is sandboxed. The vault is kept as a security-scoped bookmark (`VaultFolder`). The
+gateway and `tro-reminders` inherit the app's sandbox, and with it the vault, but only if the app
+started access before it started them; that is why a new vault restarts the gateway. Mail, Safari and
+Chrome are named in a temporary exception for Apple events (`mac/entitlements/store.plist`).
 
 `mac/main.swift` is a non-activating floating panel with a web view, the same kind of window as
 Spotlight. It takes the keyboard without taking focus from the app you were in, and collapses a

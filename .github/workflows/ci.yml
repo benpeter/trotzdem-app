@@ -1,0 +1,27 @@
+name: CI
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_call:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: npm ci --ignore-scripts
+      - run: npm test
+      # Both editions, signed ad hoc, each run once with a vault of its own. Building them type-checks the Swift.
+      - name: Full edition
+        run: mac/build.sh full && APP=mac/build/full/Trotzdem.app npm run test:app
+        env: &apart
+          TROTZDEM_ID: com.benpeter.trotzdem.ci
+          TROTZDEM_DATA: Trotzdem CI
+      - name: App Store edition
+        run: mac/build.sh store && APP=mac/build/store/Trotzdem.app npm run test:app
+        env: *apart

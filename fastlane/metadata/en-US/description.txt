@@ -1,0 +1,14 @@
+Trotzdem shows the task you're working on in a small window that floats above everything else. Press a shortcut and it opens into your whole list: today's top 3, what is overdue, what you're waiting for.
+
+Your tasks are lines in the Markdown files of your Obsidian vault, in the format of the Tasks plugin. Trotzdem reads and changes those lines. They stay in your files.
+
+• Everything by keyboard: done, tier, due date, snooze, area, project, tags, search, undo.
+• ⌥⌘[ adds a task from any app. ⌥⌘] makes one from the mail selected in Mail or the page open in Safari or Chrome, with a link back to it.
+• A list in Reminders can empty itself into your inbox, for what you tell Siri.
+• Suggestions for area, project and tags, learned from your own tasks on your Mac.
+• Daily, weekly and monthly reviews.
+• Privacy at a keystroke: ⌥⌘P hides the window and the task in the menu bar.
+
+Trotzdem collects nothing. It works on any folder of Markdown files; Obsidian and its Tasks plugin don't have to be running.
+
+It is free and open source (GPL-3.0). For Macs with Apple silicon.

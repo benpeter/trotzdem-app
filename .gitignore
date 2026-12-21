@@ -1,3 +1,6 @@
 node_modules/
 mac/build/
 .DS_Store
+fastlane/report.xml
+fastlane/Preview.html
+fastlane/README.md

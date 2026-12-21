@@ -1,0 +1,84 @@
+# A tag vX.Y.Z publishes both editions: the download on GitHub, and the App Store edition to App Review,
+# released once Apple approves. A tag with a suffix (vX.Y.Z-rc1) is a rehearsal: a draft release, and
+# Apple's check of the store package without an upload.
+name: Release
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+', 'v[0-9]+.[0-9]+.[0-9]+-*']
+permissions:
+  contents: read
+concurrency: release
+env:
+  BUILD: ${{ github.run_number }}.${{ github.run_attempt }}
+jobs:
+  test:
+    uses: ./.github/workflows/ci.yml
+
+  download:
+    needs: test
+    runs-on: macos-26
+    timeout-minutes: 60
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: npm ci --ignore-scripts
+      - name: Certificate and API key
+        run: mac/ci-keys.sh DEVELOPER_ID_P12
+        env:
+          DEVELOPER_ID_P12: ${{ secrets.DEVELOPER_ID_P12 }}
+          P12_PASSWORD: ${{ secrets.P12_PASSWORD }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      - name: Build, notarise, staple
+        run: mac/package.sh full
+        env:
+          SIGN: Developer ID Application
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      - name: Release
+        run: |
+          case "$GITHUB_REF_NAME" in *-*) kind=(--draft --prerelease) ;; *) kind=() ;; esac
+          gh release create "$GITHUB_REF_NAME" mac/build/Trotzdem.zip --verify-tag --generate-notes ${kind[@]+"${kind[@]}"}
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - if: always()
+        run: mac/ci-keys.sh --remove
+
+  store:
+    needs: test
+    runs-on: macos-26
+    timeout-minutes: 120
+    environment: release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: npm ci --ignore-scripts
+      - name: Certificates, profile and API key
+        run: mac/ci-keys.sh APPLE_DISTRIBUTION_P12 MAC_INSTALLER_P12
+        env:
+          APPLE_DISTRIBUTION_P12: ${{ secrets.APPLE_DISTRIBUTION_P12 }}
+          MAC_INSTALLER_P12: ${{ secrets.MAC_INSTALLER_P12 }}
+          P12_PASSWORD: ${{ secrets.P12_PASSWORD }}
+          APPLE_STORE_PROFILE: ${{ secrets.APPLE_STORE_PROFILE }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      - name: Build and let Apple check
+        run: mac/package.sh store
+        env:
+          SIGN: Apple Distribution
+          INSTALLER: 3rd Party Mac Developer Installer
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      - name: Upload and submit, to be released on approval
+        if: ${{ !contains(github.ref_name, '-') }}
+        run: mac/submit.sh
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      - if: always()
+        run: mac/ci-keys.sh --remove

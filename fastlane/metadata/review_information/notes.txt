@@ -1,0 +1,14 @@
+HOW TO TRY IT
+No account is needed. On first start, click "Choose the folder…" and make a new, empty folder. Press n, type "Call the plumber #now" and press Return. Press ? for all keys. Esc shrinks the window to the small floating one; Control-Option-T brings it back.
+
+WHAT RUNS INSIDE
+The window shows a web page that a local server in the app bundle serves on 127.0.0.1, to this app only (each start makes a new secret). The server runs in the bundled Node.js, the official build for macOS (nodejs.org, version 24.22.1) signed again with our certificate. It runs only the JavaScript in the bundle. The app downloads no code and no models; the model for suggestions (multilingual-e5-small) is in the bundle.
+
+TEMPORARY EXCEPTION FOR APPLE EVENTS (com.apple.mail, com.apple.Safari, com.google.Chrome)
+When the user presses Option-Command-] in one of these apps, Trotzdem reads the subject and id of the selected message, or the address and title of the front tab, and makes a task that links to it. It reads nothing else, sends no other commands, and only on that keystroke. Mail, Safari and Chrome offer no scripting access group for this. To try it: select a message in Mail, press Option-Command-], and allow the request of macOS; a notification confirms the new task.
+
+REMINDERS
+Off by default. In Settings (Command-comma) the user can pick one list of Reminders whose items move into the inbox and are then completed or deleted in Reminders.
+
+SOURCE CODE
+https://github.com/benpeter/trotzdem-app

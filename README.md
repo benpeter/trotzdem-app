@@ -16,20 +16,27 @@ right away); until then other windows can cover it. Back within 30 seconds of it
 say); after that it opens on the focus list. The floater can be moved and resized; it remembers its size, position and screen, and
 the full view remembers its size, or the place the Window menu gave it (below).
 
-## Run it
+## Install it
 
-It needs Node 22 or later and Xcode (for `swiftc`). The npm dependencies are transformers.js, for
-the suggestions, and rrule, for repeating tasks (below).
+There are two editions, both free. They need macOS 14 on Apple silicon and nothing else: Node, the
+suggestion model and the server are in the app.
 
-```sh
-npm install
-mac/build.sh            # builds mac/build/Trotzdem.app for ~/vault on port 47821
-open mac/build/Trotzdem.app
-```
+| | Download | Mac App Store |
+| --- | --- | --- |
+| `⌥⌘]` (below) | Mail, Safari, Chrome and Slack | Mail, Safari and Chrome |
+| Models for suggestions | multilingual-e5-small, EmbeddingGemma, Ollama | multilingual-e5-small |
+| Runs | with your rights | in the macOS sandbox, with access to the vault you choose |
 
-The app starts the gateway (`node server/main.js`) through a login shell if nothing answers on the
-port, restarts it if it exits, and stops it on quit. Its log is `~/Library/Logs/TRO/gateway.log`.
-`TRO_VAULT` and `TRO_PORT` change the vault and port at build time. The settings (`⌘,`) change
+On first start, choose your vault, or a new folder to start with. Settings (`⌘,`) › Vault changes it
+later, as does dropping a folder on the app. If tasks belong to an area by the folder they are in, say so
+under Areas by folder, like `Areas/Home = home, Areas/Work = work`.
+
+The app starts its gateway, restarts it if it exits, and stops it on quit. The gateway listens on
+127.0.0.1, on a free port if its own is taken, and answers only the app that started it: each start makes a new secret. The
+log is `~/Library/Logs/TRO/gateway.log`, in the App Store edition
+`~/Library/Containers/com.benpeter.trotzdem/Data/Library/Logs/Trotzdem/gateway.log`.
+
+The settings also change
 the shortcuts that work from any app: select one, `⏎`, press the new one; `⌫` puts the default back.
 Each needs `⌘`, `⌥` or `⌃` with a letter, digit or sign. A shortcut another app already has is
 marked taken.
@@ -39,8 +46,8 @@ text on the clipboard (its lines joined into one) and selected, so typing replac
 it.
 
 `⌥⌘]` in Mail makes an inbox task of the selected message: its subject, linking to it, and a
-notification says so. The first time, macOS asks whether Trotzdem may control Mail. In Slack it does the
-same for the message you point at or the thread you have open, with a title a small model writes
+notification says so. The first time, macOS asks whether Trotzdem may control Mail. In Slack (not in the
+App Store edition) it does the same for the message you point at or the thread you have open, with a title a small model writes
 (below); the first time, macOS asks to allow Trotzdem under Accessibility. In Chrome or Safari it takes
 the page in the front tab: its title, linking to it. The first time, macOS asks whether Trotzdem may
 control the browser.
@@ -60,13 +67,6 @@ the floater back.
 
 How much the floater's background covers what is behind it is `--floater-tint` in `web/app.css`
 (55%; 0% is fully see-through). A reload (`⌘R` in the full view) applies a change.
-
-Without the Mac app, run the gateway and open `http://127.0.0.1:47821/` in a browser
-(`?mode=floater` shows the floater layout):
-
-```sh
-npm start -- --vault ~/vault
-```
 
 ## The list
 
@@ -244,7 +244,7 @@ Reminders, because completing one makes the next.
 
 The Mac app's `tro-reminders` helper talks to Reminders. macOS ties the permission to the app's
 signature; an ad-hoc build is a new app to it, so after a rebuild it asks again. Build with
-`TRO_SIGN_IDENTITY="Apple Development: …" mac/build.sh` to keep the permission across builds.
+`SIGN="Apple Development: …"` to keep the permission across builds.
 
 ## Reviews
 
@@ -275,9 +275,9 @@ It works like this, all on this Mac:
    weight for an area, tags and waiting for, 30% for a project. Only areas, projects and tags that
    open tasks use count.
 
-The model runs in the gateway, with transformers.js. On first use it comes from Hugging Face into
-`~/Library/Caches/TRO/models`; until it is there, the line under the task says how far the download
-is. Nothing else has to be installed.
+The model runs in the gateway, with transformers.js. multilingual-e5-small is in the app. Another model comes
+from Hugging Face into `~/Library/Caches/TRO/models` when you pick it; until it is there, the line under
+the task says how far the download is.
 
 `⌘,` holds the settings: suggestions on or off, the model, and the bar of each kind (`←` `→` in 5%
 steps; lower offers more, and more wrong ones). The model and the bars are kept in
@@ -286,7 +286,7 @@ tasks made before it as examples (2026-12-16, every bar at 50%):
 
 | Model | Download | Per task | Area | Project | Waiting for |
 | --- | --- | --- | --- | --- | --- |
-| multilingual-e5-small (default) | 145 MB | 2 ms | 138 right, 5 wrong | 32, 1 | 14, 5 |
+| multilingual-e5-small (default) | in the app | 2 ms | 138 right, 5 wrong | 32, 1 | 14, 5 |
 | EmbeddingGemma 300M | 326 MB | 34 ms | 139, 6 | 37, 2 | 11, 3 |
 | Qwen3 Embedding 0.6B in Ollama | Ollama | 14 ms | 136, 8 | 31, 3 | 2, 2 |
 
@@ -297,8 +297,8 @@ multilingual-e5-small a project bar of 30% finds 47 projects with 4 wrong, and a
 after.
 
 The Ollama choice needs `ollama pull qwen3-embedding:0.6b` (about 0.7 GB in Ollama; it loads on the
-first question and goes after 30 idle minutes). `TRO_EMBED_MODEL` and `OLLAMA_HOST` change its
-model and address when the gateway starts.
+first question and goes after 30 idle minutes). In a gateway started from a terminal, `TRO_EMBED_MODEL` and
+`OLLAMA_HOST` change its model and address.
 
 `TRO_CHAT_MODEL` adds a chat model that picks the labels from the eight instead, held to a JSON
 schema of the labels in use; a pick other than the area stays only when the similar tasks back it
@@ -346,8 +346,35 @@ emoji fields.
 
 [docs/architecture.md](docs/architecture.md) explains how Slack and iOS fit in later.
 
-## Tests
+## Build it
+
+It needs Node 22 or later and Xcode.
 
 ```sh
+npm ci
 npm test
+mac/build.sh full        # mac/build/full/Trotzdem.app
+mac/build.sh store       # mac/build/store/Trotzdem.app
 ```
+
+`mac/build.sh` names the variables for signing, and for a build that runs next to a Trotzdem you use. This
+builds one and runs it once, hidden, with a vault of its own:
+
+```sh
+export TROTZDEM_ID=com.example.trotzdem TROTZDEM_PORT=47900 TROTZDEM_DATA="Trotzdem Test" TROTZDEM_SCHEME=trotest
+mac/build.sh store && APP=mac/build/store/Trotzdem.app npm run test:app
+```
+
+To work on the gateway or the UI, run it without the app and open `http://127.0.0.1:47821/` in a browser
+(`?mode=floater` shows the floater layout). There the suggestion model is downloaded on first use.
+
+```sh
+npm start -- --vault ~/vault
+```
+
+[docs/release.md](docs/release.md) says how a version is published.
+
+## Licence
+
+[GPL-3.0](LICENSE), © 2026 Benjamin Peter. The licences of what ships in the app are in it (Trotzdem ›
+Licences). [CONTRIBUTING.md](CONTRIBUTING.md) has what a contribution needs.
