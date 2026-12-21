@@ -11,13 +11,29 @@ export function statusTypesFromSettings(statusSettings) {
   return types.size ? types : DEFAULT_STATUS_TYPES;
 }
 
-// Area of a task file, from the folder (TRO process ceremony: file-path inference).
-const AREA_DIRS = [
-  ['Areas/Home/', 'home'], ['Areas/Music/', 'music'], ['Areas/Volunteering/', 'club'],
-  ['Areas/Work/Bakery/', 'bakery'], ['Areas/Work/Acme/', 'acme'], ['Areas/Books/', 'books'],
-];
+// Area of a task file, from its folder: folders maps them ({ 'Areas/Home': 'home' }, a setting), and the
+// deepest one that holds the file counts.
+export const areaFromPath = (path, folders = {}) => Object.entries(folders)
+  .filter(([dir]) => path.startsWith(`${dir}/`))
+  .sort(([a], [b]) => b.length - a.length)[0]?.[1] ?? null;
 
-export const areaFromPath = (path) => AREA_DIRS.find(([dir]) => path.startsWith(dir))?.[1] ?? null;
+// The folder map as the settings show it, "Areas/Home = home, Areas/Work = work", and back; null when
+// it can't be read.
+const AREA_NAME_RE = /^[^\s!@#$%^&*(),.?":{}|<>=]+$/;
+export const isAreaName = (name) => typeof name === 'string' && AREA_NAME_RE.test(name);
+export const foldersText = (folders) => Object.entries(folders).map(([dir, area]) => `${dir} = ${area}`).join(', ');
+
+export function parseFolders(text) {
+  const folders = {};
+  for (const part of text.split(',').map((x) => x.trim()).filter(Boolean)) {
+    const [dir, area, ...rest] = part.split('=').map((x) => x.trim());
+    const name = area?.replace(/^#?(a\/)?/, '');
+    const folder = dir.replace(/^\/+|\/+$/g, '');
+    if (!folder || !isAreaName(name) || rest.length) return null;
+    folders[folder] = name;
+  }
+  return folders;
+}
 
 // Where TRO tasks can be, whatever their status.
 export function inTroScope(task) {

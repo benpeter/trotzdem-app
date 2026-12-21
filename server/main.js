@@ -2,6 +2,10 @@
 // Trotzdem gateway: owns the vault on this Mac and serves the API and web UI on loopback.
 // node server/main.js [--vault ~/vault] [--vault-name vault] [--port 47821] [--inbox _org/Inbox/_Tasks.md]
 //   [--settings ~/Library/Application\ Support/TRO/settings.json] [--reminders <the Mac app's tro-reminders helper>]
+//   [--models <folder with models that ship with the app>] [--no-suggest]
+//   [--store: the App Store edition, with the shipped model only and nothing from Slack]
+//   [--with-parent: end when stdin closes, so the gateway never outlives the app that started it]
+// TRO_SECRET is what every request then has to bring in the tro cookie (server/http.js).
 import { basename, join, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { parseArgs } from 'node:util';
@@ -12,7 +16,7 @@ import { loadChat, loadTransformers } from './local-model.js';
 import { createHarvester, remindersBridge } from './reminders.js';
 import { openSettings } from './settings.js';
 import { slackWorkspaces } from './slack.js';
-import { createSuggester } from './suggest.js';
+import { createSuggester, MODELS } from './suggest.js';
 import { createTitler } from './title.js';
 import { ymd } from '../core/dates.js';
 import { facets } from '../core/views.js';
@@ -25,11 +29,20 @@ const { values } = parseArgs({
     inbox: { type: 'string', default: '_org/Inbox/_Tasks.md' },
     settings: { type: 'string', default: join(homedir(), 'Library/Application Support/TRO/settings.json') },
     reminders: { type: 'string' },
+    models: { type: 'string' },
+    'no-suggest': { type: 'boolean', default: false },
+    store: { type: 'boolean', default: false },
+    'with-parent': { type: 'boolean', default: false },
   },
 });
 
+const secret = process.env.TRO_SECRET || null;
+delete process.env.TRO_SECRET;
+const { store } = values;
+
+const settings = await openSettings(values.settings);
 const root = resolve(values.vault);
-const vault = new Vault(root);
+const vault = new Vault(root, { folders: settings.get().areas });
 await vault.load();
 vault.watch();
 vault.on('error', (e) => console.error('vault:', e.message));
@@ -38,19 +51,19 @@ const vaultName = values['vault-name'] ?? basename(root);
 // Label suggestions with the model the settings pick (in the gateway by default; models and
 // vectors are kept in ~/Library/Caches/TRO). For the Ollama choice OLLAMA_HOST and TRO_EMBED_MODEL
 // change the defaults; TRO_CHAT_MODEL adds a chat model in Ollama that picks the labels (none by default).
-const settings = await openSettings(values.settings);
 const caches = join(homedir(), 'Library/Caches/TRO');
-const suggester = createSuggester({
+const where = { cacheDir: join(caches, 'models'), bundled: values.models, remote: !store };
+const suggester = values['no-suggest'] ? null : createSuggester({
   allTasks: () => vault.allTasks(),
   facets: () => facets(vault.tasks()),
   settings: () => settings.get().suggest,
-  loadLocal: (spec, onProgress) => loadTransformers(spec, onProgress, { cacheDir: join(caches, 'models') }),
+  loadLocal: (spec, onProgress) => loadTransformers(spec, onProgress, where),
   cacheFile: (model) => join(caches, `embeddings-${basename(root)}-${model}.json`),
   ...(process.env.OLLAMA_HOST ? { base: process.env.OLLAMA_HOST.replace(/^(?!https?:)/, 'http://') } : {}),
   ...(process.env.TRO_EMBED_MODEL ? { ollamaModel: process.env.TRO_EMBED_MODEL } : {}),
   ...(process.env.TRO_CHAT_MODEL ? { chatModel: process.env.TRO_CHAT_MODEL } : {}),
 });
-suggester.warm().catch((e) => console.error('suggestions:', e.message));
+suggester?.warm().catch((e) => console.error('suggestions:', e.message));
 // The Reminders list the settings name goes to the inbox every minute (and when the full view opens).
 const reminders = values.reminders ? createHarvester({
   bridge: remindersBridge(values.reminders),
@@ -67,14 +80,24 @@ const harvest = () => reminders?.harvest().then(({ added, skipped, error = null 
 setInterval(harvest, 60_000).unref();
 harvest();
 // Titles for tasks from Slack, by a chat model in the gateway, kept with the other models.
-const titler = createTitler({ load: (spec) => loadChat(spec, { cacheDir: join(caches, 'models') }) });
+const titler = store ? null : createTitler({ load: (spec) => loadChat(spec, where) });
 const api = createApi({
-  vault, vaultName, inbox: values.inbox, suggester, settings, reminders, titler, slackWorkspaces,
+  vault, vaultName, inbox: values.inbox, suggester, settings, reminders, titler,
+  slack: !store,
+  slackWorkspaces: store ? null : slackWorkspaces,
+  ...(values.models ? { builtin: ['e5-small'] } : {}),
+  models: store ? ['e5-small'] : Object.keys(MODELS),
 });
-const server = createServer({ api, vault });
-server.listen(Number(values.port), '127.0.0.1', () => {
+const server = createServer({ api, vault, secret });
+server.on('listening', () => {
   console.log(`Trotzdem gateway on http://127.0.0.1:${server.address().port} (vault ${root}, ${vault.tasks().length} open TRO tasks)`);
 });
+// A port something else has: any free one; the line above says which.
+server.once('error', (e) => {
+  if (e.code !== 'EADDRINUSE') throw e;
+  server.listen(0, '127.0.0.1');
+});
+server.listen(Number(values.port), '127.0.0.1');
 
 const stop = () => {
   vault.close();
@@ -83,3 +106,4 @@ const stop = () => {
 };
 process.on('SIGTERM', stop);
 process.on('SIGINT', stop);
+if (values['with-parent']) process.stdin.on('end', stop).resume();

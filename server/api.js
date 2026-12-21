@@ -63,7 +63,7 @@ export function createApi({
   vault, inbox = '_org/Inbox/_Tasks.md', pinsFile = '_org/tro-pins.md', stateFile = '_org/tro-state.md',
   vaultName = 'vault', today = () => ymd(new Date()),
   newId = () => `tro-${randomUUID().slice(0, 6)}`, suggester = null, settings = null, reminders = null, titler = null,
-  slackWorkspaces = null,
+  slackWorkspaces = null, models = Object.keys(MODELS), builtin = [], slack = true,
 }) {
   const undoStack = [];
   const pins = () => parsePins(vault.text(pinsFile) ?? '');
@@ -247,19 +247,23 @@ export function createApi({
   }
 
   // An inbox item that gets a tier or #wf also gets the area of its file.
-  const withArea = (line, before, path) => {
+  const withArea = (line, before, area) => {
     const t = parseTaskLine(line);
-    const area = areaFromPath(path);
     const processed = isInbox(parseTaskLine(before)) && !isInbox(t) && t.status === ' ';
     return processed && area && !t.tags.some((x) => x.startsWith('#a/')) ? setArea(line, area) : line;
   };
 
-  // Sets tro-last-<key> in the TRO state note to today, as the ceremonies do. Keys it lacks stay out.
+  // Sets tro-last-<key> in the TRO state note to today, as the ceremonies do. A vault without
+  // the note gets one; keys a note lacks stay out.
   async function stamp(key) {
     const lines = stateLines();
     const end = lines[0] === '---' ? lines.indexOf('---', 1) : -1;
     const i = lines.findIndex((l, k) => k < end && l.startsWith(`tro-last-${key}:`));
     const line = `tro-last-${key}: "${today()}"`;
+    if (!lines.join('').trim()) {
+      const keys = [...REVIEWS, 'process'].map((k) => (k === key ? line : `tro-last-${k}:`));
+      return [await vault.append(stateFile, ['---', 'doNotTrackTasks: true', ...keys, '---'])];
+    }
     if (i < 0 || lines[i] === line) return [];
     return [await vault.replace(stateFile, i, [lines[i]], [line])];
   }
@@ -291,7 +295,7 @@ export function createApi({
     else {
       const fn = actions[action];
       need(fn, `unknown action: ${action}`);
-      patches = [await vault.edit(id, raw, (l, { path }) => withArea(fn(l, value, { create }), l, path))];
+      patches = [await vault.edit(id, raw, (l) => withArea(fn(l, value, { create }), l, areaFromPath(pathOf(id), vault.folders)))];
     }
     if (action === 'done' || action === 'cancel') patches.push(...(await unpin(id, raw, { keepId: true })));
     const [first] = patches;
@@ -339,8 +343,11 @@ export function createApi({
     need(settings, 'settings are not set up');
     return {
       settings: settings.get(),
-      models: Object.entries(MODELS).map(([key, m]) => ({ key, label: m.label, size: m.size })),
+      models: Object.entries(MODELS).filter(([key]) => models.includes(key)).map(([key, m]) => ({
+        key, label: m.label, size: builtin.includes(key) ? 'built in' : m.size,
+      })),
       reminders: reminders ? await reminders.info() : { available: false },
+      slack,
     };
   };
 
@@ -359,11 +366,13 @@ export function createApi({
     'GET /api/settings': () => settingsBody(),
     'POST /api/settings': async ({ body }) => {
       need(settings, 'settings are not set up');
+      need(!body?.suggest?.model || models.includes(body.suggest.model), `the model must be one of ${models.join(', ')}`);
       try {
         await settings.set(body);
       } catch (e) {
         throw new ApiError(400, e.message);
       }
+      if (body?.areas) vault.setFolders(settings.get().areas);
       suggester?.warm?.().catch(() => {});
       reminders?.harvest().catch(() => {});
       return settingsBody();
@@ -459,6 +468,9 @@ export function createApi({
       return view(body?.view, filterOf(body?.filter));
     },
   };
+
+  // The store edition reads nothing from Slack; its links still open.
+  if (!slack) for (const r of ['POST /api/capture/slack', 'POST /api/slack/workspace']) delete routes[r];
 
   async function handle(req) {
     const route = routes[`${req.method} ${req.path}`];

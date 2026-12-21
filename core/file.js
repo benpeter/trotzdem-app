@@ -1,4 +1,6 @@
-// Tasks of one markdown file, with what the TRO filter needs: line, heading, frontmatter flag.
+// Tasks of one markdown file, with what the TRO filter needs: line, heading, frontmatter flag, and the
+// area its folder stands for (folders, core/rules.js).
+import { areaFromPath } from './rules.js';
 import { parseTaskLine } from './task.js';
 
 const FENCE_RE = /^ {0,3}(`{3,}|~{3,})/;
@@ -18,9 +20,10 @@ function readFrontmatter(lines) {
   return { end: close + 1, doNotTrackTasks };
 }
 
-export function parseFile(path, text) {
+export function parseFile(path, text, folders = {}) {
   const lines = text.split('\n').map((l) => (l.endsWith('\r') ? l.slice(0, -1) : l));
   const { end, doNotTrackTasks } = readFrontmatter(lines);
+  const folderArea = areaFromPath(path, folders);
   const tasks = [];
   let fence = null;
   let header = null;
@@ -41,7 +44,7 @@ export function parseFile(path, text) {
       continue;
     }
     const t = TASK_ITEM_RE.test(line) && parseTaskLine(line);
-    if (t) tasks.push(Object.assign(t, { path, line: i, raw: line, header, id: `${path}:${i}`, fileDoNotTrack: doNotTrackTasks }));
+    if (t) tasks.push(Object.assign(t, { path, line: i, raw: line, header, id: `${path}:${i}`, fileDoNotTrack: doNotTrackTasks, folderArea }));
   }
   return { path, doNotTrackTasks, tasks };
 }

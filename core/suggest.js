@@ -1,7 +1,7 @@
 // Label suggestions from similar tasks: the labelled tasks of the vault are the examples, the
 // most similar ones vote, and a small local model picks from the labels in use (see
 // server/suggest.js). Pure functions; vectors come from whoever embeds the text.
-import { areaFromPath, inTroScope } from './rules.js';
+import { inTroScope } from './rules.js';
 import { displayText } from './task.js';
 import { areaOf, isFreeTag } from './views.js';
 
@@ -145,7 +145,7 @@ export function suggestions(task, { picks = null, votes: weighed = [], bars = DE
     ? labelList({ area: picks.area || null, project: picks.project || null, tags: picks.tags ?? [], wf: Boolean(picks.waiting) }).filter(backed)
     : weighed.filter((v) => v.weight >= (bars[v.kind] ?? DEFAULT_BARS[v.kind]));
   const lacks = {
-    area: (v) => !explicitArea && v !== areaFromPath(task.path),
+    area: (v) => !explicitArea && v !== task.folderArea,
     project: () => !have.project,
     tag: (v) => !task.tags.includes(v),
     wf: () => !have.wf,

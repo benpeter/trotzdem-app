@@ -42,9 +42,10 @@ function locate(pieces, index, lines) {
 }
 
 export class Vault extends EventEmitter {
-  constructor(root, { rescanMs = 60_000 } = {}) {
+  constructor(root, { rescanMs = 60_000, folders = {} } = {}) {
     super();
     this.root = root;
+    this.folders = folders;
     this.rescanMs = rescanMs;
     this.mtimes = new Map();
     this.files = new Map();
@@ -78,6 +79,15 @@ export class Vault extends EventEmitter {
     return this.cache;
   }
 
+  // The folders that name an area (core/rules.js), from the settings.
+  setFolders(folders) {
+    this.folders = folders;
+    for (const [path, text] of this.texts) this.files.set(path, parseFile(path, text, folders));
+    this.cache = null;
+    this.all = null;
+    this.emit('change', null);
+  }
+
   // Every task of every file, done and cancelled ones too.
   allTasks() {
     this.all ??= [...this.files.keys()].sort().flatMap((p) => this.files.get(p).tasks);
@@ -99,7 +109,7 @@ export class Vault extends EventEmitter {
       this.files.delete(path);
       this.texts.delete(path);
     } else {
-      this.files.set(path, parseFile(path, text));
+      this.files.set(path, parseFile(path, text, this.folders));
       this.texts.set(path, text);
     }
     this.cache = null;

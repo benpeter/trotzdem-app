@@ -1,15 +1,18 @@
 // This Mac's gateway settings, kept as JSON (main.js: ~/Library/Application Support/TRO): the model
-// that finds similar tasks, the bar each kind of label has to clear, harvesting a Reminders list, and
-// the ids of Slack's workspaces by domain as the Mac app learns them from Slack's window.
+// that finds similar tasks, the bar each kind of label has to clear, harvesting a Reminders list, the
+// ids of Slack's workspaces by domain as the Mac app learns them from Slack's window, and the areas the
+// vault's folders stand for.
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { DEFAULT_BARS } from '../core/suggest.js';
+import { isAreaName } from '../core/rules.js';
 import { MODELS } from './suggest.js';
 
 const DEFAULTS = {
   suggest: { model: 'e5-small', bars: { ...DEFAULT_BARS } },
   reminders: { enabled: false, list: null, after: 'complete' },
   slack: { workspaces: {} },
+  areas: {},
 };
 const SLACK_DOMAIN_RE = /^[a-z0-9-]+$/;
 const SLACK_TEAM_RE = /^[ET][A-Z0-9]+$/;
@@ -29,6 +32,12 @@ function check(patch) {
     if (!SLACK_DOMAIN_RE.test(domain)) throw new RangeError(`not a Slack domain: ${domain}`);
     if (typeof id !== 'string' || !SLACK_TEAM_RE.test(id)) throw new RangeError(`not a Slack workspace id: ${id}`);
   }
+  const { areas = {} } = patch ?? {};
+  if (typeof areas !== 'object' || areas === null || Array.isArray(areas)) throw new RangeError('areas must map folders to areas');
+  for (const [folder, area] of Object.entries(areas)) {
+    if (!folder || /^\/|\/$/.test(folder)) throw new RangeError(`not a folder of the vault: "${folder}"`);
+    if (!isAreaName(area)) throw new RangeError(`an area is one word, not "${area}"`);
+  }
 }
 
 const merge = (base, patch) => {
@@ -41,6 +50,7 @@ const merge = (base, patch) => {
       after: r.after ?? base.reminders.after,
     },
     slack: { workspaces: { ...base.slack.workspaces, ...patch?.slack?.workspaces } },
+    areas: patch?.areas ?? base.areas,
   };
 };
 

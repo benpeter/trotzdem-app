@@ -3,7 +3,6 @@ import { displayText } from './task.js';
 import { addDays, dayDiff, relativeLabel } from './dates.js';
 import { resolvePins } from './pins.js';
 import { firstLink, mailLink, slackLink } from './links.js';
-import { areaFromPath } from './rules.js';
 
 export const ACTIVE_TAG = '#doing';
 export const TOP3_TAG = '#top3';
@@ -16,7 +15,7 @@ export const isInbox = (t) => !tierOf(t) && !t.tags.includes(WF_TAG);
 // Tags that keys of their own manage; the rest are free tags.
 const RESERVED = new Set([...TIERS.map((x) => `#${x}`), TOP3_TAG, ACTIVE_TAG, WF_TAG]);
 export const isFreeTag = (tag) => !RESERVED.has(tag) && !tag.startsWith('#a/') && !tag.startsWith('#p/');
-export const areaOf = (t) => t.tags.find((x) => x.startsWith('#a/'))?.slice(3) ?? areaFromPath(t.path);
+export const areaOf = (t) => t.tags.find((x) => x.startsWith('#a/'))?.slice(3) ?? t.folderArea ?? null;
 
 // A filter narrows a view to one area (tag or folder), project (#p/…) or tag, nested ones
 // included, and to the tasks with every search word in their text or path.
@@ -82,7 +81,7 @@ export function toItem(t, today, { pinned = false } = {}) {
     tags: t.tags,
     tier: tierOf(t),
     area,
-    areaGuess: area ? null : areaFromPath(t.path),
+    areaGuess: area ? null : t.folderArea ?? null,
     project: t.tags.find((x) => x.startsWith('#p/'))?.slice(3) ?? null,
     labels: t.tags.filter(isFreeTag),
     agenda: t.tags.filter((x) => x.startsWith('#agenda/')).map((x) => x.slice(8)),

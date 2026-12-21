@@ -1,10 +1,12 @@
 // Local HTTP surface for the API: JSON routes, server-sent change events, static web UI.
 // Bound to loopback; writes need the x-tro header, which browsers can't send cross-origin
-// without a CORS preflight this server never grants.
+// without a CORS preflight this server never grants. With a secret (the Mac app makes one per launch),
+// every request has to bring it in the tro cookie, so other programs and users on the Mac stay out.
 import { createServer as createHttpServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { extname, join, normalize, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { timingSafeEqual } from 'node:crypto';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const TYPES = {
@@ -51,7 +53,13 @@ function staticPath(pathname) {
   return file.startsWith(dir + sep) ? file : null;
 }
 
-export function createServer({ api, vault }) {
+function hasSecret(req, secret) {
+  const given = Buffer.from((req.headers.cookie ?? '').match(/(?:^|;\s*)tro=([^;]*)/)?.[1] ?? '');
+  const wanted = Buffer.from(secret);
+  return given.length === wanted.length && timingSafeEqual(given, wanted);
+}
+
+export function createServer({ api, vault, secret = null }) {
   const clients = new Set();
   let pending = null;
   vault.on('change', () => {
@@ -69,6 +77,10 @@ export function createServer({ api, vault }) {
     const port = server.address().port;
     if (![`127.0.0.1:${port}`, `localhost:${port}`].includes(req.headers.host)) {
       json(res, 403, { error: 'forbidden host' });
+      return;
+    }
+    if (secret && !hasSecret(req, secret)) {
+      json(res, 401, { error: 'this gateway belongs to the Trotzdem app' });
       return;
     }
     const url = new URL(req.url, `http://${req.headers.host}`);

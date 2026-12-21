@@ -535,10 +535,10 @@ test('POST /api/capture/mail: an inbox task with the subject linking to the mess
 test('a vault without a state note gets one with the first review or processed task; undo takes it out again', async () => {
   const { act, call, file } = await setup({ 'a.md': '- [ ] A #now', 'Inbox.md': '- [ ] B' });
   await call('POST', '/api/review', { kind: 'weekly', step: 'done' });
-  assert.equal(await file(STATE), `---\ndoNotTrackTasks: true\ntro-last-weekly: "${today}"\n---\n`);
+  assert.equal(await file(STATE), `---\ndoNotTrackTasks: true\ntro-last-daily:\ntro-last-weekly: "${today}"\ntro-last-monthly:\ntro-last-process:\n---\n`);
   assert.deepEqual((await call('GET', '/api/view')).body.reviewsDue, ['daily', 'monthly']);
   await act('B', 'tier', 'now');
-  assert.equal(await file(STATE), `---\ndoNotTrackTasks: true\ntro-last-process: "${today}"\ntro-last-weekly: "${today}"\n---\n`);
+  assert.equal(await file(STATE), `---\ndoNotTrackTasks: true\ntro-last-daily:\ntro-last-weekly: "${today}"\ntro-last-monthly:\ntro-last-process: "${today}"\n---\n`);
   await call('POST', '/api/undo');
   await call('POST', '/api/undo');
   assert.equal(await file(STATE), '');
@@ -554,9 +554,9 @@ test('POST /api/settings with areas gives tasks the area of their folder at once
 
 test('the store edition offers its models only, and takes nothing from Slack', async () => {
   const settings = await openSettings(join(await mkdtemp(join(tmpdir(), 'tro-api-settings-')), 'settings.json'));
-  const { call } = await setup({ 'a.md': '- [ ] A #now' }, { settings, models: ['e5-small'], slack: false });
+  const { call } = await setup({ 'a.md': '- [ ] A #now' }, { settings, models: ['e5-small'], builtin: ['e5-small'], slack: false });
   const r = await call('GET', '/api/settings');
-  assert.deepEqual(r.body.models.map((m) => m.key), ['e5-small']);
+  assert.deepEqual(r.body.models, [{ key: 'e5-small', label: 'multilingual-e5-small', size: 'built in' }]);
   assert.equal(r.body.slack, false);
   assert.equal((await call('POST', '/api/settings', { suggest: { model: 'ollama' } })).status, 400);
   assert.equal((await call('POST', '/api/capture/slack', { permalink: 'https://sample-team.slack.com/archives/C1/p1', messages: ['Ana: hi 01:00.'] })).status, 404);
