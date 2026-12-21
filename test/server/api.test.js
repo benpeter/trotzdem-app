@@ -162,6 +162,7 @@ test('all tasks with search words, health and unknown routes', async () => {
   assert.deepEqual(s.body.sections.flatMap((x) => x.tasks.map((t) => t.text)), ['Alpha']);
   assert.equal((await call('GET', '/api/health')).body.ok, true);
   assert.equal((await call('GET', '/api/health')).body.vaultName, 'vault');
+  assert.equal((await call('GET', '/api/health')).body.slack, true);
   assert.equal((await call('GET', '/api/nope')).status, 404);
   assert.equal((await call('POST', '/api/act', { action: 'wf' })).status, 400);
 });
@@ -555,6 +556,7 @@ test('POST /api/settings with areas gives tasks the area of their folder at once
 test('the store edition offers its models only, and takes nothing from Slack', async () => {
   const settings = await openSettings(join(await mkdtemp(join(tmpdir(), 'tro-api-settings-')), 'settings.json'));
   const { call } = await setup({ 'a.md': '- [ ] A #now' }, { settings, models: ['e5-small'], builtin: ['e5-small'], slack: false });
+  assert.equal((await call('GET', '/api/health')).body.slack, false);
   const r = await call('GET', '/api/settings');
   assert.deepEqual(r.body.models, [{ key: 'e5-small', label: 'multilingual-e5-small', size: 'built in' }]);
   assert.equal(r.body.slack, false);

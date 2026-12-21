@@ -1,0 +1,88 @@
+// Checks a built Trotzdem.app and runs it once, hidden, with a vault of its own:
+//   APP=mac/build/store/Trotzdem.app npm run test:app
+// Build it with a TROTZDEM_ID and TROTZDEM_DATA of its own (mac/build.sh), so a Trotzdem in use is left alone.
+import { after, before, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
+
+const app = resolve(process.env.APP ?? 'mac/build/full/Trotzdem.app');
+const contents = join(app, 'Contents');
+const plist = (key) => execFileSync('plutil', ['-extract', key, 'raw', join(contents, 'Info.plist')], { encoding: 'utf8' }).trim();
+const config = JSON.parse(readFileSync(join(contents, 'Resources/config.json'), 'utf8'));
+const store = existsSync(join(contents, 'Resources/config.json')) && config.store;
+const id = plist('CFBundleIdentifier');
+const files = readdirSync(contents, { recursive: true }).map(String).filter((f) => statSync(join(contents, f)).isFile());
+const machO = files.filter((f) => execFileSync('file', ['-b', join(contents, f)], { encoding: 'utf8' }).startsWith('Mach-O'));
+const entitlements = (f) => spawnSync('codesign', ['-d', '--entitlements', '-', '--xml', f], { encoding: 'utf8' }).stdout;
+
+test('the bundle holds what it runs, for Apple silicon, signed', () => {
+  assert.deepEqual(machO.sort(), [
+    'MacOS/Trotzdem', 'MacOS/node', 'MacOS/tro-reminders',
+    'Resources/gateway/node_modules/onnxruntime-node/bin/napi-v6/darwin/arm64/libonnxruntime.1.dylib',
+    'Resources/gateway/node_modules/onnxruntime-node/bin/napi-v6/darwin/arm64/onnxruntime_binding.node',
+  ]);
+  for (const f of machO) assert.equal(execFileSync('lipo', ['-archs', join(contents, f)], { encoding: 'utf8' }).trim(), 'arm64', f);
+  execFileSync('codesign', ['--verify', '--deep', '--strict', app]);
+});
+
+test('the licences of what ships are in it', () => {
+  assert.match(readFileSync(join(contents, 'Resources/LICENSE.txt'), 'utf8'), /GNU GENERAL PUBLIC LICENSE\s+Version 3/);
+  const notices = readFileSync(join(contents, 'Resources/NOTICES.txt'), 'utf8');
+  for (const name of ['Node.js', 'onnxruntime', '@huggingface/transformers', 'rrule', 'multilingual-e5-small', 'obsidian-tasks']) {
+    assert.ok(notices.includes(name), name);
+  }
+});
+
+test('the store edition is sandboxed and has nothing from Slack', { skip: !store }, () => {
+  const main = entitlements(app);
+  assert.match(main, /com\.apple\.security\.app-sandbox/);
+  assert.doesNotMatch(main, /tinyspeck/);
+  for (const f of ['node', 'tro-reminders']) assert.match(entitlements(join(contents, 'MacOS', f)), /com\.apple\.security\.inherit/, f);
+  const symbols = execFileSync('nm', ['-u', join(contents, 'MacOS/Trotzdem')], { encoding: 'utf8', maxBuffer: 1 << 26 });
+  assert.doesNotMatch(symbols, /_AXIsProcessTrusted|_AXUIElement/);
+});
+
+const library = store ? join(homedir(), 'Library/Containers', id, 'Data/Library') : join(homedir(), 'Library');
+let vault;
+const until = async (what, look, ms = 60_000) => {
+  for (const end = Date.now() + ms; Date.now() < end; await sleep(250)) {
+    const found = await look();
+    if (found) return found;
+  }
+  throw new Error(`${what} did not happen; the log:\n${log()}`);
+};
+const log = () => { try { return readFileSync(join(library, 'Logs', config.data, 'gateway.log'), 'utf8'); } catch { return ''; } };
+const running = () => spawnSync('pgrep', ['-f', join(contents, 'MacOS')], { encoding: 'utf8' }).stdout.trim();
+
+before(async () => {
+  assert.ok(config.data !== 'TRO' && id !== 'com.benpeter.tro' && id !== 'com.benpeter.trotzdem', 'a build for tests only');
+  vault = join(await realpath(await mkdtemp(join(homedir(), 'trotzdem-test-'))));
+  await writeFile(join(vault, 'a.md'), [
+    '- [ ] Ask Mira about the boiler #now #a/home', '- [ ] Pay the boiler invoice #next #a/home', '- [ ] Draft the slides for Leo #now #a/work',
+  ].join('\n'));
+  // Hidden, and without shortcuts, so it takes nothing from whoever uses this Mac.
+  const quiet = ['-privacy', '1', ...['hotkey', 'privacyHotkey', 'captureHotkey', 'mailHotkey'].flatMap((k) => [`-${k}`, 'none'])];
+  execFileSync('open', ['-g', '-n', '-a', app, vault, '--args', ...quiet]);
+});
+after(async () => {
+  spawnSync('pkill', ['-f', join(contents, 'MacOS/Trotzdem')]);
+  if (vault) await rm(vault, { recursive: true, force: true });
+});
+
+test('it opens a vault it was given, serves it to itself only, and suggests with its own model', { timeout: 180_000 }, async () => {
+  const [, port] = await until('the gateway', () => log().match(/http:\/\/127\.0\.0\.1:(\d+) \(vault .*, 3 open TRO tasks\)/));
+  assert.equal((await fetch(`http://127.0.0.1:${port}/api/health`)).status, 401);
+  await until('the state note', () => existsSync(join(vault, '_org/tro-state.md')));
+  await until('the page', () => /page: ready/.test(log()));
+  await until('the embeddings', () => readdirSync(join(library, 'Caches', config.data)).some((f) => f.startsWith('embeddings-')), 120_000);
+});
+
+test('it leaves nothing running when it quits', { timeout: 60_000 }, async () => {
+  spawnSync('osascript', ['-e', `tell application id "${id}" to quit`]);
+  await until('the end', () => !running(), 20_000);
+});

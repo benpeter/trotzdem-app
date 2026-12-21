@@ -1,5 +1,5 @@
 {
-  "name": "tro-app",
+  "name": "trotzdem-app",
   "version": "0.1.0",
   "private": true,
   "description": "Keyboard-first day-to-day UI for TRO tasks stored in an Obsidian vault",
@@ -9,6 +9,7 @@
   },
   "scripts": {
     "test": "node --test --test-timeout=10000 'test/**/*.test.js'",
+    "test:app": "node --test mac/test/bundle.test.js",
     "start": "node server/main.js"
   },
   "dependencies": {

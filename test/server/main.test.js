@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:net';
-import { mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdtemp, readdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -25,7 +25,7 @@ async function start(t, args, env = {}) {
     p.stderr.on('data', (d) => { out += d; });
     p.on('exit', (code) => reject(new Error(`exit ${code}: ${out}`)));
   });
-  return { p, port };
+  return { p, port, home };
 }
 
 test('a port that is taken makes the gateway take a free one and say which', async (t) => {
@@ -49,4 +49,13 @@ test('the gateway ends when the app that started it is gone (its stdin closes)',
   const ended = new Promise((resolve) => { p.on('exit', resolve); });
   p.stdin.end();
   assert.equal(await ended, 0);
+});
+
+test('--data names the folder for settings and caches', async (t) => {
+  const { home, port } = await start(t, ['--port', '0', '--data', 'Other']);
+  const res = await fetch(`http://127.0.0.1:${port}/api/settings`, {
+    method: 'POST', headers: { 'x-tro': '1', 'content-type': 'application/json' }, body: JSON.stringify({ reminders: { after: 'delete' } }),
+  });
+  assert.equal(res.status, 200);
+  assert.deepEqual(await readdir(join(home, 'Library/Application Support')), ['Other']);
 });
