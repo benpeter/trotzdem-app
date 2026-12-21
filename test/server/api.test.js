@@ -15,7 +15,7 @@ async function setup(files, opts = {}) {
     await mkdir(join(root, path, '..'), { recursive: true });
     await writeFile(join(root, path), text);
   }
-  const vault = new Vault(root);
+  const vault = new Vault(root, { folders: { 'Areas/Home': 'home' } });
   await vault.load();
   let n = 0;
   const api = createApi({ vault, today: () => today, inbox: 'Inbox.md', newId: () => `tro-id${++n}`, ...opts });
@@ -530,4 +530,34 @@ test('POST /api/capture/mail: an inbox task with the subject linking to the mess
   assert.equal(await file('Inbox.md'), `- [ ] A\n- [ ] [Re: \\[x\\] budget](message://%3Cabc@x.com%3E) ➕ ${today}\n`);
   assert.equal((await call('POST', '/api/capture/mail', { subject: 'no link' })).status, 400);
   assert.equal((await call('POST', '/api/capture/mail', { subject: 'x', url: 'https://outlook.office.com/mail/0/search?q=x' })).status, 400);
+});
+
+test('a vault without a state note gets one with the first review or processed task; undo takes it out again', async () => {
+  const { act, call, file } = await setup({ 'a.md': '- [ ] A #now', 'Inbox.md': '- [ ] B' });
+  await call('POST', '/api/review', { kind: 'weekly', step: 'done' });
+  assert.equal(await file(STATE), `---\ndoNotTrackTasks: true\ntro-last-weekly: "${today}"\n---\n`);
+  assert.deepEqual((await call('GET', '/api/view')).body.reviewsDue, ['daily', 'monthly']);
+  await act('B', 'tier', 'now');
+  assert.equal(await file(STATE), `---\ndoNotTrackTasks: true\ntro-last-process: "${today}"\ntro-last-weekly: "${today}"\n---\n`);
+  await call('POST', '/api/undo');
+  await call('POST', '/api/undo');
+  assert.equal(await file(STATE), '');
+});
+
+test('POST /api/settings with areas gives tasks the area of their folder at once', async () => {
+  const settings = await openSettings(join(await mkdtemp(join(tmpdir(), 'tro-api-settings-')), 'settings.json'));
+  const { call } = await setup({ 'Family/a.md': '- [ ] A #now' }, { settings });
+  assert.deepEqual((await call('GET', '/api/facets')).body.areas, []);
+  assert.equal((await call('POST', '/api/settings', { areas: { Family: 'family' } })).status, 200);
+  assert.deepEqual((await call('GET', '/api/facets')).body.areas, [['family', 1]]);
+});
+
+test('the store edition offers its models only, and takes nothing from Slack', async () => {
+  const settings = await openSettings(join(await mkdtemp(join(tmpdir(), 'tro-api-settings-')), 'settings.json'));
+  const { call } = await setup({ 'a.md': '- [ ] A #now' }, { settings, models: ['e5-small'], slack: false });
+  const r = await call('GET', '/api/settings');
+  assert.deepEqual(r.body.models.map((m) => m.key), ['e5-small']);
+  assert.equal(r.body.slack, false);
+  assert.equal((await call('POST', '/api/settings', { suggest: { model: 'ollama' } })).status, 400);
+  assert.equal((await call('POST', '/api/capture/slack', { permalink: 'https://sample-team.slack.com/archives/C1/p1', messages: ['Ana: hi 01:00.'] })).status, 404);
 });

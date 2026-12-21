@@ -8,13 +8,13 @@ import { Vault } from '../../server/vault.js';
 import { createApi } from '../../server/api.js';
 import { createServer } from '../../server/http.js';
 
-async function start(t) {
+async function start(t, opts = {}) {
   const root = await mkdtemp(join(tmpdir(), 'tro-http-'));
   await writeFile(join(root, 'a.md'), '- [ ] A #now\n');
   const vault = new Vault(root);
   await vault.load();
   const api = createApi({ vault, today: () => '2026-12-15' });
-  const server = createServer({ api, vault });
+  const server = createServer({ api, vault, ...opts });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(() => new Promise((resolve) => { server.closeAllConnections(); server.close(resolve); }));
   const { port } = server.address();
@@ -87,4 +87,14 @@ test('server-sent events announce vault changes', async (t) => {
   const task = vault.tasks()[0];
   await send('POST', '/api/act', { body: { id: task.id, raw: task.raw, action: 'wf' }, headers: { 'x-tro': '1' } });
   assert.equal(await got, true);
+});
+
+test('with a secret, only requests that bring it in the cookie are answered: page, API and events', async (t) => {
+  const { send } = await start(t, { secret: 's3cret' });
+  for (const path of ['/', '/app.js', '/api/view', '/api/events']) {
+    assert.equal((await send('GET', path)).status, 401, path);
+    assert.equal((await send('GET', path, { headers: { cookie: 'tro=wrong!' } })).status, 401, path);
+  }
+  assert.equal((await send('GET', '/api/view', { headers: { cookie: 'a=b; tro=s3cret' } })).status, 200);
+  assert.equal((await send('GET', '/', { headers: { cookie: 'tro=s3cret' } })).status, 200);
 });

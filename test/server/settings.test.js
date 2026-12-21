@@ -12,6 +12,7 @@ test('settings start from the defaults, are kept in a file, and refuse what is n
     suggest: { model: 'e5-small', bars: { area: 0.5, project: 0.3, tag: 0.5, wf: 0.5 } },
     reminders: { enabled: false, list: null, after: 'complete' },
     slack: { workspaces: {} },
+    areas: {},
   });
   await s.set({ suggest: { model: 'embeddinggemma', bars: { project: 0.25 } } });
   const again = await openSettings(file);
@@ -45,4 +46,17 @@ test("the ids of Slack's workspaces by domain, as TRO learns them, are kept and 
   await assert.rejects(s.set({ slack: { workspaces: { 'sample team': 'E0SAMPLE1' } } }), /domain/);
   await assert.rejects(s.set({ slack: { workspaces: { acme: 'x1' } } }), /workspace id/);
   assert.deepEqual(Object.keys(s.get().slack.workspaces), ['sample-team', 'acme-support']);
+});
+
+test('areas map folders to area names; setting them replaces the whole map', async () => {
+  const file = join(await mkdtemp(join(tmpdir(), 'tro-settings-')), 'settings.json');
+  const s = await openSettings(file);
+  await s.set({ areas: { 'Areas/Home': 'home', 'Areas/Work': 'work' } });
+  await s.set({ suggest: { model: 'embeddinggemma' } });
+  assert.deepEqual((await openSettings(file)).get().areas, { 'Areas/Home': 'home', 'Areas/Work': 'work' });
+  await s.set({ areas: { 'Areas/Work': 'work' } });
+  assert.deepEqual(s.get().areas, { 'Areas/Work': 'work' });
+  await assert.rejects(s.set({ areas: { 'Areas/Work': 'two words' } }), /area/);
+  await assert.rejects(s.set({ areas: { '': 'home' } }), /folder/);
+  await assert.rejects(s.set({ areas: 'x' }), /areas/);
 });

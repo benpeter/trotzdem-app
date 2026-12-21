@@ -1,8 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseFile } from '../../core/file.js';
+import { parseFile as parse } from '../../core/file.js';
 import { DEFAULT_BARS, exampleTasks, nearest, prompt, suggestions, votes } from '../../core/suggest.js';
 
+const parseFile = (path, text) => parse(path, text, { 'Areas/Home': 'home' });
 const facets = {
   areas: [['acme', 9], ['home', 5]],
   projects: [['kitchen', 4], ['hall', 3]],

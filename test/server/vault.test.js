@@ -126,3 +126,14 @@ test('replace swaps a block of lines, append takes several lines, undo restores 
   await v.undo([patch]);
   assert.equal(await readFile(join(root, 'a.md'), 'utf8'), 'a\nb\nc\n');
 });
+
+test('the folders that name areas can change while the vault is open', async () => {
+  const root = await fixture({ 'Home/a.md': '- [ ] a' });
+  const v = new Vault(root, { folders: { Home: 'home' } });
+  await v.load();
+  assert.equal(v.tasks()[0].folderArea, 'home');
+  const changed = new Promise((resolve) => { v.once('change', resolve); });
+  v.setFolders({ Home: 'house' });
+  await changed;
+  assert.equal(v.tasks()[0].folderArea, 'house');
+});

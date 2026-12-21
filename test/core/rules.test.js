@@ -1,7 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseFile } from '../../core/file.js';
-import { isTroTask, statusTypesFromSettings, areaFromPath } from '../../core/rules.js';
+import {
+  areaFromPath, foldersText, isTroTask, parseFolders, statusTypesFromSettings,
+} from '../../core/rules.js';
 
 const types = statusTypesFromSettings({
   coreStatuses: [{ symbol: ' ', type: 'TODO' }, { symbol: 'x', type: 'DONE' }],
@@ -31,13 +33,26 @@ test('excluded paths, day plan headings and doNotTrackTasks files', () => {
   assert.deepEqual(tracked('a.md', '---\ndoNotTrackTasks: true\n---\n- [ ] a'), []);
 });
 
-test('files under Areas/ name their area, as in the TRO process ceremony', () => {
-  assert.equal(areaFromPath('Areas/Home/Tasks.md'), 'home');
-  assert.equal(areaFromPath('Areas/Music/Ideas.md'), 'music');
-  assert.equal(areaFromPath('Areas/Volunteering/Group/Tasks.md'), 'club');
-  assert.equal(areaFromPath('Areas/Work/Bakery/Todos.md'), 'bakery');
-  assert.equal(areaFromPath('Areas/Work/Acme/_Todos.md'), 'acme');
-  assert.equal(areaFromPath('Areas/Books/List.md'), 'books');
-  assert.equal(areaFromPath('Areas/Work/Notes.md'), null);
-  assert.equal(areaFromPath('_org/Inbox/_Tasks.md'), null);
+const FOLDERS = { 'Areas/Home': 'home', 'Areas/Volunteering': 'club', 'Areas/Work': 'work', 'Areas/Work/Bakery': 'bakery' };
+
+test('a folder names the area of the files in it, as the settings map them; the deepest one counts', () => {
+  assert.equal(areaFromPath('Areas/Home/Tasks.md', FOLDERS), 'home');
+  assert.equal(areaFromPath('Areas/Volunteering/Group/Tasks.md', FOLDERS), 'club');
+  assert.equal(areaFromPath('Areas/Work/Notes.md', FOLDERS), 'work');
+  assert.equal(areaFromPath('Areas/Work/Bakery/Todos.md', FOLDERS), 'bakery');
+  assert.equal(areaFromPath('Areas/Homework/Todos.md', FOLDERS), null);
+  assert.equal(areaFromPath('_org/Inbox/_Tasks.md', FOLDERS), null);
+  assert.equal(areaFromPath('Areas/Home/Tasks.md'), null);
+});
+
+test('tasks carry the area of their folder', () => {
+  assert.equal(parseFile('Areas/Home/a.md', '- [ ] a', FOLDERS).tasks[0].folderArea, 'home');
+  assert.equal(parseFile('a.md', '- [ ] a', FOLDERS).tasks[0].folderArea, null);
+});
+
+test('the folder map as one line of text and back', () => {
+  assert.equal(foldersText({ 'Areas/Home': 'home', 'Areas/Work': 'work' }), 'Areas/Home = home, Areas/Work = work');
+  assert.deepEqual(parseFolders(' Areas/Home/ = home,Areas/My work = #a/work, '), { 'Areas/Home': 'home', 'Areas/My work': 'work' });
+  assert.deepEqual(parseFolders(''), {});
+  for (const s of ['Areas/Home', 'Areas/Home = two words', '= home', 'Areas/Home =']) assert.equal(parseFolders(s), null, s);
 });

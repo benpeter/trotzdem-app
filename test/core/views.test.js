@@ -1,10 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseFile } from '../../core/file.js';
+import { parseFile as parse } from '../../core/file.js';
 import {
   allView, facets, focusView, groupView, inboxView, letterKeys, matchNames, reviewView, reviewsDue, toItem,
 } from '../../core/views.js';
 
+const parseFile = (path, text) => parse(path, text, { 'Areas/Home': 'home' });
 const today = '2026-12-15';
 const vault = parseFile('Tasks.md', [
   '- [ ] A working #now #doing',
