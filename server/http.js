@@ -1,0 +1,111 @@
+// Local HTTP surface for the API: JSON routes, server-sent change events, static web UI.
+// Bound to loopback; writes need the x-tro header, which browsers can't send cross-origin
+// without a CORS preflight this server never grants.
+import { createServer as createHttpServer } from 'node:http';
+import { readFile } from 'node:fs/promises';
+import { extname, join, normalize, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = fileURLToPath(new URL('..', import.meta.url));
+const TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.json': 'application/json',
+  '.png': 'image/png',
+};
+
+function json(res, status, body) {
+  res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+  res.end(JSON.stringify(body));
+}
+
+async function readBody(req) {
+  let size = 0;
+  const chunks = [];
+  for await (const c of req) {
+    size += c.length;
+    if (size > 256 * 1024) throw Object.assign(new Error('body too large'), { status: 413 });
+    chunks.push(c);
+  }
+  const text = Buffer.concat(chunks).toString('utf8');
+  try {
+    return text ? JSON.parse(text) : null;
+  } catch {
+    throw Object.assign(new Error('invalid JSON'), { status: 400 });
+  }
+}
+
+// Static files: / and the web UI from web/, shared modules from core/.
+function staticPath(pathname) {
+  let decoded;
+  try {
+    decoded = decodeURIComponent(pathname);
+  } catch {
+    return null;
+  }
+  const [base, rel] = decoded.startsWith('/core/') ? ['core', decoded.slice(6)] : ['web', decoded === '/' ? 'index.html' : decoded.slice(1)];
+  const dir = join(ROOT, base);
+  const file = normalize(join(dir, rel));
+  return file.startsWith(dir + sep) ? file : null;
+}
+
+export function createServer({ api, vault }) {
+  const clients = new Set();
+  let pending = null;
+  vault.on('change', () => {
+    clearTimeout(pending);
+    pending = setTimeout(() => {
+      for (const res of clients) res.write('event: change\ndata: {}\n\n');
+    }, 30);
+  });
+  const keepalive = setInterval(() => {
+    for (const res of clients) res.write(': keepalive\n\n');
+  }, 25_000);
+  keepalive.unref();
+
+  const server = createHttpServer(async (req, res) => {
+    const port = server.address().port;
+    if (![`127.0.0.1:${port}`, `localhost:${port}`].includes(req.headers.host)) {
+      json(res, 403, { error: 'forbidden host' });
+      return;
+    }
+    const url = new URL(req.url, `http://${req.headers.host}`);
+    try {
+      if (url.pathname === '/api/events') {
+        res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' });
+        res.write('event: hello\ndata: {}\n\n');
+        clients.add(res);
+        req.on('close', () => clients.delete(res));
+        return;
+      }
+      if (url.pathname.startsWith('/api/')) {
+        if (req.method !== 'GET' && req.headers['x-tro'] !== '1') {
+          json(res, 403, { error: 'missing x-tro header' });
+          return;
+        }
+        const body = req.method === 'GET' ? null : await readBody(req);
+        const out = await api.handle({ method: req.method, path: url.pathname, query: Object.fromEntries(url.searchParams), body });
+        json(res, out.status, out.body);
+        return;
+      }
+      const file = req.method === 'GET' && staticPath(url.pathname);
+      if (!file) {
+        json(res, 404, { error: 'not found' });
+        return;
+      }
+      const data = await readFile(file).catch(() => null);
+      if (!data) {
+        json(res, 404, { error: 'not found' });
+        return;
+      }
+      res.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream', 'cache-control': 'no-store' });
+      res.end(data);
+    } catch (e) {
+      json(res, e.status ?? 500, { error: e.message });
+    }
+  });
+  server.on('close', () => clearInterval(keepalive));
+  return server;
+}

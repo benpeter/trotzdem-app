@@ -1,0 +1,477 @@
+// The TRO API, independent of transport: handle({method, path, query, body}) -> {status, body}.
+// The local HTTP server uses it today; a relay (e.g. a Cloudflare Worker socket) can use it later.
+import { randomUUID } from 'node:crypto';
+import { ymd } from '../core/dates.js';
+import { mailTaskText, pageTaskText, slackLink } from '../core/links.js';
+import {
+  cleanTitle, conversationName, isSlackMessage, slackAppLink, slackDomain, slackMessages, slackTaskText, titlePrompt, wordsTitle,
+} from '../core/slack.js';
+import { setBody, setTitle } from '../core/title.js';
+import { PINS_HEADER, parsePins, pinLine, pinMatches, resolvePins } from '../core/pins.js';
+import {
+  cancel, complete, newTaskLine, parseTaskLine, setArea, setBlockLink, setDate, setPriority, setProject, setRecurrence, setTag,
+  setTier,
+} from '../core/task.js';
+import { completeRepeating } from '../core/recurrence.js';
+import { areaFromPath } from '../core/rules.js';
+import {
+  ACTIVE_TAG, GROUPS, REVIEWS, TIERS, TOP3_TAG, WF_TAG, allView, facets, focusView, groupView, inboxView, isFreeTag, isInbox,
+  reviewView, reviewsDue, toItem,
+} from '../core/views.js';
+import { MODELS } from './suggest.js';
+
+class ApiError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const PRIORITIES = ['0', '1', '2', '3', '4', '5'];
+// What obsidian-tasks accepts after # (or #a/, #p/) in a tag.
+const AREA_RE = /^[^\s!@#$%^&*(),.?":{}|<>]+$/;
+const TAG_RE = /^#[^\s!@#$%^&*(),.?":{}|<>]+$/;
+// What obsidian-tasks reads as a repeat rule (src/Task/Recurrence.ts), starting with "every".
+const RULE_RE = /^every [a-zA-Z0-9, !]+$/i;
+
+// { area, project, tag, q, group } from a query or body; empty values drop out.
+function filterOf(src = {}) {
+  const f = {};
+  if (src.area) f.area = String(src.area);
+  if (src.project) f.project = String(src.project).replace(/^#?(p\/)?/, '');
+  if (src.tag) f.tag = String(src.tag).replace(/^#?/, '#');
+  if (src.q) f.q = String(src.q);
+  if (src.group) f.group = String(src.group);
+  return f;
+}
+
+function need(ok, message) {
+  if (!ok) throw new ApiError(400, message);
+}
+
+const toggle = (tag) => (line) => setTag(line, tag, !parseTaskLine(line).tags.includes(tag));
+const dateAction = (field) => (line, value) => {
+  need(value === null || value === undefined || DATE_RE.test(value), `${field} must be YYYY-MM-DD or null`);
+  return setDate(line, field, value ?? null);
+};
+
+const APP_ID_RE = /^tro-/;
+const pathOf = (id) => id.slice(0, id.lastIndexOf(':'));
+
+export function createApi({
+  vault, inbox = '_org/Inbox/_Tasks.md', pinsFile = '_org/tro-pins.md', stateFile = '_org/tro-state.md',
+  vaultName = 'vault', today = () => ymd(new Date()),
+  newId = () => `tro-${randomUUID().slice(0, 6)}`, suggester = null, settings = null, reminders = null, titler = null,
+  slackWorkspaces = null,
+}) {
+  const undoStack = [];
+  const pins = () => parsePins(vault.text(pinsFile) ?? '');
+  const views = { focus: focusView, inbox: inboxView, all: allView };
+  for (const kind of REVIEWS) views[kind] = (...args) => reviewView(kind, ...args);
+  const viewName = (name = 'focus') => {
+    need(views[name], `unknown view: ${name}`);
+    return name;
+  };
+  // tro-last-<key> dates of the TRO state note, read from its frontmatter.
+  const stateLines = () => (vault.text(stateFile) ?? '').split('\n').map((l) => l.replace(/\r$/, ''));
+  const lastDone = (key) => {
+    const lines = stateLines();
+    const end = lines[0] === '---' ? lines.indexOf('---', 1) : -1;
+    const m = lines.slice(1, Math.max(end, 1)).join('\n').match(new RegExp(`^tro-last-${key}:\\s*"?([\\d-]+)"?`, 'm'));
+    return m?.[1] ?? null;
+  };
+  const view = (name, filter = {}) => {
+    need(!filter.group || GROUPS.includes(filter.group), `group by one of: ${GROUPS.join(', ')}`);
+    const v = groupView(views[viewName(name)](vault.tasks(), today(), { pins: pins(), filter }), filter.group, today());
+    if (v.review) return { ...v, review: { ...v.review, last: lastDone(v.review.kind) } };
+    if (viewName(name) !== 'focus') return v;
+    const last = Object.fromEntries(REVIEWS.map((k) => [k, lastDone(k)]));
+    return { ...v, reviewsDue: reviewsDue(last, today()) };
+  };
+  // The view plus the task an action changed (null once it is done), so a surface can follow it.
+  const itemOf = (id) => {
+    const t = vault.tasks().find((x) => x.id === id);
+    return t ? toItem(t, today(), { pinned: resolvePins(pins(), vault.tasks()).includes(t) }) : null;
+  };
+  // touched: the task an action changed, or a list of them for an action on several.
+  const viewWith = (touched, name, filter) => ({
+    ...view(name, filter), touched: Array.isArray(touched) ? touched.map(itemOf).filter(Boolean) : itemOf(touched),
+  });
+
+  // Areas, projects and tags come from the open tasks; one that no task has yet needs create.
+  const known = (kind, value, create) => {
+    need(create || facets(vault.tasks())[kind].some(([x]) => x === value), `no open task has ${value} yet; create adds it`);
+  };
+
+  const actions = {
+    pause: (line) => setTag(line, ACTIVE_TAG, false),
+    cancel: (line) => cancel(setTag(line, ACTIVE_TAG, false), today()),
+    wf: toggle(WF_TAG),
+    top3: (line) => {
+      const t = parseTaskLine(line);
+      if (t.tags.includes(TOP3_TAG)) return setTag(line, TOP3_TAG, false);
+      let out = TIERS.some((x) => t.tags.includes(`#${x}`)) ? line : setTag(line, '#now', true);
+      out = setTag(out, TOP3_TAG, true);
+      return t.due ? out : setDate(out, 'due', today());
+    },
+    tier: (line, value) => {
+      need(TIERS.includes(value), `tier must be one of ${TIERS.join(', ')}`);
+      return setTier(line, value);
+    },
+    due: dateAction('due'),
+    start: dateAction('start'),
+    scheduled: dateAction('scheduled'),
+    priority: (line, value) => {
+      need(PRIORITIES.includes(String(value)), 'priority must be 0-5');
+      return setPriority(line, String(value));
+    },
+    area: (line, value, { create }) => {
+      need(!value || AREA_RE.test(value), 'area must be one word, no spaces or #');
+      if (value) known('areas', value, create);
+      return setArea(line, value || null);
+    },
+    repeat: (line, value) => {
+      need(!value || RULE_RE.test(value), 'a repeat rule reads like "every week" or "every 2 days when done"');
+      return setRecurrence(line, value || null);
+    },
+    project: (line, value, { create }) => {
+      need(!value || AREA_RE.test(value), 'project must be one word, no spaces or #');
+      if (value) known('projects', value, create);
+      return setProject(line, value || null);
+    },
+    // value: the free tags the task should have; only the difference is written.
+    tags: (line, value, { create }) => {
+      need(Array.isArray(value), 'tags must be a list');
+      const wanted = value.map((x) => (String(x).startsWith('#') ? String(x) : `#${x}`));
+      need(wanted.every((x) => TAG_RE.test(x)), 'a tag is one word, no spaces');
+      need(wanted.every(isFreeTag), 'tiers, top 3, waiting, area and project have keys of their own');
+      const current = parseTaskLine(line).tags.filter(isFreeTag);
+      for (const x of wanted.filter((w) => !current.includes(w))) known('tags', x, create);
+      let out = line;
+      for (const x of current.filter((c) => !wanted.includes(c))) out = setTag(out, x, false);
+      for (const x of wanted.filter((w) => !current.includes(w))) out = setTag(out, x, true);
+      return out;
+    },
+    // The text without tags, dates and link targets, as the list shows it.
+    title: (line, value) => {
+      need(typeof value === 'string' && value.trim(), 'the title must not be empty');
+      return setTitle(line, value);
+    },
+    // Everything after the checkbox.
+    line: (line, value) => {
+      need(typeof value === 'string' && value.trim(), 'the line must not be empty');
+      return setBody(line, value);
+    },
+  };
+
+  async function clearActive(exceptId) {
+    const patches = [];
+    for (const t of vault.tasks().filter((x) => x.tags.includes(ACTIVE_TAG) && x.id !== exceptId)) {
+      patches.push(await vault.edit(t.id, t.raw, (l) => setTag(l, ACTIVE_TAG, false)));
+    }
+    return patches;
+  }
+
+  async function activate(id, raw) {
+    const patch = await vault.edit(id, raw, (l) => setTag(l, ACTIVE_TAG, true));
+    return [patch, ...(await clearActive(id))];
+  }
+
+  async function done(id, raw) {
+    const t = parseTaskLine(raw);
+    need(t, 'not a task line');
+    if (!t.recurrence && !t.onCompletion) {
+      return [await vault.edit(id, raw, (l) => complete(setTag(l, ACTIVE_TAG, false), today()))];
+    }
+    // A repeat rule or 🏁: the lines the Tasks plugin would write, the next one without #top3.
+    return [await vault.edit(id, raw, (l) => {
+      let lines;
+      try {
+        lines = completeRepeating(setTag(l, ACTIVE_TAG, false), today(), vault.recurrence);
+      } catch (e) {
+        throw new ApiError(400, `${e.message}; ⇧R changes it`);
+      }
+      return lines.map((x) => (parseTaskLine(x)?.status === ' ' ? setTag(x, TOP3_TAG, false) : x));
+    })];
+  }
+
+  // Pin lines that point at the task on this line, last first so earlier line numbers hold.
+  const pinsOf = (id, raw) => {
+    const task = { path: pathOf(id), blockId: parseTaskLine(raw)?.blockId };
+    return task.blockId ? pins().filter((p) => pinMatches(p, task)).reverse() : [];
+  };
+
+  async function unpin(id, raw, { keepId = false } = {}) {
+    const patches = [];
+    for (const p of pinsOf(id, raw)) patches.push(await vault.replace(pinsFile, p.line, [p.raw], []));
+    const { blockId } = parseTaskLine(raw);
+    if (!keepId && patches.length && APP_ID_RE.test(blockId)) {
+      patches.unshift(await vault.edit(id, raw, (l) => setBlockLink(l, null)));
+    }
+    return patches;
+  }
+
+  // The task's block id, and the patch that adds one (^tro-…) when it has none.
+  async function ensureBlockId(id, raw) {
+    const t = parseTaskLine(raw);
+    need(t, 'not a task line');
+    if (t.blockId) return { blockId: t.blockId, patches: [] };
+    const text = vault.text(pathOf(id)) ?? '';
+    let blockId;
+    do blockId = newId(); while (text.includes(`^${blockId}`));
+    return { blockId, patches: [await vault.edit(id, raw, (l) => setBlockLink(l, blockId))] };
+  }
+
+  async function pin(id, raw) {
+    need(parseTaskLine(raw), 'not a task line');
+    if (pinsOf(id, raw).length) return unpin(id, raw);
+    const { blockId, patches } = await ensureBlockId(id, raw);
+    const header = (vault.text(pinsFile) ?? '').trim() ? [] : PINS_HEADER;
+    patches.push(await vault.append(pinsFile, [...header, pinLine(pathOf(id), blockId)]));
+    return patches;
+  }
+
+  // Swap the pin with its visible neighbour; pins that no longer resolve are skipped.
+  async function movePin(id, raw, step) {
+    const all = pins();
+    const tasks = vault.tasks();
+    const shown = resolvePins(all, tasks).map((t) => all.find((p) => pinMatches(p, t)));
+    const k = shown.findIndex((p) => p.line === pinsOf(id, raw).at(-1)?.line);
+    const other = shown[k + step];
+    if (k < 0 || !other) return [];
+    const [lo, hi] = [shown[k].line, other.line].sort((a, b) => a - b);
+    const before = (vault.text(pinsFile) ?? '').split('\n').slice(lo, hi + 1).map((l) => l.replace(/\r$/, ''));
+    const after = [before.at(-1), ...before.slice(1, -1), before[0]];
+    return [await vault.replace(pinsFile, lo, before, after)];
+  }
+
+  // An inbox item that gets a tier or #wf also gets the area of its file.
+  const withArea = (line, before, path) => {
+    const t = parseTaskLine(line);
+    const area = areaFromPath(path);
+    const processed = isInbox(parseTaskLine(before)) && !isInbox(t) && t.status === ' ';
+    return processed && area && !t.tags.some((x) => x.startsWith('#a/')) ? setArea(line, area) : line;
+  };
+
+  // Sets tro-last-<key> in the TRO state note to today, as the ceremonies do. Keys it lacks stay out.
+  async function stamp(key) {
+    const lines = stateLines();
+    const end = lines[0] === '---' ? lines.indexOf('---', 1) : -1;
+    const i = lines.findIndex((l, k) => k < end && l.startsWith(`tro-last-${key}:`));
+    const line = `tro-last-${key}: "${today()}"`;
+    if (i < 0 || lines[i] === line) return [];
+    return [await vault.replace(stateFile, i, [lines[i]], [line])];
+  }
+
+  // Daily review, step 1: yesterday's top 3 lose #top3; a #top3 task without a tier gets #now.
+  async function startDaily() {
+    const patches = [];
+    for (const t of vault.tasks().filter((x) => x.tags.includes(TOP3_TAG))) {
+      if (t.due && t.due < today()) patches.push(await vault.edit(t.id, t.raw, (l) => setTag(l, TOP3_TAG, false)));
+      else if (!TIERS.some((x) => t.tags.includes(`#${x}`))) patches.push(await vault.edit(t.id, t.raw, (l) => setTag(l, '#now', true)));
+    }
+    return patches;
+  }
+
+  // Returns the patches, and the id of the task the action left in place, if any.
+  async function act({ id, raw, action, value, create = false } = {}) {
+    need(id && typeof raw === 'string' && action, 'id, raw and action are required');
+    if (action === 'pin') return { patches: await pin(id, raw), touched: id };
+    // A block id for a link to the task (core/links.js).
+    if (action === 'link') return { patches: (await ensureBlockId(id, raw)).patches, touched: id };
+    if (action === 'pinUp' || action === 'pinDown') {
+      return { patches: await movePin(id, raw, action === 'pinUp' ? -1 : 1), touched: id };
+    }
+    const before = parseTaskLine(raw);
+    need(before, 'not a task line');
+    let patches;
+    if (action === 'activate') patches = await activate(id, raw);
+    else if (action === 'done') patches = await done(id, raw);
+    else {
+      const fn = actions[action];
+      need(fn, `unknown action: ${action}`);
+      patches = [await vault.edit(id, raw, (l, { path }) => withArea(fn(l, value, { create }), l, path))];
+    }
+    if (action === 'done' || action === 'cancel') patches.push(...(await unpin(id, raw, { keepId: true })));
+    const [first] = patches;
+    const touched = first.after.length === 1 ? `${first.path}:${first.line}` : null;
+    const after = vault.tasks().find((t) => t.id === touched);
+    if (isInbox(before) && !(after && isInbox(after))) patches.push(...(await stamp('process')));
+    return { patches, touched };
+  }
+
+  // One action on several tasks, each item with its own value where it has one. They change together
+  // or not at all: a task that fails puts the ones before it back.
+  async function actAll({ items, action, value, create = false }) {
+    need(Array.isArray(items) && items.length, 'items must list the tasks');
+    const patches = [];
+    const touched = [];
+    try {
+      for (const item of items) {
+        const r = await act({ id: item?.id, raw: item?.raw, action, value: item && 'value' in item ? item.value : value, create });
+        patches.push(...r.patches);
+        touched.push(r.touched);
+      }
+    } catch (e) {
+      await vault.undo(patches);
+      throw e;
+    }
+    return { patches, touched };
+  }
+
+  async function capture({ text, activate: start = false } = {}) {
+    need(typeof text === 'string' && text.trim(), 'text must not be empty');
+    let line = newTaskLine(text, today());
+    if (start) line = setTag(line, ACTIVE_TAG, true);
+    const patch = await vault.append(inbox, line);
+    return [patch, ...(start ? await clearActive(`${inbox}:${patch.line}`) : [])];
+  }
+
+  function remember(patches) {
+    if (!patches.length) return;
+    undoStack.push(patches);
+    if (undoStack.length > 50) undoStack.shift();
+  }
+
+  // Reminders is there when the Mac app runs the gateway with its helper (server/reminders.js).
+  const settingsBody = async () => {
+    need(settings, 'settings are not set up');
+    return {
+      settings: settings.get(),
+      models: Object.entries(MODELS).map(([key, m]) => ({ key, label: m.label, size: m.size })),
+      reminders: reminders ? await reminders.info() : { available: false },
+    };
+  };
+
+  const routes = {
+    'GET /api/view': ({ query }) => view(query?.view, filterOf(query)),
+    'GET /api/inbox': ({ query }) => view('inbox', filterOf(query)),
+    'GET /api/facets': () => facets(vault.tasks()),
+    // Labels the local model suggests for a task (server/suggest.js); raw guards against a stale line.
+    'GET /api/suggest': ({ query }) => {
+      const t = vault.tasks().find((x) => x.id === query?.id);
+      if (!t || t.raw !== query?.raw) throw new ApiError(409, 'The task changed since it was shown; refreshed.');
+      if (!suggester) return { source: 'off', suggestions: [], reason: 'suggestions are not set up' };
+      return suggester.suggest(t);
+    },
+    // This Mac's settings (server/settings.js) and the models they offer; a change loads the new model.
+    'GET /api/settings': () => settingsBody(),
+    'POST /api/settings': async ({ body }) => {
+      need(settings, 'settings are not set up');
+      try {
+        await settings.set(body);
+      } catch (e) {
+        throw new ApiError(400, e.message);
+      }
+      suggester?.warm?.().catch(() => {});
+      reminders?.harvest().catch(() => {});
+      return settingsBody();
+    },
+    'POST /api/reminders/harvest': () => (reminders ? reminders.harvest()
+      : { added: 0, skipped: 0, error: 'harvesting Reminders needs the Mac app' }),
+    // The task a link points at (core/links.js): the block id in the file, or the only task with it.
+    'GET /api/task': ({ query }) => {
+      const all = vault.allTasks().filter((t) => t.blockId === query?.block);
+      const t = all.find((x) => x.path === query?.file) ?? (all.length === 1 ? all[0] : null);
+      if (!t) throw new ApiError(404, `No task has the block id ^${query?.block ?? ''} (any more).`);
+      const pinned = resolvePins(pins(), vault.tasks()).includes(t);
+      return { item: toItem(t, today(), { pinned }), open: vault.tasks().includes(t), status: t.status };
+    },
+    'GET /api/health': () => ({ ok: true, vaultName, tasks: vault.tasks().length, today: today() }),
+    // { id, raw, action, value }, or { items: [{ id, raw, value? }], action, value } for several tasks.
+    'POST /api/act': async ({ body }) => {
+      viewName(body?.view);
+      const { patches, touched } = body?.items !== undefined ? await actAll(body) : await act(body ?? {});
+      remember(patches);
+      return viewWith(touched, body?.view, filterOf(body?.filter));
+    },
+    'POST /api/capture': async ({ body }) => {
+      viewName(body?.view);
+      const patches = await capture(body ?? {});
+      remember(patches);
+      return viewWith(`${patches[0].path}:${patches[0].line}`, body?.view, filterOf(body?.filter));
+    },
+    // A task from a mail (the Mac app's mail shortcut): { subject, messageId } from Mail.
+    'POST /api/capture/mail': async ({ body }) => {
+      const text = mailTaskText(body ?? {});
+      need(text, 'a mail needs a messageId');
+      const patches = await capture({ text });
+      remember(patches);
+      return viewWith(`${patches[0].path}:${patches[0].line}`, body?.view, filterOf(body?.filter));
+    },
+    // A task from a web page (the Mac app's shortcut in Chrome or Safari): { title, url } of the front tab.
+    'POST /api/capture/page': async ({ body }) => {
+      const text = pageTaskText(body ?? {});
+      need(text, 'a page capture needs the address of a web page');
+      const patches = await capture({ text });
+      remember(patches);
+      return viewWith(`${patches[0].path}:${patches[0].line}`, body?.view, filterOf(body?.filter));
+    },
+    // A task from Slack (the Mac app's shortcut in Slack): { permalink, conversation, messages, user }
+    // with the message's link, the window or list label, the message labels (a thread's too) and who
+    // the task is for. The model writes the title, else it is the message's first words.
+    'POST /api/capture/slack': async ({ body }) => {
+      const { permalink, conversation, user, messages: labels } = body ?? {};
+      need(isSlackMessage(permalink), 'a Slack capture needs the link to a message');
+      const messages = slackMessages(labels);
+      need(messages.length, 'a Slack capture needs the text of the message');
+      const where = conversationName(conversation);
+      const title = cleanTitle(await titler?.reply(titlePrompt({ user, where, messages })).catch(() => null));
+      const patches = await capture({ text: slackTaskText({ title: title ?? wordsTitle(messages, user), where, permalink }) });
+      remember(patches);
+      return { ...viewWith(`${patches[0].path}:${patches[0].line}`, body?.view, filterOf(body?.filter)), titled: title ? 'model' : 'words' };
+    },
+    // What opens a Slack link in Slack's app: its slack:// link, else the link itself. The workspace ids
+    // are the ones learned (below) and the ones Slack's own state names.
+    'GET /api/slack/app-link': async ({ query }) => {
+      need(slackLink(query?.url ?? '') === query?.url, 'url must be a link to Slack');
+      const learned = Object.entries(settings?.get().slack.workspaces ?? {}).map(([domain, id]) => ({ id, domain }));
+      return { url: slackAppLink(query.url, [...learned, ...(await slackWorkspaces?.() ?? [])]) ?? query.url };
+    },
+    // { link, team }: the Mac app saw Slack show a link of this domain in the workspace with this id.
+    'POST /api/slack/workspace': async ({ body }) => {
+      const domain = slackDomain(body?.link);
+      need(domain, 'link must be a link to Slack');
+      need(settings, 'settings are not set up');
+      try {
+        await settings.set({ slack: { workspaces: { [domain]: body.team } } });
+      } catch (e) {
+        throw new ApiError(400, e.message);
+      }
+      return { domain, team: body.team };
+    },
+    // { kind: daily|weekly|monthly, step: start|done, view }: start runs the ceremony's opening
+    // clean-up (daily only), done sets tro-last-<kind>.
+    'POST /api/review': async ({ body }) => {
+      viewName(body?.view);
+      need(REVIEWS.includes(body?.kind), `kind must be one of ${REVIEWS.join(', ')}`);
+      need(['start', 'done'].includes(body?.step), 'step must be start or done');
+      const patches = body.step === 'start' ? (body.kind === 'daily' ? await startDaily() : []) : await stamp(body.kind);
+      remember(patches);
+      return { ...view(body.view, filterOf(body.filter)), changed: patches.length };
+    },
+    'POST /api/undo': async ({ body }) => {
+      viewName(body?.view);
+      const patches = undoStack.pop();
+      if (!patches) throw new ApiError(409, 'Nothing to undo.');
+      await vault.undo(patches);
+      return view(body?.view, filterOf(body?.filter));
+    },
+  };
+
+  async function handle(req) {
+    const route = routes[`${req.method} ${req.path}`];
+    if (!route) return { status: 404, body: { error: 'not found' } };
+    try {
+      return { status: 200, body: await route(req) };
+    } catch (e) {
+      if (e instanceof ApiError) return { status: e.status, body: { error: e.message } };
+      if (e.code === 'CONFLICT') return { status: 409, body: { error: e.message } };
+      if (/not a task line/.test(e.message)) return { status: 400, body: { error: e.message } };
+      throw e;
+    }
+  }
+
+  return { handle };
+}

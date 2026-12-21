@@ -1,0 +1,353 @@
+# Trotzdem app
+
+A keyboard-first window for working through TRO tasks day to day. The tasks stay where they are:
+obsidian-tasks lines in the Obsidian vault. The app reads and edits those lines and keeps nothing
+outside the vault.
+
+TRO is the method (tiers, top 3, reviews) and keeps its name, as do the `tro://` links, the bundle id
+`com.benpeter.tro` and the `TRO` folders in `~/Library`, from when the app was called TRO too.
+
+On macOS it is a small translucent floater that shows the task you're working on, and optionally
+your pinned tasks and today's top 3. The menu bar shows the task you're working on too. Click
+either, press `⌃⌥T` or `⌥⌘T`, or `⌘-Tab` to Trotzdem, and it expands to the full view. `esc` or the
+shortcut shrinks it back at once (and the app you came from gets the keyboard again); click anywhere
+else and it shrinks 30 seconds later, unless you come back first (`⌘,` changes the wait, down to
+right away); until then other windows can cover it. Back within 30 seconds of it shrinking, the full view is where you left it (the inbox,
+say); after that it opens on the focus list. The floater can be moved and resized; it remembers its size, position and screen, and
+the full view remembers its size, or the place the Window menu gave it (below).
+
+## Run it
+
+It needs Node 22 or later and Xcode (for `swiftc`). The npm dependencies are transformers.js, for
+the suggestions, and rrule, for repeating tasks (below).
+
+```sh
+npm install
+mac/build.sh            # builds mac/build/Trotzdem.app for ~/vault on port 47821
+open mac/build/Trotzdem.app
+```
+
+The app starts the gateway (`node server/main.js`) through a login shell if nothing answers on the
+port, restarts it if it exits, and stops it on quit. Its log is `~/Library/Logs/TRO/gateway.log`.
+`TRO_VAULT` and `TRO_PORT` change the vault and port at build time. The settings (`⌘,`) change
+the shortcuts that work from any app: select one, `⏎`, press the new one; `⌫` puts the default back.
+Each needs `⌘`, `⌥` or `⌃` with a letter, digit or sign. A shortcut another app already has is
+marked taken.
+
+`⌥⌘[` adds a task from anywhere: the full view opens with the new-task prompt, filled with the
+text on the clipboard (its lines joined into one) and selected, so typing replaces it and `⏎` keeps
+it.
+
+`⌥⌘]` in Mail makes an inbox task of the selected message: its subject, linking to it, and a
+notification says so. The first time, macOS asks whether Trotzdem may control Mail. In Slack it does the
+same for the message you point at or the thread you have open, with a title a small model writes
+(below); the first time, macOS asks to allow Trotzdem under Accessibility. In Chrome or Safari it takes
+the page in the front tab: its title, linking to it. The first time, macOS asks whether Trotzdem may
+control the browser.
+
+The Window menu has what other Mac apps have there. `⌘M` (or `⌘W`) minimizes the full view to the
+floater, and `⌘H` hides Trotzdem; the hotkeys, `⌘-Tab`, the Dock and the menu bar bring it back. Zoom
+fills the screen and goes back. Fill (`⌃🌐F`), Center (`⌃🌐C`) and Move & Resize (`⌃🌐←` `→` `↑` `↓`
+for the halves, the quarters in the menu) place the full view, and it opens there again; the
+floater stays where it is. Return to Previous Size (`⌃🌐R`) undoes a place, and with
+none to undo puts the full view back beside the floater. With more than one display, Move to …
+takes the floater and the full view to another one. The keys work while the full view is open; the
+menu is there after `⌘-Tab` to Trotzdem.
+
+`⌥⌘P` is privacy: the floater goes away and the menu bar says only "Trotzdem". The hotkeys, `⌘-Tab`
+and a click on "Trotzdem" still open the full view; it hides again when it closes. `⌥⌘P` again brings
+the floater back.
+
+How much the floater's background covers what is behind it is `--floater-tint` in `web/app.css`
+(55%; 0% is fully see-through). A reload (`⌘R` in the full view) applies a change.
+
+Without the Mac app, run the gateway and open `http://127.0.0.1:47821/` in a browser
+(`?mode=floater` shows the floater layout):
+
+```sh
+npm start -- --vault ~/vault
+```
+
+## The list
+
+The full view shows, from the top: the task you're working on, then your pinned tasks, Top 3,
+Overdue, Today, the rest of `#now`, and what you're waiting for (`#wf`). Tasks that start later (`🛫`) stay hidden unless they are
+pinned. `/` searches the list, `⌘/` opens All tasks (below).
+
+Within a section, Top 3 and Overdue go by due date, then priority; Today by priority; the rest of
+`#now` and Waiting for by priority, then due date.
+
+Waiting-for tasks stay in the section they belong to (top 3, overdue, today, a review's groups) and
+go to its bottom, in the order of the section; the ones that belong nowhere else are listed under
+Waiting for. A pin keeps its place. Their text is a shade fainter. A due date has a small calendar
+in front and a colour for how close it is: red when overdue, green today, a paler green in the next
+two days, a hint of it within the week, grey after that.
+
+The counters top right say in red which reviews are due (daily if not done today, weekly after 7
+days, monthly after 30). The hint bar lists every key.
+
+| Key | Does |
+| --- | --- |
+| `↑` `↓` or `j` `k` | move |
+| `⇧↑` `⇧↓` or `⇧J` `⇧K` | select several tasks (`⇧`-click too); the keys below then change all of them in one step, one `⌘Z` undoes it, `esc` goes back to one. `w`, `t` and `p` turn on for all unless all have it, then off; `#` and `@` start from the tags they share and add or take out only those. `⏎`, `e`, `o`, `l` and the suggestions are for one task |
+| `⏎` | work on the selected task |
+| `.` | pause, so nothing is active |
+| `p` | pin on or off; pinned tasks sit above the top 3 |
+| `⇧O` `⇧P` | move a pinned task up or down |
+| `x` / `-` | done / cancel (`⌘Z` undoes) |
+| `t` | top 3 on or off |
+| `1` `2` `3` | tier `#now`, `#next`, `#later` |
+| `d` then `t` `1`–`9` `w` `m` `e` `⌫` | due today, in n days (`1` is tomorrow; the hints name the days for `1`–`4`), next Monday, the 1st of next month, type a date, clear |
+| `s` then the same keys | snooze: set or clear the start date (`🛫`); the task stays out of the list until then |
+| `⇧R` then `d` `b` `w` `m` `y` `e` `⌫` | repeat every day, weekday, week, month, year, type a rule (`every 2 weeks`, `every month when done`), none |
+| `u` then `1`–`5`, `0` or `⌫` | priority, highest to lowest, or none |
+| `a` then a letter | area: each area in use has a letter (its first free one, the hints show them); `⌘N` a new one, `⌫` none |
+| `+` | project (`#p/…`): one in use, `tab` completes and `⏎` takes the first match; `⌘N` makes what you typed a new one |
+| `#` | the other tags (`#agenda/…`, `#ctx/…`): ones in use, `tab` completes; `⌘N` saves new ones too |
+| `@` | a person: the tags with `#agenda/` typed, so the names in use complete |
+| `w` | waiting for on or off |
+| `e` | edit the title: the text without tags, dates and link targets. `tab` switches to the whole line and back; links keep their target, tags stay where they are |
+| `n` | new task in the inbox; `⌘⏎` adds it and starts it |
+| `o` | open the task's line in Obsidian |
+| `/` | search the list you see (below) |
+| `⌘/` | All tasks, with the search field (below) |
+| `⌘F` then `a` `+` `#` `@` | filter the view to an area, project, tag or person (below); `⌘F` `esc` clears it |
+| `g` then `d` `a` `+` `#` `@` | group the view by due date, area, project, tag or person (below); the same key again or `g` `esc` ungroups it |
+| `⇧F` | show pinned tasks and the top 3 in the floater or not |
+| `i` | the inbox screen (below) |
+| `r` then `d` `w` `m` | the daily, weekly or monthly review (below) |
+| `esc` | one step back: clear the search, then the filter, then the grouping, then home, then the floater |
+| `⌘C` | copy the task's text |
+| `⇧⌘C` | copy a link to the task (below) |
+| `⌘Z` | undo |
+| `⌘,` | settings |
+| `⌘M` `⌘W` | minimize to the floater |
+| `⌘H` | hide Trotzdem |
+| `⌃🌐F` `⌃🌐C` | fill the screen, center the full view |
+| `⌃🌐←` `→` `↑` `↓` | the left, right, top or bottom half of the screen; `⌃🌐R` goes back (see above) |
+| `⌥⌘[` | new task from anywhere, filled with the clipboard (see above) |
+| `⌥⌘]` | in Mail, Slack, Chrome or Safari: a task from the selected mail, the Slack message or thread, or the page, linking to it (see above) |
+| `l` | open the task's link: its mail, Slack message or first web link (below) |
+| `⌥⌘P` | privacy, from anywhere (see above) |
+| `?` | all keys |
+
+Exact dates take `fri`, `3`, `2w`, `24.12.` or `2027-01-05`.
+
+The keys mean the same everywhere: the home list, All tasks, the inbox and the reviews share one
+keymap. Inside `d`, `s` and `⇧R` the letters `d` `w` `m` `y` are day, week, month and year and `e`
+types a value; in `d`, `s`, `⇧R`, `u` and `a`, `⌫` clears and `esc` goes back.
+
+Areas, projects and tags come from the open tasks: the pickers offer only the ones some task has,
+and the gateway refuses others. `⌘N` is the way to a new one wherever one is set (`a`, `+`, `#`, `@`).
+What you type in a picker matches anywhere in a name: `mira` finds `#agenda/mira`, `json` finds
+`pantry-json`; names that start with it come first.
+
+A repeat (`🔁`) is the Tasks plugin's rule, and done on a repeating task writes the next one the way
+the plugin would, whether Obsidian runs or not. Give the task a due or start date too: the next date
+counts from it, and a task without one comes back the day it is done.
+
+`⌘F` narrows the full view to one area (`a` then the area's letter), project (`+`), tag (`#`) or
+person (`@`, the `#agenda/…` tags), with tab completing from what is in use. Nested projects and tags count (`+kitchen` shows
+`#p/kitchen/tiles`). The filter stays on in All tasks, the inbox and the reviews, the title shows it, and
+the task you're working on stays on top. `esc` or `⌘F` `esc` clears it; it also goes when the window
+has been closed for more than 30 seconds. The floater always shows everything.
+
+`g` regroups the view you are in: by due date (`d`: overdue, today, tomorrow, the next 7 days,
+later, none), area (`a`), project (`+`), tag (`#`) or person (`@`). Tasks keep the view's order
+inside a group, waiting-for tasks at the bottom; one with two tags or people is listed under each.
+The grouping works with a filter and a search, stays on across views and goes like the filter.
+
+References like `acme/web-shop#123` in a task's text are links to the issue or pull request on
+GitHub (a click opens it in the browser). `⌘,` opens the settings, where that can be turned off.
+
+## Search
+
+`/` opens a search field over the list you see: home, the inbox, a review or All tasks. The list
+narrows as you type: a task stays when every word is in its text or its file path, and the task
+you're working on stays on top. `↓` or `⏎` moves to the list, where every key works on the selected
+task, and `/` goes back to the field. `⌘⏎` in the field adds what you typed as a new inbox task. `esc`
+in the list clears the search; so does going to another view, except with `⌘/`, which takes the
+words along to All tasks.
+
+## Links to tasks
+
+`⇧⌘C` copies a link like `tro://task/tro-1a2b3c?file=Areas/Home/Tasks.md`. Opening it, from
+a note, a browser or `open` in a terminal, brings up the full view with that task selected: where it
+is listed, or at the top of the home list. The part after `task/` is the task's block id, the
+`^tro-1a2b3c` at the end of its line that Obsidian links to as well; the first link to a task adds
+one (`⌘Z` takes it off again). The file is a hint: a task that moved to another note is found as
+long as no other task has the same block id. A link to a task that is done says so.
+
+## Mail, Slack and web pages
+
+A task that links to a mail shows an envelope in front of its labels, one that links to Slack a
+speech bubble; a click on it, or `l`, opens the mail in Mail or the message in Slack. Without either,
+`l` opens the task's first web link, or else its first GitHub reference. `⌥⌘]` makes such tasks
+(above). For a mail the link text is the subject, and for a page its title, with brackets and `#12`
+kept as text rather than tags.
+
+Slack's app opens a message only from its own `slack://` links, which name the workspace by its id;
+a link like `https://sample-team.slack.com/archives/…` doesn't. Trotzdem learns the ids from Slack's window.
+`⌥⌘]` in Slack notes the id of the workspace it captures from, for the domain of the message's link
+(`sample-team`). A link of a domain Trotzdem doesn't know yet opens in the browser, whose Slack page hands it
+to the app; once Slack shows the link's conversation, Trotzdem notes that workspace's id, and the next
+links of that domain open straight in Slack. Both need the Accessibility permission. Slack also
+keeps a list of its workspaces on the Mac, which Trotzdem reads where macOS lets it, but not for the App
+Store version of Slack: macOS keeps Trotzdem out of its folder without asking (2026-12-21).
+
+In Slack, `⌥⌘]` takes the message with the keyboard focus, else the one the pointer moved onto in
+the last 10 seconds, else the thread open beside the channel, else the message under the pointer. A
+small model in the gateway writes the title from the message or the whole thread, and the channel or
+the people follow in brackets: `[Review the preflight PR (#web-dev)](https://….slack.com/archives/…)`.
+The model is Gemma 3 1B, downloaded on first use (879 MB, into `~/Library/Caches/TRO/models`). It
+takes about 1.1 GB while loaded and is let go after 10 minutes unused. A capture waits up to 20
+seconds for it, so the first one, while it downloads, takes the message's first words instead.
+
+On ten made-up messages in English and German (2026-12-18) it wrote nine usable titles, each in the
+language of its message, in under a second. It is told the language, from the message's common
+words, and gets three examples in it: left to pick the language itself it switched to the one of its
+examples. Qwen 2.5 (0.5B, 1.5B) and Qwen3 (0.6B, 1.7B) wrote fragments, copied the message or
+printed their thinking. Apple's on-device model would need no download, but was not ready on this
+Mac.
+
+## All tasks
+
+`⌘/` lists every open TRO task, the active one and the ones that start later included, by tier, then
+waiting for and the inbox, with the search field open. A filter (`⌘F`) works here too.
+
+## The inbox
+
+`i` (or a click on the counts) lists what is left to process: open tasks without `#now`,
+`#next`, `#later` or `#wf`, wherever they are in the vault. They are grouped by the note they
+come from, notes with the oldest task first. Every key of the list works here, and the hints show
+them all: `1` `2` `3` for a tier, `w` waiting for and `x` done or `-` cancel process a task; it drops
+out of the list and the next one is selected. Priority, due date, snooze, area, pin and text can be
+set first; the task stays until it is processed.
+
+A task that gets a tier or `#wf` also gets the area of its folder when it has none
+(`Areas/Home/` gives `#a/home`, and so on). The rows show that area in italics beforehand; "no
+area" means `a` is the way to set one. Processing also sets `tro-last-process` in
+`_org/tro-state.md`. `⌘Z` undoes both.
+
+## Reminders
+
+Trotzdem can empty a Reminders list into the inbox, for what you tell Siri or add on the phone. It is
+off until you turn it on under Reminders in the settings (`⌘,`). The first time, macOS asks whether
+Trotzdem may use Reminders; then pick the list (`←` `→`; the first step picks the list new reminders go
+to) and whether the reminders are completed or deleted in Reminders once they are in the inbox.
+Nothing is taken before a list is picked.
+
+Every minute, and each time the full view opens, the open reminders of that list become inbox
+tasks, oldest first: the title, then the notes and the link, the priority (high, medium, low as
+`⏫` `🔼` `🔽`), the due date and the day the reminder was made. Repeating reminders stay in
+Reminders, because completing one makes the next.
+
+The Mac app's `tro-reminders` helper talks to Reminders. macOS ties the permission to the app's
+signature; an ad-hoc build is a new app to it, so after a rebuild it asks again. Build with
+`TRO_SIGN_IDENTITY="Apple Development: …" mac/build.sh` to keep the permission across builds.
+
+## Reviews
+
+`r` then `d`, `w` or `m` opens a review; TRO has one for each day, week and month. Each lists the
+tasks to look at; the keys of the list change them, `j` keeps one and moves on, and `⌘⏎` marks the
+review done (`tro-last-daily`, `-weekly` or `-monthly` in `_org/tro-state.md`). `esc` leaves without
+marking it.
+
+- Daily: the `#now` tasks by due date (overdue, today, the next 7 days, later, none) and the ones that
+  start later. Opening it does the ceremony's first step: yesterday's top 3 lose `#top3`, and a
+  `#top3` task without a tier gets `#now`. `t` picks today's top 3.
+- Weekly: the `#next` tasks by area, then `#now` tasks older than a week without a due date. It
+  notes how many `#next` tasks start later and which areas have no `#now` task.
+- Monthly: every `#later` task by area.
+
+## Suggestions
+
+When a task is selected for a moment, what tasks like it carry hangs under it: an area, a project,
+tags, waiting for. `4` to `0` take one; the others stay. Nothing moves when they come, and nothing
+comes when there is nothing to add.
+
+It works like this, all on this Mac:
+
+1. The labelled tasks of the vault, done ones included, are the examples. Their text is embedded
+   once per model; the vectors are kept in `~/Library/Caches/TRO/embeddings-<vault>-<model>.json`.
+2. The eight examples most like the selected task vote: each label counts with how similar the
+   tasks that have it are, and a label is offered when it reaches the bar of its kind: half the
+   weight for an area, tags and waiting for, 30% for a project. Only areas, projects and tags that
+   open tasks use count.
+
+The model runs in the gateway, with transformers.js. On first use it comes from Hugging Face into
+`~/Library/Caches/TRO/models`; until it is there, the line under the task says how far the download
+is. Nothing else has to be installed.
+
+`⌘,` holds the settings: suggestions on or off, the model, and the bar of each kind (`←` `→` in 5%
+steps; lower offers more, and more wrong ones). The model and the bars are kept in
+`~/Library/Application Support/TRO/settings.json`. On the 150 newest tasks, each with only the
+tasks made before it as examples (2026-12-16, every bar at 50%):
+
+| Model | Download | Per task | Area | Project | Waiting for |
+| --- | --- | --- | --- | --- | --- |
+| multilingual-e5-small (default) | 145 MB | 2 ms | 138 right, 5 wrong | 32, 1 | 14, 5 |
+| EmbeddingGemma 300M | 326 MB | 34 ms | 139, 6 | 37, 2 | 11, 3 |
+| Qwen3 Embedding 0.6B in Ollama | Ollama | 14 ms | 136, 8 | 31, 3 | 2, 2 |
+
+There were 150 areas, 82 projects, 31 waiting for and 28 tags to find. Tags hardly ever come:
+most are `#agenda/<person>`, and what goes on someone's agenda isn't in the task's words. With
+multilingual-e5-small a project bar of 30% finds 47 projects with 4 wrong, and an area bar of 40%
+142 areas with the same 5 wrong. The model takes about 1 GB while it embeds the examples and 0.8 GB
+after.
+
+The Ollama choice needs `ollama pull qwen3-embedding:0.6b` (about 0.7 GB in Ollama; it loads on the
+first question and goes after 30 idle minutes). `TRO_EMBED_MODEL` and `OLLAMA_HOST` change its
+model and address when the gateway starts.
+
+`TRO_CHAT_MODEL` adds a chat model that picks the labels from the eight instead, held to a JSON
+schema of the labels in use; a pick other than the area stays only when the similar tasks back it
+or the task names it (`mira` for `#agenda/mira`). It finds a few more labels, but costs far more
+memory. On 30 labelled open tasks, with their labels taken off and moved to the inbox, with
+the Ollama embeddings (2026-12-16):
+
+| Who picks | Labels found | Wrong | Per task | Memory |
+| --- | --- | --- | --- | --- |
+| the eight vote (default) | 45 of 68 | 4 | 14 ms | 0.7 GB |
+| `gemma4:e4b-mlx` | 47 of 68 | 8 | 0.2–0.4 s | 9.5 GB more |
+| `gemma4:26b-mlx` | 53 of 68 | 5 | 0.5–0.9 s | 17 GB more |
+
+## How it maps to TRO
+
+The task you're working on carries `#doing`. Starting another task moves the tag, so there is at
+most one. Everything else is TRO as it is: `#top3`, the tiers, `#wf`, `#a/…`, and the obsidian-tasks
+emoji fields.
+
+- The app counts the tasks the TRO base filter names (`core/rules.js`), with the
+  status types from the vault's Tasks plugin settings. `scripts/parity.mjs` compares the result with the plugin's
+  cache in a running Obsidian (`--all` compares every task).
+- Pins are a note in the vault, `_org/tro-pins.md`: one block link per pinned task, in pin order,
+  like `- [[Areas/Home/Tasks#^tro-1a2b3c]]`. Pinning adds a block id (`^tro-…`) to the task line
+  if it has none; unpinning removes ids the app added and keeps your own. Done and cancel unpin.
+  The note has `doNotTrackTasks: true`, so Tasks ignores it, and you can reorder or edit it by hand.
+- Top 3 follows the daily ceremony: a task without a due date gets today, and one without a tier
+  gets `#now`.
+- Done and cancel set the status and `✅`/`❌` date, and drop `#doing`. On a repeating task the app
+  writes the next occurrence itself (`core/recurrence.js`), with the rule library the Tasks plugin
+  uses and its settings where the vault has them (next one above or below, a created date, the
+  scheduled date dropped). `scripts/recurrence-parity.mjs` compares it with the plugin in a running
+  Obsidian: on 2026-12-16 all 153 lines matched, the 22 repeating tasks of the vault and made-up
+  rules and dates. A rule the plugin can't read is refused, and the line stays as it is.
+- An edit rewrites one line and leaves the rest of the file byte for byte. It first checks that the
+  line is still what the app showed, and finds it again if it moved.
+
+## Layout
+
+- `core/`: parsing, the TRO filter, views and line edits. No I/O, so it runs in Node, browsers and
+  Workers.
+- `server/`: the gateway. It owns the vault on this Mac: file index and watcher, the API, HTTP.
+- `web/`: the UI, served by the gateway.
+- `mac/`: the native window around the UI, and the helper that reads Reminders.
+
+[docs/architecture.md](docs/architecture.md) explains how Slack and iOS fit in later.
+
+## Tests
+
+```sh
+npm test
+```

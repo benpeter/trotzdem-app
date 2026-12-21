@@ -1,0 +1,1508 @@
+import { dayKeyLabels, dueProximity, relativeLabel, resolveDate } from '/core/dates.js';
+import { hotkeyFromEvent, hotkeyLabel } from '/core/hotkeys.js';
+import { linkify, parseTaskUrl, slackLink, taskUrl } from '/core/links.js';
+import { setBody, setTitle, taskBody, taskTitle } from '/core/title.js';
+import { letterKeys, matchNames } from '/core/views.js';
+
+const native = window.webkit?.messageHandlers?.tro ?? null;
+const $ = (s) => document.querySelector(s);
+const el = {
+  date: $('.bar .date'),
+  counts: $('.bar .counts'),
+  prompt: $('.prompt'),
+  label: $('.prompt label'),
+  input: $('.prompt input'),
+  list: $('.list'),
+  hints: $('.hints'),
+  floater: $('#floater'),
+  toast: $('.toast'),
+  help: $('.help'),
+  settings: $('.settings'),
+  options: $('.settings .options'),
+};
+
+const PRIORITY_KEYS = { 1: '0', 2: '1', 3: '2', 4: '4', 5: '5', 0: '3' };
+const PRIORITY_MARK = { 0: '‼', 1: '!', 2: '·', 4: '↓', 5: '⇣' };
+const DATE_HINT = 'fri, 3, 2w, 24.12., 2027-01-05';
+// Reopened within this time, the full view is where you left it; later, the focus list from the top.
+const RETAIN_MS = 30_000;
+// Screens besides the focus list: the inbox and the TRO reviews.
+const SCREENS = { all: 'All tasks', inbox: 'Inbox', daily: 'Daily review', weekly: 'Weekly review', monthly: 'Monthly review' };
+const REVIEW_KEYS = { d: 'daily', w: 'weekly', m: 'monthly' };
+// The same period letters in every chord: d day, w week, m month, y year.
+const REPEAT_KEYS = { d: 'every day', b: 'every weekday', w: 'every week', m: 'every month', y: 'every year' };
+// Chords that work without a selected task.
+const FREE_CHORDS = ['review', 'filter', 'filterArea', 'group'];
+// Settings, kept in this surface: [key, label, default].
+const OPTIONS = [
+  ['ghLinks', 'Link GitHub references like acme/web-shop#123', true],
+  ['suggest', 'Suggest an area, project, tags and waiting for from similar tasks', true],
+];
+// The gateway's suggestion settings: the bar each kind of label has to clear, changed in 5% steps.
+const BARS = [['area', 'Area'], ['project', 'Project'], ['tag', 'Tags'], ['wf', 'Waiting for']];
+const BAR_STEP = 0.05;
+// Wait this long on a task before asking the model about it.
+const SUGGEST_DELAY_MS = 350;
+const loadPrefs = () => {
+  const saved = JSON.parse(localStorage.getItem('tro.prefs') ?? '{}');
+  return Object.fromEntries(OPTIONS.map(([key, , on]) => [key, saved[key] ?? on]));
+};
+
+const state = {
+  view: null,
+  mode: new URLSearchParams(location.search).get('mode') ?? 'full',
+  screen: 'focus',
+  collapsedAt: 0,
+  selId: null,
+  selIndex: 0,
+  // Several tasks selected (⇧↑ ⇧↓): their ids, and the one the range started at.
+  marked: null,
+  anchorId: null,
+  picked: null,
+  prompt: null,
+  chord: null,
+  help: false,
+  vaultName: 'vault',
+  floaterTop3: localStorage.getItem('tro.floaterTop3') !== '0',
+  facets: { areas: [], projects: [], tags: [] },
+  filter: null,
+  // Grouping of the full view: due, area, project, tag or person (core GROUPS).
+  group: null,
+  query: '',
+  prefs: loadPrefs(),
+  settings: null,
+  // Suggestions for the selected task: { key, id, items } (items null while the model thinks).
+  suggest: null,
+};
+
+if (native) document.documentElement.dataset.native = '';
+
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
+
+async function request(path, body) {
+  const res = await fetch(path, body === undefined ? { cache: 'no-store' } : {
+    method: 'POST',
+    headers: { 'x-tro': '1', 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw Object.assign(new Error(data.error ?? res.statusText), { status: res.status });
+  return data;
+}
+
+let toastTimer;
+function toast(message) {
+  el.toast.textContent = message;
+  el.toast.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { el.toast.hidden = true; }, 2600);
+}
+
+function handleError(e) {
+  toast(e.message);
+  if (e.status === 409) {
+    state.picked = null;
+    load();
+  }
+}
+
+const inInbox = () => state.screen === 'inbox';
+const inAll = () => state.screen === 'all';
+const inReview = () => Object.values(REVIEW_KEYS).includes(state.screen);
+const onScreen = () => state.screen !== 'focus';
+
+// The filter, the grouping and the search words ride along on every read and write of the full
+// view; the floater shows everything.
+const filterParams = () => (state.mode === 'full'
+  ? { ...state.filter, ...(state.group ? { group: state.group } : {}), ...(state.query.trim() ? { q: state.query.trim() } : {}) } : {});
+
+async function load() {
+  try {
+    const query = new URLSearchParams({ ...(state.mode === 'full' && onScreen() ? { view: state.screen } : {}), ...filterParams() });
+    state.view = await request(`/api/view?${query}`);
+    if (state.mode === 'full') loadFacets();
+    render();
+  } catch (e) {
+    toast(`Can't reach the Trotzdem gateway: ${e.message}`);
+  }
+}
+
+let loadTimer;
+const scheduleLoad = () => {
+  clearTimeout(loadTimer);
+  loadTimer = setTimeout(load, 40);
+};
+
+// Rows of the full view: the active task, a task picked from search, then the sections.
+// The inbox and review screens list their sections only.
+function rows() {
+  const v = state.view;
+  if (!v) return [];
+  if (onScreen()) return v.sections.flatMap((s) => s.tasks.map((t) => ({ item: t, section: s.id })));
+  const list = v.active ? [{ item: v.active, section: 'active' }] : [];
+  const listed = new Set([v.active?.id, ...v.sections.flatMap((s) => s.tasks.map((t) => t.id))]);
+  if (state.picked && !listed.has(state.picked.id)) list.push({ item: state.picked, section: 'picked' });
+  for (const s of v.sections) for (const t of s.tasks) list.push({ item: t, section: s.id });
+  return list;
+}
+
+function syncSelection() {
+  const list = rows();
+  if (state.selId === null) state.marked = null;
+  // A task grouped under two tags is listed twice: stay on the row you are on.
+  let i = list[state.selIndex]?.item.id === state.selId ? state.selIndex : list.findIndex((r) => r.item.id === state.selId);
+  if (i < 0) i = clamp(state.selIndex, 0, list.length - 1);
+  state.selIndex = Math.max(0, i);
+  state.selId = list[state.selIndex]?.item.id ?? null;
+  if (state.marked) {
+    const listed = new Set(list.map((r) => r.item.id));
+    state.marked = new Set([...state.marked].filter((id) => listed.has(id)));
+    if (state.marked.size < 2) state.marked = null;
+  }
+}
+
+const selected = () => rows()[state.selIndex]?.item ?? null;
+
+// The tasks the keys change: the selected ones in list order, else the one the cursor is on.
+function targets() {
+  if (!state.marked) return selected() ? [selected()] : [];
+  const seen = new Set();
+  return rows().map((r) => r.item).filter((t) => state.marked.has(t.id) && !seen.has(t.id) && seen.add(t.id));
+}
+
+const forTasks = (label) => (state.marked ? `${label} · ${targets().length} tasks` : label);
+
+function move(delta) {
+  const list = rows();
+  if (!list.length) return;
+  state.marked = null;
+  state.selIndex = clamp(state.selIndex + delta, 0, list.length - 1);
+  state.selId = list[state.selIndex].item.id;
+  render();
+}
+
+// ⇧↑ ⇧↓ (⇧K ⇧J, ⇧-click) stretch the selection from the row it started at; a plain move, a click or
+// esc goes back to one task.
+function extend(delta) {
+  const list = rows();
+  if (!list.length) return;
+  let anchor = state.marked ? list.findIndex((r) => r.item.id === state.anchorId) : -1;
+  if (anchor < 0) {
+    anchor = state.selIndex;
+    state.anchorId = state.selId;
+  }
+  state.selIndex = clamp(state.selIndex + delta, 0, list.length - 1);
+  state.selId = list[state.selIndex].item.id;
+  const ids = new Set(list.slice(Math.min(anchor, state.selIndex), Math.max(anchor, state.selIndex) + 1).map((r) => r.item.id));
+  state.marked = ids.size > 1 ? ids : null;
+  render();
+}
+
+function pick(t) {
+  if (!t) return;
+  if (!rows().some((r) => r.item.id === t.id)) state.picked = t;
+  state.selId = t.id;
+}
+
+// Rendering
+
+function dateTitle(today) {
+  const [y, m, d] = today.split('-').map(Number);
+  return new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }).format(new Date(y, m - 1, d));
+}
+
+function meta(t, { tier = false, top3 = false, pin = true, wf = true } = {}) {
+  const out = [];
+  if (t.mail) out.push(`<a class="mail" href="${esc(t.mail)}" title="Open the mail (l)">${ENVELOPE}</a>`);
+  else if (t.slack) out.push(`<a class="slack" href="${esc(t.slack)}" title="Open in Slack (l)">${BUBBLE}</a>`);
+  if (pin && t.pinned) out.push('<span class="tag pin">pinned</span>');
+  if (top3 && t.top3) out.push('<span class="tag">top 3</span>');
+  if (wf && t.wf) out.push('<span class="tag">waiting</span>');
+  for (const a of t.agenda) out.push(`<span class="tag">@${esc(a)}</span>`);
+  for (const x of t.labels.filter((l) => !l.startsWith('#agenda/'))) out.push(`<span class="tag">${esc(x)}</span>`);
+  if (t.project) out.push(`<span class="tag">+${esc(t.project)}</span>`);
+  if (t.recurrence) out.push(`<span title="${esc(t.recurrence)}">↻</span>`);
+  if (t.deferred) out.push(`<span>from ${esc(relativeLabel(t.start, state.view.today))}</span>`);
+  if (t.dueLabel) out.push(`<span class="when ${dueProximity(t.due, state.view.today)}">${CALENDAR}${esc(t.dueLabel)}</span>`);
+  if (t.area) out.push(`<span>${esc(t.area)}</span>`);
+  else if (inInbox() && t.areaGuess) out.push(`<span class="guess" title="from its folder, added when you process it">${esc(t.areaGuess)}</span>`);
+  else if (inInbox()) out.push('<span class="guess">no area</span>');
+  if (tier) out.push(`<span class="tier">${t.active ? 'active' : (t.tier ?? 'inbox')}</span>`);
+  return out.join('');
+}
+
+// Task text, with GitHub references as links when that setting is on.
+const textHtml = (text) => (state.prefs.ghLinks
+  ? linkify(text).map((x) => (x.url ? `<a class="gh" href="${esc(x.url)}">${esc(x.text)}</a>` : esc(x.text))).join('')
+  : esc(text));
+
+// A small calendar in front of a due date; it takes the date's colour.
+const CALENDAR = '<svg class="cal" viewBox="0 0 10 10" aria-hidden="true"><rect x="0.75" y="1.75" width="8.5" height="7.5" rx="1.5"/>'
+  + '<path d="M0.75 4.25h8.5M3 0.75v2M7 0.75v2"/></svg>';
+
+// An envelope that opens the mail a task links to (a Mail message: link).
+const ENVELOPE = '<svg viewBox="0 0 12 9" aria-hidden="true"><rect x="0.6" y="0.6" width="10.8" height="7.8" rx="1.2"/>'
+  + '<path d="M0.9 1.2 6 5.1l5.1-3.9"/></svg>';
+
+// A speech bubble that opens the Slack message or conversation a task links to.
+const BUBBLE = '<svg viewBox="0 0 12 10" aria-hidden="true"><path d="M2 0.6h8a1.4 1.4 0 0 1 1.4 1.4v4.2a1.4 1.4 0 0 1-1.4 1.4H5.4L2.8 9.4V7.6H2'
+  + 'A1.4 1.4 0 0 1 0.6 6.2V2A1.4 1.4 0 0 1 2 0.6z"/></svg>';
+
+// What l opens: the task's mail, Slack or web link, else its first GitHub reference when those are links.
+const linkOf = (t) => t?.link ?? (state.prefs.ghLinks ? linkify(t?.text ?? '').find((x) => x.url)?.url : null) ?? null;
+
+// The suggestions for a task, under it: placed over the next row, so nothing moves when they come.
+function suggestStrip(t, sel) {
+  const s = state.suggest;
+  if (!sel || state.marked || state.prompt || state.chord || s?.id !== t.id) return '';
+  if (!s.items?.length) {
+    return s.source === 'off' && s.reason ? `<div class="suggest wait"><span class="lead">suggest</span><span>${esc(s.reason)}</span></div>` : '';
+  }
+  return `<div class="suggest" title="${s.source === 'model' ? 'from the chat model' : 'from similar tasks'}">`
+    + `<span class="lead">suggest</span>${s.items.map((x) => `<span data-key="${x.key}"><b>${x.key}</b>${esc(x.label)}</span>`).join('')}</div>`;
+}
+
+const marked = (t) => (state.marked?.has(t.id) ? ' marked' : '');
+const row = (t, i, sel, opts) => `<div class="row${sel ? ' sel' : ''}${marked(t)}${t.wf ? ' wf' : ''}" data-i="${i}">`
+  + `<span class="prio">${PRIORITY_MARK[t.priority] ?? ''}</span>`
+  + `<span class="text">${textHtml(t.text)}</span>`
+  + `<span class="meta">${meta(t, opts)}</span>${suggestStrip(t, sel)}</div>`;
+
+const activeCard = (t, sel) => `<div class="active-card${sel ? ' sel' : ''}${marked(t)}" data-i="0">`
+  + '<div class="eyebrow">Working on</div>'
+  + `<div class="title">${textHtml(t.text)}</div>`
+  + `<div class="meta">${meta(t, { top3: true })}</div>${suggestStrip(t, sel)}</div>`;
+
+function sectionTitle(id) {
+  if (id === 'picked') return 'Picked';
+  return state.view.sections.find((s) => s.id === id)?.title ?? id;
+}
+
+function renderList() {
+  syncSelection();
+  const v = state.view;
+  const list = rows();
+  let html = '';
+  if (v.review?.notes.length) html += `<div class="notes">${v.review.notes.map(esc).join('<br>')}</div>`;
+  if (!onScreen()) {
+    html = v.active ? activeCard(v.active, state.selIndex === 0)
+      : '<div class="active-card empty"><div class="eyebrow">Working on</div><div class="title">Nothing yet. Pick a task and press ⏎</div></div>';
+  }
+  let section = null;
+  for (let i = list[0]?.section === 'active' ? 1 : 0; i < list.length; i += 1) {
+    const r = list[i];
+    if (r.section !== section) {
+      section = r.section;
+      html += `<div class="label">${esc(sectionTitle(section))}</div>`;
+    }
+    html += row(r.item, i, i === state.selIndex, {
+      tier: section === 'picked', pin: section !== 'pinned', wf: section !== 'waiting', top3: state.screen === 'daily',
+    });
+  }
+  if (inAll() && !list.length) html += '<div class="empty-list">Nothing matches. <b>/</b> then <b>⌘⏎</b> adds it as a task.</div>';
+  else if (state.query.trim() && !list.some((r) => r.section !== 'active')) html += '<div class="empty-list">Nothing here matches. <b>⌘/</b> looks in all tasks.</div>';
+  else if (inInbox() && !list.length) html += '<div class="empty-list">Inbox zero. <b>esc</b> goes back.</div>';
+  else if (inReview() && !list.length) html += '<div class="empty-list">Nothing to review. <b>⌘⏎</b> marks it done.</div>';
+  else if (list.length === (v.active ? 1 : 0)) html += '<div class="empty-list">All clear. <b>⌘/</b> shows all tasks.</div>';
+  el.list.innerHTML = html;
+}
+
+const k = (key, label) => `<b>${key}</b> ${label}`;
+const lead = (label) => `<span class="lead">${label}</span>`;
+const hintLine = (...parts) => parts.map((x) => `<span class="h">${x}</span>`).join('');
+
+function hints() {
+  const c = state.chord;
+  if (c === 'due' || c === 'start') {
+    return hintLine(lead(forTasks(c === 'due' ? 'Due' : 'Snooze until')), k('t', 'today'), ...dayKeyLabels(state.view.today).map((label, i) => k(i + 1, label)), k('5–9', 'in days'), k('w', 'next week'), k('m', 'next month'), k('e', 'type it'), k('⌫', 'clear'), k('esc', 'back'));
+  }
+  if (c === 'priority') return hintLine(lead(forTasks('Priority')), k('1', 'highest'), k('2', 'high'), k('3', 'medium'), k('4', 'low'), k('5', 'lowest'), k('0 ⌫', 'none'), k('esc', 'back'));
+  if (c === 'review') return hintLine(lead('Review'), k('d', 'daily'), k('w', 'weekly'), k('m', 'monthly'), k('esc', 'back'));
+  if (c === 'area' || c === 'filterArea') {
+    return hintLine(
+      lead(c === 'area' ? forTasks('Area') : 'Filter by area'), ...areaKeys().map(([key, a]) => k(key, a)),
+      ...(c === 'area' ? [k('⌘N', 'new area'), k('⌫', 'none')] : []), k('esc', 'back'),
+    );
+  }
+  if (c === 'repeat') return hintLine(lead(forTasks('Repeat')), ...Object.entries(REPEAT_KEYS).map(([key, r]) => k(key, r)), k('e', 'type it'), k('⌫', 'no repeat'), k('esc', 'back'));
+  if (c === 'filter') return hintLine(lead('Filter'), k('a', 'area'), k('+', 'project'), k('#', 'tag'), k('@', 'person'), k('esc', state.filter ? 'clear the filter' : 'back'));
+  if (c === 'group') {
+    return hintLine(lead('Group by'), ...Object.entries(GROUP_KEYS).map(([key, by]) => k(key, GROUP_LABELS[by])), k('esc', state.group ? 'ungroup' : 'back'));
+  }
+  const p = state.prompt;
+  if (p?.kind === 'find') {
+    return hintLine(k('↓ ⏎', 'to the list'), ...(inAll() ? [] : [k('⌘/', 'all tasks')]), k('⌘⏎', 'new task from what you typed'), k('esc', 'close'));
+  }
+  if (p?.kind === 'area') return hintLine(k('⏎', 'create'), k('esc', 'cancel'));
+  if (p?.kind === 'capture') return hintLine(k('⏎', 'add to inbox'), k('⌘⏎', 'add and work on it'), k('esc', 'cancel'));
+  if (p?.kind === 'title') return hintLine(k('⏎', 'save'), k('tab', 'whole line'), k('esc', 'cancel'));
+  if (p?.kind === 'line') return hintLine(k('⏎', 'save'), k('tab', 'title only'), k('esc', 'cancel'));
+  if (COMPLETING.includes(p?.kind)) {
+    const [first, ...more] = suggestions(p);
+    return hintLine(
+      ...(first ? [k('tab', first), ...more.map((x) => `<span class="more">${esc(x)}</span>`)] : []),
+      k('⏎', PROMPT_ENTER[p.kind] ?? 'save'), ...(NEW_KEY[p.kind] ? [k('⌘N', NEW_KEY[p.kind])] : []), k('esc', 'cancel'),
+    );
+  }
+  if (p) return hintLine(k('⏎', 'save'), k('esc', 'cancel'));
+  if (state.marked) {
+    return hintLine(
+      lead(`${targets().length} tasks`), k('x', 'done'), k('-', 'cancel'), k('t', 'top 3'), k('1 2 3', 'now, next, later'), k('w', 'waiting'),
+      k('u', 'priority'), k('d', 'due'), k('s', 'snooze'), k('⇧R', 'repeat'), k('a', 'area'), k('+', 'project'), k('#', 'tags'), k('@', 'person'),
+      k('p', 'pin'), k('⌘C', 'copy'), k('⇧↑ ⇧↓', 'more or fewer'), k('esc', 'just one'), k('⌘Z', 'undo'),
+    );
+  }
+  // One keymap for every view: the home list, all tasks, the inbox and the reviews.
+  const pinned = selected()?.pinned;
+  const review = state.view.reviewsDue?.length ? '<span class="due">review</span>' : 'review';
+  const back = state.query.trim() ? 'clear search' : state.filter ? 'clear filter' : state.group ? 'ungroup' : onScreen() ? 'home' : null;
+  const suggested = state.suggest?.id === selected()?.id && state.suggest?.items?.length;
+  return hintLine(
+    ...(onScreen() ? [lead(SCREENS[state.screen])] : []), ...(inReview() ? [k('⌘⏎', 'review done'), k('j', 'keep')] : []),
+    ...(suggested ? [k('4–0', 'take a suggestion')] : []),
+    k('⏎', 'work on'), k('x', 'done'), k('-', 'cancel'), k('t', 'top 3'), k('1 2 3', 'now, next, later'), k('w', 'waiting'),
+    k('u', 'priority'), k('d', 'due'), k('s', 'snooze'), k('⇧R', 'repeat'), k('a', 'area'), k('+', 'project'), k('#', 'tags'), k('@', 'person'),
+    k('p', pinned ? 'unpin' : 'pin'), ...(pinned ? [k('⇧O ⇧P', 'move pin')] : []), k('e', 'edit'), ...(linkOf(selected()) ? [k('l', 'link')] : []), k('o', 'Obsidian'),
+    k('⇧↑ ⇧↓', 'select several'), k('.', 'pause'), k('/', 'search'), ...(inAll() ? [] : [k('⌘/', 'all tasks')]), k('n', 'new'), k('i', inInbox() ? 'home' : 'inbox'), k('r', review),
+    k('⌘F', 'filter'), k('g', 'group'), ...(back ? [k('esc', back)] : []), k('⌘Z', 'undo'), k('⌘,', 'settings'), k('?', 'keys'),
+  );
+}
+
+function renderFull() {
+  const v = state.view;
+  const c = v.counts;
+  const q = state.prompt?.kind !== 'find' ? state.query.trim() : '';
+  el.date.innerHTML = esc(onScreen() ? SCREENS[state.screen] : dateTitle(v.today))
+    + (state.filter ? ` <span class="filter">${esc(filterLabel(state.filter))}</span>` : '')
+    + (state.group ? ` <span class="filter">by ${esc(GROUP_LABELS[state.group])}</span>` : '')
+    + (q ? ` <span class="filter">“${esc(q)}”</span>` : '');
+  if (inAll()) {
+    const n = v.sections.reduce((sum, s) => sum + s.tasks.length, 0);
+    el.counts.textContent = `${n} ${n === 1 ? 'task' : 'tasks'}`;
+  } else if (inInbox()) el.counts.textContent = c.inbox ? `${c.inbox} to process` : 'all processed';
+  else if (inReview()) {
+    const n = v.sections.reduce((sum, s) => sum + s.tasks.length, 0);
+    el.counts.textContent = `${n} to review · last ${v.review.last ? dateTitle(v.review.last) : 'never'}`;
+  } else {
+    const due = v.reviewsDue?.length ? [`<span class="due">${esc(v.reviewsDue.join(', '))} review due</span>`] : [];
+    el.counts.innerHTML = [`${c.now} now`, c.wf && `${c.wf} waiting`, c.inbox && `${c.inbox} inbox`].filter(Boolean)
+      .concat(due).join(' · ');
+  }
+  renderList();
+  el.list.querySelector('.sel')?.scrollIntoView({ block: 'nearest' });
+  el.hints.innerHTML = hints();
+  el.help.hidden = !state.help;
+  renderSettings();
+}
+
+function renderFloater() {
+  const v = state.view;
+  const a = v.active;
+  const list = state.floaterTop3 ? v.sections.filter((s) => s.id === 'pinned' || s.id === 'top3').flatMap((s) => s.tasks) : [];
+  const cls = (t) => [t.pinned && 'pin', t.overdue && 'late'].filter(Boolean).join(' ');
+  el.floater.innerHTML = `<div class="f-inner${list.length ? ' with-list' : ''}" style="--n: ${list.length}">`
+    + `<div class="f-active${a ? '' : ' empty'}"><span class="dot"></span><span class="txt">${a ? esc(a.text) : 'Nothing in progress'}</span></div>`
+    + (list.length ? `<ol class="f-list">${list.map((t) => `<li class="${cls(t)}">${esc(t.text)}</li>`).join('')}</ol>` : '')
+    + '</div>';
+}
+
+const filterLabel = (f) => (f.area ? `area ${f.area}` : f.project ? `+${f.project}` : f.tag.replace(/^#agenda\//, '@'));
+
+// g then one of these groups the view; the same key again, or esc, ungroups it.
+const GROUP_KEYS = { d: 'due', a: 'area', '+': 'project', '#': 'tag', '@': 'person' };
+const GROUP_LABELS = { due: 'due date', area: 'area', project: 'project', tag: 'tag', person: 'person' };
+
+// The native shell shows the active task in the menu bar.
+let lastStatus = null;
+function postStatus() {
+  const text = state.view?.active?.text ?? '';
+  if (!native || text === lastStatus) return;
+  lastStatus = text;
+  native.postMessage({ type: 'status', text });
+}
+
+// Only the visible surface is drawn, so the full view keeps its place while the floater shows.
+function render() {
+  document.documentElement.dataset.mode = state.mode;
+  if (!state.view) return;
+  if (state.mode === 'full') renderFull();
+  else renderFloater();
+  postStatus();
+  scheduleSuggest();
+}
+
+// Asks the gateway for suggestions once the selection rests on a task; a new line asks again.
+let suggestTimer;
+function scheduleSuggest() {
+  const item = state.mode === 'full' && state.prefs.suggest && !state.marked ? selected() : null;
+  const key = item ? `${item.id}\n${item.raw}` : null;
+  if (state.suggest?.key === key) return;
+  clearTimeout(suggestTimer);
+  state.suggest = key ? { key, id: item.id, items: null } : null;
+  if (!key) return;
+  suggestTimer = setTimeout(() => fetchSuggest(item, key), SUGGEST_DELAY_MS);
+}
+
+async function fetchSuggest(item, key) {
+  try {
+    const r = await request(`/api/suggest?${new URLSearchParams({ id: item.id, raw: item.raw })}`);
+    if (state.suggest?.key !== key) return;
+    state.suggest = { ...state.suggest, items: r.suggestions, source: r.source, reason: r.reason };
+    render();
+    // While the model loads, ask again: the strip shows how far it got, then the suggestions.
+    if (r.source === 'off' && /^loading/.test(r.reason ?? '')) suggestTimer = setTimeout(() => fetchSuggest(item, key), 2000);
+  } catch {
+    // a stale line or no gateway: no suggestions
+  }
+}
+
+// 4 to 0 take the suggestion with that key; the others keep theirs.
+async function takeSuggestion(key) {
+  const item = selected();
+  const s = state.suggest;
+  const x = s?.id === item?.id ? s.items?.find((y) => y.key === key) : null;
+  if (!x) return;
+  const change = { area: ['area', x.value], project: ['project', x.value], tag: ['tags', [...item.labels, x.value]], wf: ['wf'] }[x.kind];
+  const before = state.suggest;
+  const v = await act(item, ...change);
+  if (!v) return;
+  if (v.touched && before.id === v.touched.id) {
+    clearTimeout(suggestTimer);
+    state.suggest = { ...before, key: `${v.touched.id}\n${v.touched.raw}`, items: before.items.filter((y) => y !== x) };
+    render();
+  }
+  toast(`Added ${x.label}`);
+}
+
+// Actions
+
+const DONE_TOAST = { done: 'Done', cancel: 'Cancelled' };
+
+async function act(item, action, value, extra = {}) {
+  if (!item) return null;
+  try {
+    const v = await request('/api/act', { id: item.id, raw: item.raw, action, value, ...extra, view: state.screen, filter: filterParams() });
+    if (state.picked?.id === item.id) state.picked = v.touched;
+    state.view = v;
+    render();
+    if (DONE_TOAST[action]) toast(`${DONE_TOAST[action]} · ⌘Z undoes`);
+    if (action === 'pin') toast(v.touched?.pinned ? 'Pinned · ⇧O ⇧P move it' : 'Unpinned');
+    return v;
+  } catch (e) {
+    handleError(e);
+    return null;
+  }
+}
+
+// An action on the tasks the keys change, one or several: one request either way, so one ⌘Z.
+// valueFor gives each task a value of its own (the tags of several).
+async function actOn(items, action, value, { valueFor, ...extra } = {}) {
+  if (items.length < 2) return act(items[0], action, valueFor && items[0] ? valueFor(items[0]) : value, extra);
+  try {
+    const list = items.map((t) => ({ id: t.id, raw: t.raw, ...(valueFor ? { value: valueFor(t) } : {}) }));
+    const v = await request('/api/act', { items: list, action, value, ...extra, view: state.screen, filter: filterParams() });
+    const picked = v.touched.find((t) => t.id === state.picked?.id);
+    if (picked) state.picked = picked;
+    state.view = v;
+    render();
+    if (DONE_TOAST[action]) toast(`${DONE_TOAST[action]}: ${items.length} tasks · ⌘Z undoes`);
+    if (action === 'pin') toast(`${v.touched[0]?.pinned ? 'Pinned' : 'Unpinned'} ${items.length} tasks`);
+    return v;
+  } catch (e) {
+    handleError(e);
+    return null;
+  }
+}
+
+// w, t and p: on for all the tasks unless all have it already, then off for all.
+function toggleAll(action, has) {
+  const items = targets();
+  const on = !items.every(has);
+  return actOn(items.filter((t) => has(t) !== on), action);
+}
+
+function movePin(item, action) {
+  if (!item) return null;
+  if (!item.pinned) {
+    toast('Pin it first: p');
+    return null;
+  }
+  return act(item, action);
+}
+
+async function undo() {
+  try {
+    state.view = await request('/api/undo', { view: state.screen, filter: filterParams() });
+    render();
+    toast('Undone');
+  } catch (e) {
+    handleError(e);
+  }
+}
+
+// Through the Mac app links open in Mail, Slack or Obsidian too. Slack's app opens a message only from
+// its own slack:// link, which the gateway works out; without one the link opens in the browser.
+async function openUrl(url) {
+  if (!native) return void window.open(url, '_blank', 'noopener');
+  const app = slackLink(url) === url ? await request(`/api/slack/app-link?${new URLSearchParams({ url })}`).catch(() => null) : null;
+  native.postMessage({ type: 'open', url: app?.url ?? url });
+}
+
+// The clipboard: through the Mac app when there is one, else the browser's.
+function copy(text, message) {
+  if (native) native.postMessage({ type: 'copy', text });
+  else navigator.clipboard?.writeText(text);
+  toast(message);
+}
+
+// ⌘C in the Mac app (its Edit menu has the key): the selected task's text, unless a field or the
+// settings have the keyboard. True when it copied.
+function copyText() {
+  if (state.mode !== 'full' || state.prompt || state.settings || !selected()) return false;
+  const items = targets();
+  copy(items.map((t) => t.text).join('\n'), items.length > 1 ? `Copied ${items.length} texts` : 'Copied the text');
+  return true;
+}
+
+// ⇧⌘C: a link to the task; the first time, the task gets a block id (^tro-…) to link to.
+async function copyLink(items) {
+  const v = await actOn(items, 'link');
+  const urls = [v?.touched].flat().filter(Boolean).map(taskUrl).filter(Boolean);
+  if (urls.length) copy(urls.join('\n'), urls.length > 1 ? `Copied ${urls.length} links` : 'Copied the link');
+}
+
+// tro://task/… (the Mac app hands it over): the task selected where it is listed, else picked on
+// the home list.
+async function openLink(text) {
+  const link = parseTaskUrl(text);
+  if (!link) return toast(`Not a Trotzdem link: ${text}`);
+  try {
+    const { item, open, status } = await request(`/api/task?${new URLSearchParams({ block: link.blockId, file: link.path ?? '' })}`);
+    if (!open) return toast(status === 'x' ? 'That task is done' : status === '-' ? 'That task is cancelled' : 'That task is not in Trotzdem');
+    await load();
+    if (!rows().some((r) => r.item.id === item.id)) {
+      if (onScreen()) await setScreen('focus');
+      pick(item);
+    }
+    state.selId = item.id;
+    render();
+  } catch (e) {
+    handleError(e);
+  }
+  return null;
+}
+
+function openInObsidian(t) {
+  openUrl(`obsidian://adv-uri?vault=${encodeURIComponent(state.vaultName)}&filepath=${encodeURIComponent(t.path)}&line=${t.line + 1}`);
+}
+
+function collapse() {
+  native?.postMessage({ type: 'collapse' });
+}
+
+// Prompt line: find, new task, edit text, exact dates
+
+function openPrompt(kind, { label, value = '', placeholder = '', item = null, items = item ? [item] : [] }) {
+  state.prompt = { kind, item, items, results: [], sel: 0, query: '' };
+  state.chord = null;
+  el.label.textContent = label;
+  el.input.value = value;
+  el.input.placeholder = placeholder;
+  el.prompt.hidden = false;
+  el.input.focus();
+  el.input.setSelectionRange(value.length, value.length);
+  render();
+}
+
+function closePrompt() {
+  state.prompt = null;
+  el.prompt.hidden = true;
+  el.input.blur();
+  render();
+}
+
+// The areas, projects and tags the open tasks use: the only ones the pickers offer.
+async function loadFacets() {
+  try {
+    state.facets = await request('/api/facets');
+  } catch {
+    // keep the last ones
+  }
+  if (state.prompt || state.chord) render();
+}
+
+const areaKeys = () => letterKeys(state.facets.areas.map(([a]) => a));
+const names = (list) => list.map(([x]) => x);
+const projectOf = (v) => v.trim().replace(/^#?(p\/)?/, '').replace(/\s+/g, '-');
+const tagOf = (v) => v.trim().replace(/^#?/, '#');
+const personOf = (v) => v.trim().replace(/^@|^#?agenda\//, '');
+// People are the #agenda/<name> tags in use.
+const people = () => names(state.facets.tags).filter((x) => x.startsWith('#agenda/')).map((x) => x.slice(8));
+
+// Prompts that complete with tab, what ⏎ says, and what ⌘N makes in them.
+const COMPLETING = ['tags', 'project', 'repeat', 'filterProject', 'filterTag', 'filterPerson'];
+const PROMPT_ENTER = { project: 'set', filterProject: 'pick', filterTag: 'pick', filterPerson: 'pick' };
+const NEW_KEY = { project: 'new project', tags: 'save with new tags' };
+
+function suggestions(p) {
+  const value = el.input.value;
+  if (p.kind === 'repeat') {
+    const typed = value.trim().toLowerCase();
+    return matchNames([...Object.values(REPEAT_KEYS), 'every 2 weeks', 'every week when done', 'every month on the 1st'], typed)
+      .filter((x) => x !== typed).slice(0, 6);
+  }
+  if (p.kind === 'project' || p.kind === 'filterProject') {
+    return matchNames(names(state.facets.projects), projectOf(value)).filter((x) => x !== projectOf(value)).slice(0, 6);
+  }
+  if (p.kind === 'filterTag') return matchNames(names(state.facets.tags), tagOf(value)).filter((x) => x !== tagOf(value)).slice(0, 6);
+  if (p.kind === 'filterPerson') return matchNames(people(), personOf(value)).filter((x) => x !== personOf(value)).slice(0, 6);
+  const words = value.split(/\s+/);
+  const typed = tagOf(words.at(-1));
+  if (typed === '#') return [];
+  const have = new Set(words.slice(0, -1).map(tagOf));
+  return matchNames(names(state.facets.tags), typed).filter((x) => !have.has(x)).slice(0, 6);
+}
+
+// What ⏎ picks in a picker: the name typed if it is known, else the first that matches.
+function pickOne(list, typed) {
+  if (list.includes(typed)) return typed;
+  return matchNames(list, typed)[0] ?? null;
+}
+
+function complete(p) {
+  const [first] = suggestions(p);
+  if (!first) return;
+  if (p.kind === 'tags') el.input.value = `${el.input.value.replace(/\S*$/, '')}${first} `;
+  else el.input.value = first;
+  render();
+}
+
+function openProjectPrompt(items) {
+  const [item] = items;
+  if (!item) return;
+  loadFacets();
+  const value = items.every((t) => t.project === item.project) ? item.project ?? '' : '';
+  openPrompt('project', { label: forTasks('Project'), value, placeholder: 'a project in use; tab completes, ⌘N makes a new one', item, items });
+}
+
+// person: @ opens the tags with #agenda/ typed, so the names in use complete. Several tasks start from
+// the tags they share; what is added to those or taken out changes on each, their other tags stay.
+function openTagsPrompt(items, { person = false } = {}) {
+  const [item] = items;
+  if (!item) return;
+  loadFacets();
+  const shared = item.labels.filter((x) => items.every((t) => t.labels.includes(x)));
+  const value = `${shared.length ? `${shared.join(' ')} ` : ''}${person ? '#agenda/' : ''}`;
+  openPrompt('tags', { label: forTasks(person ? 'Person' : 'Tags'), value, placeholder: 'tags in use; tab completes, ⌘N saves new ones too', item, items });
+  state.prompt.shared = shared;
+}
+
+// / searches the view you are in: the words narrow its list as they are typed.
+function openFind() {
+  const placeholder = inAll() ? 'Words from any open task; ⌘⏎ adds them as a task'
+    : 'Words from the tasks here; ⌘/ looks in all tasks, ⌘⏎ adds them as a task';
+  openPrompt('find', { label: 'Find', value: state.query, placeholder });
+  el.input.select();
+}
+
+// ⌘/: All tasks with the search field, taking along the words already typed.
+async function openAll() {
+  if (!inAll()) await setScreen('all', { keepQuery: true });
+  openFind();
+}
+
+function newArea(items) {
+  if (!items.length) return;
+  openPrompt('area', { label: forTasks('New area'), placeholder: 'one word, e.g. garden', item: items[0], items });
+}
+
+// A new inbox task from the prompt text; it ends up selected, so ⏎ starts it.
+async function capture(text, start) {
+  if (!text.trim()) {
+    closePrompt();
+    return;
+  }
+  try {
+    const v = await request('/api/capture', { text, activate: start, view: state.screen, filter: filterParams() });
+    state.view = v;
+    closePrompt();
+    pick(v.touched);
+    render();
+    toast(start ? 'Added. Working on it' : 'Added to the inbox');
+  } catch (e) {
+    handleError(e);
+  }
+}
+
+// withMeta: ⌘⏎. withNew: ⌘N, which lets a new area, project or tag in.
+async function submitPrompt(p, value, withMeta, withNew = false) {
+  if (p.kind === 'find') {
+    if (withMeta) await capture(value, false);
+    else toList();
+    return;
+  }
+  if (p.kind === 'capture') {
+    await capture(value, withMeta);
+    return;
+  }
+  if (p.kind === 'area') {
+    const area = value.trim().toLowerCase().replace(/^#?(a\/)?/, '').replace(/\s+/g, '-');
+    closePrompt();
+    if (area) await actOn(p.items, 'area', area, { create: true });
+    return;
+  }
+  if (p.kind === 'filterPerson') {
+    const name = pickOne(people(), personOf(value));
+    if (!name) {
+      toast(`No open task has @${personOf(value)}`);
+      return;
+    }
+    closePrompt();
+    await setFilter({ tag: `#agenda/${name}` });
+    return;
+  }
+  if (p.kind === 'filterProject' || p.kind === 'filterTag') {
+    const project = p.kind === 'filterProject';
+    const typed = project ? projectOf(value) : tagOf(value);
+    const name = pickOne(names(project ? state.facets.projects : state.facets.tags), typed);
+    if (!name) {
+      toast(`No open task has ${project ? '+' : ''}${typed}`);
+      return;
+    }
+    closePrompt();
+    await setFilter(project ? { project: name } : { tag: name });
+    return;
+  }
+  if (p.kind === 'repeat') {
+    const rule = value.trim().replace(/^(every\s+)?/i, 'every ');
+    closePrompt();
+    if (value.trim()) await repeat(p.items, rule);
+    return;
+  }
+  if (p.kind === 'tags') {
+    const tags = value.split(/\s+/).filter(Boolean).map(tagOf);
+    const fresh = tags.filter((x) => !p.items.some((t) => t.labels.includes(x)) && !names(state.facets.tags).includes(x));
+    if (fresh.length && !withNew) {
+      toast(`${fresh.join(' ')} ${fresh.length > 1 ? 'are' : 'is'} new · ⌘N adds ${fresh.length > 1 ? 'them' : 'it'}`);
+      return;
+    }
+    closePrompt();
+    const added = tags.filter((x) => !p.shared.includes(x));
+    const removed = p.shared.filter((x) => !tags.includes(x));
+    const valueFor = (t) => [...t.labels.filter((x) => !removed.includes(x)), ...added.filter((x) => !t.labels.includes(x))];
+    await actOn(p.items, 'tags', null, { create: withNew, valueFor });
+    return;
+  }
+  if (p.kind === 'project') {
+    const typed = projectOf(value);
+    if (!typed) {
+      closePrompt();
+      await actOn(p.items, 'project', null);
+      return;
+    }
+    const name = withNew ? typed : pickOne(names(state.facets.projects), typed);
+    if (!name) {
+      toast(`No project ${typed} yet · ⌘N makes it`);
+      return;
+    }
+    closePrompt();
+    await actOn(p.items, 'project', name, { create: withNew });
+    return;
+  }
+  if (p.kind === 'title' || p.kind === 'line') {
+    closePrompt();
+    if (!value.trim()) return;
+    const line = p.kind === 'title' ? setTitle(p.line, value) : setBody(p.line, value);
+    if (line === p.item.raw) return;
+    if (p.kind === 'title' && p.line === p.item.raw) await act(p.item, 'title', value.trim());
+    else await act(p.item, 'line', taskBody(line));
+    return;
+  }
+  const date = resolveDate(value, state.view.today);
+  if (!date) {
+    toast(`Try ${DATE_HINT}`);
+    return;
+  }
+  closePrompt();
+  await dateAct(p.items, p.kind, date);
+}
+
+// e edits the title: the text without tags, dates and link targets. Tab switches to everything after
+// the checkbox and back; the line keeps what was changed in either.
+function editTask(item) {
+  openPrompt('title', { label: 'Edit', value: taskTitle(item.raw), item });
+  state.prompt.line = item.raw;
+}
+
+function switchEdit(p, value) {
+  const toLine = p.kind === 'title';
+  if (value.trim()) p.line = toLine ? setTitle(p.line, value) : setBody(p.line, value);
+  const { line } = p;
+  openPrompt(toLine ? 'line' : 'title', { label: toLine ? 'Edit line' : 'Edit', value: toLine ? taskBody(line) : taskTitle(line), item: p.item });
+  state.prompt.line = line;
+}
+
+const cap = (s) => s[0].toUpperCase() + s.slice(1);
+const firstOfNextMonth = (today) => {
+  const [y, m] = today.split('-').map(Number);
+  return m === 12 ? `${y + 1}-01-01` : `${y}-${String(m + 1).padStart(2, '0')}-01`;
+};
+
+function openCompleting(kind, label, placeholder, item = null, value = '', items = item ? [item] : []) {
+  loadFacets();
+  openPrompt(kind, { label, placeholder, item, value, items });
+}
+
+// A repeat needs a date to come back on time; Tasks repeats a dateless task right away.
+async function repeat(items, rule) {
+  const v = await actOn(items, 'repeat', rule);
+  if (!v || !rule) return;
+  const dateless = [v.touched].flat().some((t) => t && !t.due && !t.start && !t.scheduled);
+  toast(dateless ? `${cap(rule)}. Give it a date (d) so it comes back on time` : cap(rule));
+}
+
+async function setFilter(filter) {
+  state.filter = filter;
+  state.selId = null;
+  state.selIndex = 0;
+  await load();
+  if (filter) toast(`Showing ${filterLabel(filter)} · ⌘F esc clears`);
+}
+
+// The selected task stays selected in its new place.
+async function setGroup(group) {
+  state.group = group;
+  await load();
+  if (group) toast(`Grouped by ${GROUP_LABELS[group]} · g esc ungroups`);
+}
+
+async function dateAct(items, field, date) {
+  const v = await actOn(items, field, date);
+  if (v && date) toast(`${field === 'due' ? 'Due' : 'Snoozed until'} ${relativeLabel(date, v.today)}`);
+}
+
+el.prompt.addEventListener('submit', (e) => e.preventDefault());
+el.input.addEventListener('input', () => {
+  if (state.prompt?.kind === 'find') {
+    state.query = el.input.value;
+    scheduleLoad();
+  } else if (state.prompt) render();
+});
+
+// From the search field to the list, which the words keep narrowed.
+function toList() {
+  closePrompt();
+  state.selIndex = 0;
+  state.selId = null;
+  render();
+}
+el.input.addEventListener('keydown', async (e) => {
+  const p = state.prompt;
+  if (!p) return;
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    closePrompt();
+    return;
+  }
+  if (COMPLETING.includes(p.kind) && e.key === 'Tab') {
+    e.preventDefault();
+    complete(p);
+    return;
+  }
+  if ((p.kind === 'title' || p.kind === 'line') && e.key === 'Tab') {
+    e.preventDefault();
+    switchEdit(p, el.input.value);
+    return;
+  }
+  if (p.kind === 'find' && e.metaKey && e.key === '/') {
+    e.preventDefault();
+    await openAll();
+    return;
+  }
+  if (p.kind === 'find' && e.key === 'ArrowDown') {
+    e.preventDefault();
+    toList();
+    return;
+  }
+  if (e.metaKey && e.key.toLowerCase() === 'n' && NEW_KEY[p.kind]) {
+    e.preventDefault();
+    await submitPrompt(p, el.input.value, false, true);
+    return;
+  }
+  if (e.key !== 'Enter' || e.isComposing) return;
+  e.preventDefault();
+  await submitPrompt(p, el.input.value, e.metaKey || e.ctrlKey);
+});
+
+// Chords: d, s, u, a and r take one more key
+
+async function resolveChord(key) {
+  const kind = state.chord;
+  state.chord = null;
+  if (kind === 'review') {
+    if (REVIEW_KEYS[key]) await openReview(REVIEW_KEYS[key]);
+    else render();
+    return;
+  }
+  if (kind === 'filter') {
+    if (key === 'a') chord('filterArea');
+    else if (key === '+') openCompleting('filterProject', 'Filter by project', 'tab completes');
+    else if (key === '#') openCompleting('filterTag', 'Filter by tag', '#agenda/mira, #ctx/call; tab completes');
+    else if (key === '@') openCompleting('filterPerson', 'Filter by person', 'mira, priya (#agenda/…); tab completes');
+    else if (key === 'Escape') await setFilter(null);
+    else render();
+    return;
+  }
+  if (kind === 'group') {
+    const by = GROUP_KEYS[key];
+    if (key === 'Escape' && state.group) await setGroup(null);
+    else if (by) await setGroup(by === state.group ? null : by);
+    else render();
+    return;
+  }
+  if (kind === 'filterArea') {
+    const area = areaKeys().find(([k2]) => k2 === key)?.[1];
+    if (area) await setFilter({ area });
+    else render();
+    return;
+  }
+  const items = targets();
+  const [item] = items;
+  if (!item || key === 'Escape') {
+    render();
+    return;
+  }
+  if (kind === 'due' || kind === 'start') {
+    if (key === 'e') {
+      openPrompt(kind, { label: forTasks(kind === 'due' ? 'Due' : 'Snooze until'), placeholder: DATE_HINT, item, items });
+      return;
+    }
+    if (key === 'Backspace') {
+      await actOn(items, kind, null);
+      return;
+    }
+    const date = key === 'm' ? firstOfNextMonth(state.view.today) : /^[1-9tw]$/.test(key) ? resolveDate(key, state.view.today) : null;
+    if (date) await dateAct(items, kind, date);
+    else render();
+    return;
+  }
+  if (kind === 'priority' && (PRIORITY_KEYS[key] || key === 'Backspace')) {
+    await actOn(items, 'priority', PRIORITY_KEYS[key] ?? '3');
+    return;
+  }
+  if (kind === 'repeat' && key === 'e') {
+    const rule = items.every((t) => t.recurrence === item.recurrence) ? item.recurrence ?? '' : '';
+    openCompleting('repeat', forTasks('Repeat'), 'every 2 weeks, every month on the 1st, every week when done', item, rule, items);
+    return;
+  }
+  if (kind === 'repeat' && (REPEAT_KEYS[key] || key === 'Backspace')) {
+    await repeat(items, REPEAT_KEYS[key] ?? null);
+    return;
+  }
+  if (kind === 'area') {
+    const area = areaKeys().find(([k2]) => k2 === key)?.[1];
+    if (area || key === 'Backspace') {
+      await actOn(items, 'area', area ?? null);
+      return;
+    }
+  }
+  render();
+}
+
+function chord(kind) {
+  if (!FREE_CHORDS.includes(kind) && !selected()) return;
+  state.chord = kind;
+  render();
+}
+
+// Opening a review runs the ceremony's first step (the daily one clears yesterday's top 3).
+async function openReview(kind) {
+  state.screen = kind;
+  state.query = '';
+  state.picked = null;
+  state.selId = null;
+  state.selIndex = 0;
+  try {
+    const v = await request('/api/review', { kind, step: 'start', view: kind, filter: filterParams() });
+    state.view = v;
+    render();
+    if (v.changed) toast(`Cleared yesterday's top 3 (${v.changed}) · ⌘Z undoes`);
+  } catch (e) {
+    handleError(e);
+  }
+}
+
+async function finishReview() {
+  const kind = state.screen;
+  state.query = '';
+  try {
+    const v = await request('/api/review', { kind, step: 'done', view: 'focus', filter: filterParams() });
+    state.screen = 'focus';
+    state.selId = null;
+    state.selIndex = 0;
+    state.view = v;
+    render();
+    toast(`${SCREENS[kind]} done`);
+  } catch (e) {
+    handleError(e);
+  }
+}
+
+// The search words belong to the view they were typed in; ⌘/ alone takes them along.
+async function setScreen(screen, { keepQuery = false } = {}) {
+  state.screen = screen;
+  if (!keepQuery) state.query = '';
+  state.picked = null;
+  state.selId = null;
+  state.selIndex = 0;
+  await load();
+}
+
+// Settings: ⌘, opens them; j k move, space or ⏎ switches, ← → change a value, esc closes. The
+// switches are kept in this surface, the suggestion settings in the gateway (/api/settings).
+function openSettings() {
+  state.settings = { sel: 0, gateway: null, hotkeys: null, recording: null, collapseDelay: null };
+  state.help = false;
+  state.chord = null;
+  native?.postMessage({ type: 'hotkeys' });
+  native?.postMessage({ type: 'collapseDelay' });
+  render();
+  request('/api/settings').then((g) => {
+    if (!state.settings) return;
+    state.settings.gateway = g;
+    render();
+  }, () => {});
+}
+
+// The Mac app's global shortcuts: what each does, by the name main.swift keeps it under.
+const HOTKEYS = [
+  ['show', 'Show or hide Trotzdem'], ['capture', 'New task from the clipboard'], ['mail', 'Task from Mail, Slack or the browser'],
+  ['privacy', 'Privacy'],
+];
+
+// How long the Mac app keeps the full view after Trotzdem loses focus, in seconds.
+const DELAYS = [0, 5, 10, 30, 60, 120, 300];
+const delayLabel = (s) => (s === 0 ? 'right away' : s < 60 ? `after ${s} s` : `after ${s / 60} min`);
+
+function settingRows() {
+  const rows = OPTIONS.map(([key, label]) => ({ kind: 'toggle', key, label }));
+  if (state.settings.hotkeys) rows.push(...HOTKEYS.map(([key, label]) => ({ kind: 'hotkey', key, label })));
+  if (state.settings.collapseDelay !== null) rows.push({ kind: 'delay', key: 'collapseDelay', label: 'Shrink to the floater' });
+  const g = state.settings.gateway;
+  if (!g) return rows;
+  rows.push({ kind: 'model', key: 'model', label: 'Model' }, ...BARS.map(([key, label]) => ({ kind: 'bar', key, label })));
+  // Reminders: only where the Mac app gives the gateway its helper; the list once macOS let Trotzdem in.
+  if (g.reminders?.available) {
+    rows.push({ kind: 'reminders', key: 'enabled', label: 'Move a Reminders list into the inbox' });
+    if (g.settings.reminders.enabled && g.reminders.lists) {
+      rows.push({ kind: 'reminders', key: 'list', label: 'List' }, { kind: 'reminders', key: 'after', label: 'In Reminders' });
+    }
+  }
+  return rows;
+}
+
+// Recording a shortcut: the next key with ⌘, ⌥ or ⌃ is it; ⌫ goes back to the default, esc keeps the old one.
+// The app lets go of its shortcuts meanwhile, so pressing one of them reaches the page.
+function recordHotkey(e) {
+  const s = state.settings;
+  const name = s.recording;
+  if (['Shift', 'Meta', 'Alt', 'Control', 'CapsLock'].includes(e.key)) return;
+  if (e.key === 'Escape' || e.key === 'Backspace') {
+    s.recording = null;
+    if (e.key === 'Backspace') native.postMessage({ type: 'setHotkey', name, spec: null });
+    else native.postMessage({ type: 'recordHotkey', on: false });
+    render();
+    return;
+  }
+  const spec = hotkeyFromEvent(e);
+  if (!spec) {
+    toast('Hold ⌘, ⌥ or ⌃ and press a letter, digit or sign');
+    return;
+  }
+  s.recording = null;
+  native.postMessage({ type: 'setHotkey', name, spec });
+  render();
+}
+
+function stopRecording() {
+  if (!state.settings?.recording) return;
+  state.settings.recording = null;
+  native?.postMessage({ type: 'recordHotkey', on: false });
+}
+
+function settingsKey(key) {
+  const s = state.settings;
+  const rows = settingRows();
+  const row = rows[s.sel];
+  if (key === 'Escape') state.settings = null;
+  else if (row?.kind === 'hotkey' && (key === ' ' || key === 'Enter')) {
+    s.recording = row.key;
+    native.postMessage({ type: 'recordHotkey', on: true });
+  } else if (row?.kind === 'hotkey' && key === 'Backspace') native.postMessage({ type: 'setHotkey', name: row.key, spec: null });
+  else if (key === 'j' || key === 'ArrowDown') s.sel = clamp(s.sel + 1, 0, rows.length - 1);
+  else if (key === 'k' || key === 'ArrowUp') s.sel = clamp(s.sel - 1, 0, rows.length - 1);
+  else if (key === ' ' || key === 'Enter') changeSetting(row, 1);
+  else if (key === 'l' || key === 'ArrowRight') changeSetting(row, 1);
+  else if (key === 'h' || key === 'ArrowLeft') changeSetting(row, -1);
+  render();
+}
+
+function changeSetting(row, step) {
+  if (row.kind === 'hotkey') return;
+  if (row.kind === 'toggle') {
+    state.prefs[row.key] = !state.prefs[row.key];
+    localStorage.setItem('tro.prefs', JSON.stringify(state.prefs));
+    return;
+  }
+  if (row.kind === 'delay') {
+    const i = DELAYS.findIndex((d) => d >= state.settings.collapseDelay);
+    native.postMessage({ type: 'setCollapseDelay', seconds: DELAYS[clamp((i < 0 ? DELAYS.length - 1 : i) + step, 0, DELAYS.length - 1)] });
+    return;
+  }
+  const { settings, models, reminders } = state.settings.gateway;
+  if (row.kind === 'reminders') {
+    const r = settings.reminders;
+    if (row.key === 'enabled') {
+      if (!r.enabled) toast('macOS may ask whether Trotzdem may use Reminders');
+      saveSettings({ reminders: { enabled: !r.enabled } });
+    } else if (row.key === 'after') saveSettings({ reminders: { after: r.after === 'delete' ? 'complete' : 'delete' } });
+    else {
+      // From no list yet, the first step picks the list Reminders adds to by default.
+      const { lists } = reminders;
+      const i = lists.findIndex((l) => l.id === r.list);
+      const next = i < 0 ? Math.max(0, lists.findIndex((l) => l.default)) : (i + step + lists.length) % lists.length;
+      saveSettings({ reminders: { list: lists[next].id } });
+    }
+    return;
+  }
+  if (row.kind === 'model') {
+    const i = models.findIndex((m) => m.key === settings.suggest.model);
+    saveSettings({ suggest: { model: models[(i + step + models.length) % models.length].key } });
+  } else {
+    const bar = clamp(Math.round((settings.suggest.bars[row.key] + step * BAR_STEP) * 100) / 100, 0, 1);
+    saveSettings({ suggest: { bars: { [row.key]: bar } } });
+  }
+}
+
+async function saveSettings(patch) {
+  try {
+    const g = await request('/api/settings', patch);
+    if (state.settings) state.settings.gateway = g;
+    // Ask again with the new settings.
+    state.suggest = null;
+    render();
+  } catch (e) {
+    handleError(e);
+  }
+}
+
+function renderSettings() {
+  el.settings.hidden = !state.settings;
+  if (!state.settings) return;
+  const g = state.settings.gateway;
+  const value = (row) => {
+    if (row.kind === 'hotkey') {
+      const h = state.settings.hotkeys[row.key];
+      if (state.settings.recording === row.key) return '<span class="recording">press the new shortcut</span>';
+      return `${esc(hotkeyLabel(h.spec))}${h.taken ? ' <span class="warn">taken by another app</span>' : ''}`;
+    }
+    if (row.kind === 'delay') return `‹ ${delayLabel(state.settings.collapseDelay)} ›`;
+    if (row.kind === 'model') {
+      const m = g.models.find((x) => x.key === g.settings.suggest.model);
+      return `‹ ${esc(m.label)} › <span class="size">${esc(m.size)}</span>`;
+    }
+    if (row.key === 'list') {
+      const list = g.reminders.lists.find((l) => l.id === g.settings.reminders.list);
+      return `‹ ${list ? esc(list.title) : 'pick one'} ›`;
+    }
+    if (row.key === 'after') return `‹ ${g.settings.reminders.after === 'delete' ? 'delete them' : 'complete them'} ›`;
+    return `‹ ${Math.round(g.settings.suggest.bars[row.key] * 100)}% ›`;
+  };
+  const checked = (row) => (row.kind === 'toggle' ? state.prefs[row.key] : g.settings.reminders.enabled);
+  const before = (row) => {
+    if (row.kind === 'hotkey' && row.key === HOTKEYS[0][0]) return '<h3>Shortcuts, from any app</h3>';
+    if (row.kind === 'delay') return '<h3>Window</h3>';
+    return row.kind === 'model' ? '<h3>Suggestions from similar tasks</h3>' : row.key === 'enabled' ? '<h3>Reminders</h3>' : '';
+  };
+  const after = (row) => {
+    if (row.kind === 'hotkey' && row.key === HOTKEYS.at(-1)[0]) {
+      return `<p class="note">${state.settings.recording ? 'esc keeps the old one' : '⏎ records a new one'}, ⌫ puts the default back.</p>`;
+    }
+    if (row.kind === 'delay') return '<p class="note">After Trotzdem loses focus. Coming back in time keeps the full view; esc shrinks it at once.</p>';
+    if (row.kind === 'bar' && row.key === BARS.at(-1)[0]) {
+      return '<p class="note">A label is offered when the similar tasks that have it carry this share of their weight. Lower offers more, and more wrong ones.</p>';
+    }
+    if (row.kind !== 'reminders' || row.key !== (g?.settings.reminders.enabled && g.reminders.lists ? 'after' : 'enabled')) return '';
+    if (g.reminders.error) return `<p class="note warn">${esc(g.reminders.error)}</p>`;
+    return '<p class="note">Every minute and when this window opens, the open reminders of the list move to the inbox. Repeating ones stay in Reminders.</p>';
+  };
+  el.options.innerHTML = settingRows().map((row, i) => before(row)
+    + `<div class="option${i === state.settings.sel ? ' sel' : ''}" data-row="${i}">`
+    + (row.kind === 'toggle' || row.key === 'enabled' ? `<span class="check">${checked(row) ? '✓' : ''}</span>${esc(row.label)}`
+      : `<span class="name${row.kind === 'hotkey' || row.kind === 'delay' ? ' wide' : ''}">${esc(row.label)}</span><span class="value">${value(row)}</span>`)
+    + `</div>${after(row)}`).join('');
+}
+
+function toggleFloaterTop3() {
+  state.floaterTop3 = !state.floaterTop3;
+  localStorage.setItem('tro.floaterTop3', state.floaterTop3 ? '1' : '0');
+  toast(state.floaterTop3 ? 'The floater shows pins and the top 3' : 'The floater shows the active task only');
+  render();
+}
+
+document.addEventListener('keydown', async (e) => {
+  if (state.mode !== 'full' || e.target === el.input || !state.view) return;
+  if (e.metaKey && e.key === ',') {
+    e.preventDefault();
+    openSettings();
+    return;
+  }
+  if (state.settings?.recording) {
+    e.preventDefault();
+    recordHotkey(e);
+    return;
+  }
+  if (state.settings) {
+    if (e.metaKey || e.key === 'Shift') return;
+    e.preventDefault();
+    settingsKey(e.key);
+    return;
+  }
+  if (e.metaKey && e.key.toLowerCase() === 'f') {
+    e.preventDefault();
+    chord('filter');
+    return;
+  }
+  if (e.metaKey && e.key.toLowerCase() === 'n' && state.chord === 'area') {
+    e.preventDefault();
+    state.chord = null;
+    newArea(targets());
+    return;
+  }
+  // ⌘C copies the task's text, ⇧⌘C a link to it.
+  if (e.metaKey && e.key.toLowerCase() === 'c' && selected()) {
+    e.preventDefault();
+    if (e.shiftKey) await copyLink(targets());
+    else copyText();
+    return;
+  }
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
+    e.preventDefault();
+    await undo();
+    return;
+  }
+  if (e.metaKey && e.key === '/') {
+    e.preventDefault();
+    await openAll();
+    return;
+  }
+  if (e.metaKey && e.key === 'Enter' && inReview()) {
+    e.preventDefault();
+    await finishReview();
+    return;
+  }
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  // Shift on its own is the way to + # ⇧R, not a key: it must not end a chord or close the help.
+  if (e.key === 'Shift' || e.key === 'CapsLock') return;
+  if (state.help) {
+    e.preventDefault();
+    state.help = false;
+    render();
+    return;
+  }
+  if (state.chord) {
+    e.preventDefault();
+    await resolveChord(e.key);
+    return;
+  }
+  const item = selected();
+  const items = targets();
+  // Keys for one task say so while several are selected.
+  const one = (fn) => () => (state.marked ? toast('That is for one task · esc selects just one') : fn());
+  const keys = {
+    ArrowDown: () => (e.shiftKey ? extend(1) : move(1)),
+    j: () => move(1),
+    J: () => extend(1),
+    ArrowUp: () => (e.shiftKey ? extend(-1) : move(-1)),
+    k: () => move(-1),
+    K: () => extend(-1),
+    Home: () => (e.shiftKey ? extend(-Infinity) : move(-Infinity)),
+    End: () => (e.shiftKey ? extend(Infinity) : move(Infinity)),
+    Enter: one(() => (item?.active ? toast('Already working on it') : act(item, 'activate'))),
+    '.': () => act(state.view.active, 'pause'),
+    p: () => toggleAll('pin', (t) => t.pinned),
+    O: one(() => movePin(item, 'pinUp')),
+    P: one(() => movePin(item, 'pinDown')),
+    x: () => actOn(items, 'done'),
+    '-': () => actOn(items, 'cancel'),
+    t: () => toggleAll('top3', (t) => t.top3),
+    1: () => actOn(items, 'tier', 'now'),
+    2: () => actOn(items, 'tier', 'next'),
+    3: () => actOn(items, 'tier', 'later'),
+    ...Object.fromEntries(['4', '5', '6', '7', '8', '9', '0'].map((d) => [d, one(() => takeSuggestion(d))])),
+    d: () => chord('due'),
+    s: () => chord('start'),
+    u: () => chord('priority'),
+    R: () => chord('repeat'),
+    r: () => chord('review'),
+    '+': () => openProjectPrompt(items),
+    '#': () => openTagsPrompt(items),
+    '@': () => openTagsPrompt(items, { person: true }),
+    g: () => chord('group'),
+    a: () => chord('area'),
+    w: () => toggleAll('wf', (t) => t.wf),
+    e: one(() => item && editTask(item)),
+    n: () => openPrompt('capture', { label: 'New', placeholder: 'Task text; #now #a/home and dates work too' }),
+    '/': () => openFind(),
+    o: one(() => item && openInObsidian(item)),
+    l: one(() => (linkOf(item) ? openUrl(linkOf(item)) : toast('No link in this task'))),
+    F: () => toggleFloaterTop3(),
+    i: () => setScreen(inInbox() ? 'focus' : 'inbox'),
+    '?': () => {
+      state.help = true;
+      render();
+    },
+    Escape: () => {
+      if (state.marked) {
+        state.marked = null;
+        render();
+      } else if (state.query.trim()) {
+        state.query = '';
+        load();
+      } else if (state.filter) {
+        setFilter(null);
+      } else if (state.group) {
+        setGroup(null);
+      } else if (onScreen()) {
+        setScreen('focus');
+      } else if (state.picked) {
+        state.picked = null;
+        render();
+      } else {
+        collapse();
+      }
+    },
+  };
+  const fn = keys[e.key];
+  if (!fn) return;
+  e.preventDefault();
+  await fn();
+});
+
+// Mouse: click selects, double-click works on it
+
+el.list.addEventListener('click', (e) => {
+  const take = e.target.closest('.suggest [data-key]');
+  if (take) {
+    takeSuggestion(take.dataset.key);
+    return;
+  }
+  const r = e.target.closest('[data-i]');
+  if (!r) return;
+  if (e.shiftKey) {
+    extend(Number(r.dataset.i) - state.selIndex);
+    return;
+  }
+  state.marked = null;
+  state.selIndex = Number(r.dataset.i);
+  state.selId = rows()[state.selIndex]?.item.id ?? null;
+  render();
+});
+
+el.list.addEventListener('dblclick', async (e) => {
+  const r = e.target.closest('[data-i]');
+  if (!r || e.target.closest('a.gh, a.mail, a.slack')) return;
+  const item = rows()[Number(r.dataset.i)]?.item;
+  if (item && !item.active) await act(item, 'activate');
+});
+
+el.counts.addEventListener('click', () => setScreen(inInbox() ? 'focus' : 'inbox'));
+
+el.help.addEventListener('click', () => {
+  state.help = false;
+  render();
+});
+
+// GitHub, mail and Slack links open in the browser, Mail or Slack; a click on one does not select its row.
+document.addEventListener('click', (e) => {
+  const a = e.target.closest?.('a.gh, a.mail, a.slack');
+  if (!a) return;
+  e.preventDefault();
+  e.stopPropagation();
+  openUrl(a.href);
+}, true);
+
+el.settings.addEventListener('click', (e) => {
+  const option = e.target.closest('[data-row]');
+  if (option) {
+    state.settings.sel = Number(option.dataset.row);
+    changeSetting(settingRows()[state.settings.sel], 1);
+  } else if (!e.target.closest('.help-card')) state.settings = null;
+  render();
+});
+
+el.floater.addEventListener('click', () => {
+  if (!native) setMode('full');
+});
+
+// Surface API for the native shell
+
+function setMode(mode) {
+  if (mode !== 'full' && mode !== 'floater') return;
+  if (mode === 'floater') {
+    state.chord = null;
+    state.help = false;
+    stopRecording();
+    state.settings = null;
+    if (state.prompt) closePrompt();
+    if (state.mode === 'full') state.collapsedAt = Date.now();
+  } else if (state.mode === 'floater' && Date.now() - state.collapsedAt > RETAIN_MS) {
+    state.screen = 'focus';
+    state.filter = null;
+    state.group = null;
+    state.query = '';
+    state.picked = null;
+    state.selId = null;
+    state.selIndex = 0;
+  }
+  // Opening the full view brings in what was added to Reminders since the last harvest.
+  if (mode === 'full' && state.mode !== 'full') request('/api/reminders/harvest', {}).catch(() => {});
+  state.mode = mode;
+  document.documentElement.dataset.mode = mode;
+  load();
+}
+
+// The native shell's new-task hotkey: the capture prompt, filled with the clipboard text, selected.
+function captureFrom(text) {
+  if (state.prompt) closePrompt();
+  state.chord = null;
+  openPrompt('capture', { label: 'New', value: text, placeholder: 'Task text; #now #a/home and dates work too' });
+  el.input.select();
+}
+
+// The Mac app's shortcuts, sent when the settings open and after a change: { name: { spec, default, taken } }.
+function showHotkeys(hotkeys) {
+  if (!state.settings) return;
+  state.settings.hotkeys = hotkeys;
+  render();
+}
+
+function showCollapseDelay(seconds) {
+  if (!state.settings) return;
+  state.settings.collapseDelay = seconds;
+  render();
+}
+
+window.tro = {
+  setMode, capture: captureFrom, settings: openSettings, open: openLink, copy: copyText, hotkeys: showHotkeys,
+  collapseDelay: showCollapseDelay,
+};
+
+const events = new EventSource('/api/events');
+events.addEventListener('change', scheduleLoad);
+events.addEventListener('hello', scheduleLoad);
+setInterval(load, 5 * 60_000);
+request('/api/health').then((h) => { state.vaultName = h.vaultName; }, () => {});
+render();
+native?.postMessage({ type: 'ready' });

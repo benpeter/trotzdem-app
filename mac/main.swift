@@ -1,0 +1,1105 @@
+// Trotzdem for macOS: a floating panel around the web UI that the local gateway serves.
+// Unfocused it is a translucent floater (active task, optionally the top 3); focused it expands
+// to the full view. Floater frame and screen and the full-view size are remembered.
+import AppKit
+import Carbon.HIToolbox
+import UserNotifications
+import WebKit
+
+// MARK: - Config (written into the bundle by build.sh)
+
+struct Config {
+    let repo: String
+    let vault: String
+    let port: Int
+
+    static func load() -> Config {
+        let url = Bundle.main.url(forResource: "config", withExtension: "json")
+        let json = url.flatMap { try? Data(contentsOf: $0) }
+            .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        return Config(
+            repo: json["repo"] as? String ?? "\(home)/trotzdem-app",
+            vault: json["vault"] as? String ?? "\(home)/vault",
+            port: json["port"] as? Int ?? 47821
+        )
+    }
+
+    var base: URL { URL(string: "http://127.0.0.1:\(port)/")! }
+}
+
+// MARK: - Gateway process
+
+final class Gateway {
+    private let config: Config
+    private var process: Process?
+    private var stopping = false
+
+    init(config: Config) { self.config = config }
+
+    func ensureRunning(_ done: @escaping () -> Void) {
+        var req = URLRequest(url: config.base.appendingPathComponent("api/health"))
+        req.timeoutInterval = 1
+        URLSession.shared.dataTask(with: req) { _, resp, _ in
+            let ok = (resp as? HTTPURLResponse)?.statusCode == 200
+            DispatchQueue.main.async {
+                if !ok { self.spawn() }
+                done()
+            }
+        }.resume()
+    }
+
+    // Through a login shell, so node comes from the user's nvm setup.
+    private func spawn() {
+        let logDir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/TRO")
+        try? FileManager.default.createDirectory(at: logDir, withIntermediateDirectories: true)
+        let logURL = logDir.appendingPathComponent("gateway.log")
+        if !FileManager.default.fileExists(atPath: logURL.path) {
+            FileManager.default.createFile(atPath: logURL.path, contents: nil)
+        }
+        let log = try? FileHandle(forWritingTo: logURL)
+        log?.seekToEndOfFile()
+
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/zsh")
+        var command = "exec node \"$0\" --vault \"$1\" --port \"$2\""
+        var args = ["\(config.repo)/server/main.js", config.vault, String(config.port)]
+        // The helper that harvests Reminders (reminders.swift); macOS asks Trotzdem, which started it.
+        if let helper = Bundle.main.path(forAuxiliaryExecutable: "tro-reminders") {
+            command += " --reminders \"$3\""
+            args.append(helper)
+        }
+        p.arguments = ["-lc", command] + args
+        p.standardOutput = log
+        p.standardError = log
+        p.terminationHandler = { [weak self] _ in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                guard let self, !self.stopping else { return }
+                self.ensureRunning {}
+            }
+        }
+        try? p.run()
+        process = p
+    }
+
+    func stop() {
+        stopping = true
+        process?.terminate()
+    }
+}
+
+// MARK: - Frames, remembered per screen
+
+enum FrameStore {
+    static func screenID(_ screen: NSScreen) -> String {
+        guard let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber,
+              let uuid = CGDisplayCreateUUIDFromDisplayID(number.uint32Value)?.takeRetainedValue()
+        else { return screen.localizedName }
+        return CFUUIDCreateString(nil, uuid) as String
+    }
+
+    static func screen(for frame: NSRect) -> NSScreen {
+        let center = NSPoint(x: frame.midX, y: frame.midY)
+        return NSScreen.screens.first { $0.frame.contains(center) }
+            ?? NSScreen.screens.max { area($0.frame.intersection(frame)) < area($1.frame.intersection(frame)) }
+            ?? NSScreen.main!
+    }
+
+    private static func area(_ r: NSRect) -> CGFloat { r.isNull ? 0 : r.width * r.height }
+
+    static func clamp(_ frame: NSRect, to v: NSRect) -> NSRect {
+        var f = frame
+        f.size.width = min(f.width, v.width)
+        f.size.height = min(f.height, v.height)
+        f.origin.x = min(max(f.minX, v.minX), v.maxX - f.width)
+        f.origin.y = min(max(f.minY, v.minY), v.maxY - f.height)
+        return f
+    }
+
+    // The same place on another screen, as far from the nearest edges.
+    static func carry(_ f: NSRect, from a: NSRect, to b: NSRect) -> NSRect {
+        let x = f.midX > a.midX ? b.maxX - (a.maxX - f.maxX) - f.width : b.minX + (f.minX - a.minX)
+        let y = f.midY > a.midY ? b.maxY - (a.maxY - f.maxY) - f.height : b.minY + (f.minY - a.minY)
+        return clamp(NSRect(x: x, y: y, width: f.width, height: f.height), to: b)
+    }
+
+    // The same share of another screen.
+    static func scale(_ f: NSRect, from a: NSRect, to b: NSRect) -> NSRect {
+        let sx = b.width / a.width, sy = b.height / a.height
+        return NSRect(x: b.minX + (f.minX - a.minX) * sx, y: b.minY + (f.minY - a.minY) * sy,
+                      width: f.width * sx, height: f.height * sy)
+    }
+
+    static func save(_ frame: NSRect, key: String) {
+        let s = screen(for: frame)
+        let rel = frame.offsetBy(dx: -s.frame.minX, dy: -s.frame.minY)
+        UserDefaults.standard.set(["screen": screenID(s), "rect": NSStringFromRect(rel)], forKey: key)
+    }
+
+    static func load(key: String) -> NSRect? {
+        guard let d = UserDefaults.standard.dictionary(forKey: key),
+              let id = d["screen"] as? String, let rect = d["rect"] as? String else { return nil }
+        let s = NSScreen.screens.first { screenID($0) == id } ?? NSScreen.main!
+        return clamp(NSRectFromString(rect).offsetBy(dx: s.frame.minX, dy: s.frame.minY), to: s.visibleFrame)
+    }
+}
+
+// MARK: - Views
+
+// A non-activating panel takes the keyboard without activating the app (like Spotlight), so the
+// app the user came from stays active. The menu bar is that app's, so our shortcuts live here.
+final class Panel: NSPanel {
+    var onReload: (() -> Void)?
+    var onPlace: ((String) -> Void)?
+
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { true }
+
+    // ⌃🌐 with F, C, R or an arrow, as in the Window menu of macOS. 🌐 makes the arrows of Apple
+    // keyboards Home, End, Page Up and Page Down, so those count as the arrows.
+    static let placeLetters = ["f": "fill", "c": "center", "r": "return"]
+    static let placeArrows: [NSEvent.SpecialKey: String] = [
+        .leftArrow: "left", .home: "left", .rightArrow: "right", .end: "right",
+        .upArrow: "top", .pageUp: "top", .downArrow: "bottom", .pageDown: "bottom",
+    ]
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        if mods == .control, event.modifierFlags.contains(.function),
+           let how = event.specialKey.flatMap({ Panel.placeArrows[$0] })
+               ?? Panel.placeLetters[event.charactersIgnoringModifiers?.lowercased() ?? ""] {
+            onPlace?(how)
+            return true
+        }
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        guard flags == .command, let key = event.charactersIgnoringModifiers?.lowercased() else {
+            return super.performKeyEquivalent(with: event)
+        }
+        // The panel doesn't activate Trotzdem, so the menu never sees these keys: they are sent from here.
+        // ⌘C goes to the menu's own action, which copies the selected task (Controller.copyCommand).
+        let actions: [String: Selector] = [
+            "x": #selector(NSText.cut(_:)), "c": #selector(Controller.copyCommand(_:)),
+            "v": #selector(NSText.paste(_:)), "a": #selector(NSText.selectAll(_:)),
+            "m": #selector(Controller.shrink(_:)), "w": #selector(Controller.shrink(_:)),
+            "h": #selector(NSApplication.hide(_:)),
+        ]
+        switch key {
+        case "q": NSApp.terminate(nil)
+        case "r": onReload?()
+        default:
+            guard let action = actions[key] else { return super.performKeyEquivalent(with: event) }
+            NSApp.sendAction(action, to: nil, from: self)
+        }
+        return true
+    }
+}
+
+// Transparent layer over the web view: drags the window, and in the floater a click expands it.
+final class DragView: NSView {
+    var onClick: (() -> Void)?
+    var onHover: ((Bool) -> Void)?
+    private var startMouse = NSPoint.zero
+    private var startOrigin = NSPoint.zero
+    private var moved = false
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func mouseDown(with event: NSEvent) {
+        startMouse = NSEvent.mouseLocation
+        startOrigin = window?.frame.origin ?? .zero
+        moved = false
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        let p = NSEvent.mouseLocation
+        let dx = p.x - startMouse.x, dy = p.y - startMouse.y
+        if !moved && abs(dx) + abs(dy) < 3 { return }
+        moved = true
+        window?.setFrameOrigin(NSPoint(x: startOrigin.x + dx, y: startOrigin.y + dy))
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        if !moved { onClick?() }
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
+    }
+
+    override func mouseEntered(with event: NSEvent) { onHover?(true) }
+    override func mouseExited(with event: NSEvent) { onHover?(false) }
+}
+
+// MARK: - Controller
+
+final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMessageHandler, WKNavigationDelegate,
+    UNUserNotificationCenterDelegate, NSMenuDelegate {
+    let config = Config.load()
+    lazy var gateway = Gateway(config: config)
+    var panel: Panel!
+    var web: WKWebView!
+    var drag: DragView!
+    var mode = "floater"
+    var floaterFrame = NSRect.zero
+    var lastFullFrame = NSRect.zero
+    var programmatic = false
+    var hotKeys: [EventHotKeyRef?] = []
+    var statusItem: NSStatusItem!
+    var statusText = ""
+    // Privacy (⌥⌘P): no floater, and only "Trotzdem" in the menu bar. Opening Trotzdem on purpose still works.
+    var privacy = UserDefaults.standard.bool(forKey: "privacy")
+    static let privacyHotKeyID: UInt32 = 100
+    // ⌥⌘[ opens the new-task prompt, filled with the clipboard text.
+    static let captureHotKeyID: UInt32 = 101
+    // ⌥⌘] makes a task of the message selected in Mail, linking to it.
+    static let mailHotKeyID: UInt32 = 102
+    static let showHotKeyID: UInt32 = 1
+    // The shortcuts: what the settings call each, its defaults key, its default (comma-separated
+    // keys), the id its presses come with. A key macOS refuses is marked taken.
+    static let hotKeySpecs: [(name: String, key: String, fallback: String, id: UInt32)] = [
+        ("show", "hotkey", "ctrl+opt+t, cmd+opt+t", showHotKeyID),
+        ("privacy", "privacyHotkey", "cmd+opt+p", privacyHotKeyID),
+        ("capture", "captureHotkey", "cmd+opt+[", captureHotKeyID),
+        ("mail", "mailHotkey", "cmd+opt+]", mailHotKeyID),
+    ]
+    var hotKeyTaken: [String: Bool] = [:]
+    // How long the full view stays when Trotzdem loses focus before it shrinks to the floater (seconds;
+    // 0 at once). Coming back meanwhile keeps it; the settings change it.
+    var collapseDelay: Double {
+        get { UserDefaults.standard.object(forKey: "collapseDelay") as? Double ?? 30 }
+        set { UserDefaults.standard.set(newValue, forKey: "collapseDelay") }
+    }
+    var collapseTimer: Timer?
+    // Where Fill, Center, a half or a quarter put the full view: it opens there again while the
+    // floater is on that screen, instead of beside the floater. Return to Previous Size undoes one.
+    var placed: NSRect?
+    var beforePlace: (frame: NSRect, placed: NSRect?)?
+    static let screenItemTag = 7
+    // The app that was active before us, to hand the keyboard back to when Trotzdem collapses.
+    var previousApp: NSRunningApplication?
+    let launchedAt = Date()
+    // A tro:// link that came before the page could take it (opening Trotzdem with a link).
+    var pendingLink: String?
+    // The Slack link whose workspace is being learned (learnSlackWorkspace); a newer one ends the watch.
+    var slackWatch = 0
+    var pageReady = false
+
+    let floaterMin = NSSize(width: 160, height: 34)
+    let fullMin = NSSize(width: 360, height: 300)
+    let headerHeight: CGFloat = 40
+
+    // The last other app to lose activation is the one Trotzdem took it from.
+    func applicationWillFinishLaunching(_ note: Notification) {
+        NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didDeactivateApplicationNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            if let app, app != NSRunningApplication.current { self?.previousApp = app }
+        }
+    }
+
+    func applicationDidFinishLaunching(_ note: Notification) {
+        setupMenu()
+        setupPanel()
+        setupStatusItem()
+        installHotKeyHandler()
+        registerHotKeys()
+        UNUserNotificationCenter.current().delegate = self
+        gateway.ensureRunning { self.loadPage() }
+    }
+
+    // ⌘-Tab (or the Dock) to Trotzdem opens the full view; right after launch it stays a floater.
+    func applicationDidBecomeActive(_ note: Notification) {
+        guard Date().timeIntervalSince(launchedAt) > 2 else { return }
+        expand()
+    }
+
+    func applicationWillTerminate(_ note: Notification) {
+        FrameStore.save(floaterFrame, key: "floaterFrame")
+        gateway.stop()
+    }
+
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        expand()
+        return false
+    }
+
+    // MARK: Setup
+
+    // The active task in the menu bar; a click opens or closes Trotzdem.
+    func setupStatusItem() {
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        statusItem.button?.target = self
+        statusItem.button?.action = #selector(statusClicked)
+        setStatus("")
+    }
+
+    @objc func statusClicked() { toggle() }
+
+    func setStatus(_ text: String) {
+        statusText = text
+        guard let button = statusItem?.button else { return }
+        let font = NSFont.menuBarFont(ofSize: 0)
+        button.toolTip = nil
+        guard !text.isEmpty, !privacy else {
+            button.attributedTitle = NSAttributedString(string: "Trotzdem", attributes: [.font: font])
+            return
+        }
+        let short = text.count > 40 ? text.prefix(39).trimmingCharacters(in: .whitespaces) + "…" : text
+        let title = NSMutableAttributedString(string: "● ", attributes: [
+            .font: font, .foregroundColor: NSColor(srgbRed: 0.92, green: 0.65, blue: 0.42, alpha: 1),
+        ])
+        title.append(NSAttributedString(string: short, attributes: [.font: font]))
+        button.attributedTitle = title
+        button.toolTip = text
+    }
+
+    func setupMenu() {
+        let main = NSMenu()
+        let appItem = NSMenuItem()
+        let appMenu = NSMenu()
+        appMenu.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",")
+        appMenu.addItem(withTitle: "Reload", action: #selector(reload), keyEquivalent: "r")
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "Hide Trotzdem", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "Quit Trotzdem", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appItem.submenu = appMenu
+        main.addItem(appItem)
+        let editItem = NSMenuItem()
+        let edit = NSMenu(title: "Edit")
+        edit.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        edit.addItem(withTitle: "Copy", action: #selector(copyCommand(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        editItem.submenu = edit
+        main.addItem(editItem)
+        let windowItem = NSMenuItem()
+        windowItem.submenu = windowMenu()
+        main.addItem(windowItem)
+        NSApp.mainMenu = main
+    }
+
+    // Not NSApp.windowsMenu: AppKit would add its own Fill, Center and Move items, which neither work
+    // while the panel has the keyboard without Trotzdem being active nor know about the floater.
+    func windowMenu() -> NSMenu {
+        let menu = NSMenu(title: "Window")
+        menu.delegate = self
+        // The floater is Trotzdem's minimized window; ⌘W does the same from the panel.
+        menu.addItem(withTitle: "Minimize to Floater", action: #selector(shrink(_:)), keyEquivalent: "m")
+        menu.addItem(withTitle: "Zoom", action: #selector(zoom(_:)), keyEquivalent: "")
+        menu.addItem(.separator())
+        func place(_ title: String, _ how: String, _ key: Int? = nil, letter: String = "") -> NSMenuItem {
+            let item = NSMenuItem(title: title, action: #selector(placeCommand(_:)),
+                                  keyEquivalent: key.map { String(Character(UnicodeScalar($0)!)) } ?? letter)
+            item.keyEquivalentModifierMask = [.control, .function]
+            item.representedObject = how
+            return item
+        }
+        menu.addItem(place("Fill", "fill", letter: "f"))
+        menu.addItem(place("Center", "center", letter: "c"))
+        let move = NSMenu(title: "Move & Resize")
+        move.addItem(place("Left", "left", NSLeftArrowFunctionKey))
+        move.addItem(place("Right", "right", NSRightArrowFunctionKey))
+        move.addItem(place("Top", "top", NSUpArrowFunctionKey))
+        move.addItem(place("Bottom", "bottom", NSDownArrowFunctionKey))
+        move.addItem(.separator())
+        ["Top Left", "Top Right", "Bottom Left", "Bottom Right"].forEach {
+            move.addItem(place($0, $0.replacingOccurrences(of: " ", with: "").lowercased()))
+        }
+        move.addItem(.separator())
+        move.addItem(place("Return to Previous Size", "return", letter: "r"))
+        let moveItem = NSMenuItem(title: "Move & Resize", action: nil, keyEquivalent: "")
+        moveItem.submenu = move
+        menu.addItem(moveItem)
+        return menu
+    }
+
+    // One "Move to …" item per other display, made when the menu opens.
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.items.filter { $0.tag == Controller.screenItemTag }.forEach(menu.removeItem)
+        let here = FrameStore.screen(for: panel.frame)
+        let others = NSScreen.screens.filter { $0 != here }
+        guard !others.isEmpty else { return }
+        let separator = NSMenuItem.separator()
+        separator.tag = Controller.screenItemTag
+        menu.addItem(separator)
+        for screen in others {
+            let item = NSMenuItem(title: "Move to \(screen.localizedName)", action: #selector(moveToScreen(_:)), keyEquivalent: "")
+            item.representedObject = FrameStore.screenID(screen)
+            item.tag = Controller.screenItemTag
+            menu.addItem(item)
+        }
+    }
+
+    func defaultFloaterFrame() -> NSRect {
+        let v = (NSScreen.main ?? NSScreen.screens[0]).visibleFrame
+        return NSRect(x: v.maxX - 356, y: v.maxY - 92, width: 340, height: 76)
+    }
+
+    func setupPanel() {
+        floaterFrame = FrameStore.load(key: "floaterFrame") ?? defaultFloaterFrame()
+        placed = FrameStore.load(key: "fullPlaced")
+        panel = Panel(contentRect: floaterFrame,
+                      styleMask: [.titled, .fullSizeContentView, .resizable, .nonactivatingPanel],
+                      backing: .buffered, defer: false)
+        panel.setFrame(floaterFrame, display: false)
+        panel.titlebarAppearsTransparent = true
+        panel.titleVisibility = .hidden
+        panel.titlebarSeparatorStyle = .none
+        [.closeButton, .miniaturizeButton, .zoomButton].forEach { panel.standardWindowButton($0)?.isHidden = true }
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = true
+        panel.level = .floating
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+        panel.hidesOnDeactivate = false
+        panel.isFloatingPanel = true
+        panel.isMovable = false
+        panel.minSize = floaterMin
+        panel.delegate = self
+        panel.onReload = { [weak self] in self?.loadPage() }
+        panel.onPlace = { [weak self] in self?.place($0) }
+
+        // A clear window: the page paints the opaque full view and the see-through floater.
+        let root = NSView()
+        panel.contentView = root
+
+        let cfg = WKWebViewConfiguration()
+        cfg.userContentController.add(self, name: "tro")
+        web = WKWebView(frame: root.bounds, configuration: cfg)
+        web.autoresizingMask = [.width, .height]
+        web.setValue(false, forKey: "drawsBackground")
+        web.navigationDelegate = self
+        root.addSubview(web)
+
+        drag = DragView(frame: root.bounds)
+        drag.onClick = { [weak self] in self?.expand() }
+        drag.onHover = { [weak self] on in
+            self?.js("document.documentElement.toggleAttribute('data-hover', \(on))")
+        }
+        root.addSubview(drag)
+        layoutDrag()
+
+        if !privacy { panel.orderFrontRegardless() }
+    }
+
+    // Floater: the whole window drags and clicks. Full view: only the header strip drags.
+    func layoutDrag() {
+        guard let bounds = panel.contentView?.bounds else { return }
+        if mode == "full" {
+            drag.frame = NSRect(x: 0, y: bounds.height - headerHeight, width: bounds.width, height: headerHeight)
+            drag.autoresizingMask = [.width, .minYMargin]
+        } else {
+            drag.frame = bounds
+            drag.autoresizingMask = [.width, .height]
+        }
+    }
+
+    func loadPage() {
+        pageReady = false
+        web.load(URLRequest(url: config.base))
+    }
+
+    @objc func reload() { loadPage() }
+
+    @objc func openSettings() {
+        expand()
+        js("tro.settings()")
+    }
+
+    // ⌘C (from the panel, or Edit > Copy) never reaches the page as a key: the page copies the
+    // selected task's text (tro.copy), and in a text field the selection is copied as usual.
+    @objc func copyCommand(_ sender: Any?) {
+        web?.evaluateJavaScript("tro.copy()") { result, _ in
+            if (result as? Bool) != true { NSApp.sendAction(#selector(NSText.copy(_:)), to: nil, from: sender) }
+        }
+    }
+
+    func js(_ code: String) {
+        web?.evaluateJavaScript(code, completionHandler: nil)
+    }
+
+    // MARK: Modes
+
+    func fullFrame() -> NSRect {
+        let v = FrameStore.screen(for: floaterFrame).visibleFrame
+        if let p = placedHere() { return FrameStore.clamp(p, to: v) }
+        let saved = UserDefaults.standard.string(forKey: "fullSize").map(NSSizeFromString)
+        let size = NSSize(width: max(saved?.width ?? 520, fullMin.width), height: max(saved?.height ?? 640, fullMin.height))
+        let f = floaterFrame
+        let right = f.midX > v.midX, top = f.midY > v.midY
+        let origin = NSPoint(x: right ? f.maxX - size.width : f.minX, y: top ? f.maxY - size.height : f.minY)
+        return FrameStore.clamp(NSRect(origin: origin, size: size), to: v)
+    }
+
+    func animate(to frame: NSRect) {
+        programmatic = true
+        let reduce = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = reduce ? 0 : 0.16
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            panel.animator().setFrame(frame, display: true)
+        }, completionHandler: { [weak self] in
+            guard let self else { return }
+            self.programmatic = false
+            if self.mode == "full" { self.lastFullFrame = self.panel.frame }
+            self.panel.invalidateShadow()
+        })
+    }
+
+    func expand() {
+        if NSApp.isHidden { NSApp.unhideWithoutActivation() }
+        if mode == "full" {
+            panel.makeKeyAndOrderFront(nil)
+            return
+        }
+        mode = "full"
+        panel.minSize = fullMin
+        panel.makeKeyAndOrderFront(nil)
+        layoutDrag()
+        js("tro.setMode('full')")
+        animate(to: fullFrame())
+        panel.makeFirstResponder(web)
+    }
+
+    func collapse(returnFocus: Bool) {
+        collapseTimer?.invalidate()
+        collapseTimer = nil
+        guard mode == "full" else { return }
+        mode = "floater"
+        panel.level = .floating
+        js("tro.setMode('floater')")
+        panel.minSize = floaterMin
+        layoutDrag()
+        if privacy {
+            programmatic = true
+            panel.setFrame(floaterFrame, display: false)
+            programmatic = false
+            panel.orderOut(nil)
+        } else {
+            animate(to: floaterFrame)
+        }
+        guard returnFocus else { return }
+        if NSApp.isActive {
+            // Reached by ⌘-Tab or launched: Trotzdem is the active app, so give activation back.
+            if let previous = (previousApp.flatMap { $0.isTerminated ? nil : $0 }) ?? appBehind() {
+                NSApp.yieldActivation(to: previous)
+                previous.activate()
+            } else {
+                NSApp.deactivate()
+            }
+        } else if panel.isKeyWindow {
+            // Ordering the key panel out hands the keyboard back to the active app's window.
+            panel.orderOut(nil)
+            panel.orderFrontRegardless()
+        }
+    }
+
+    // MARK: Window menu
+
+    @objc func shrink(_ sender: Any?) { collapse(returnFocus: true) }
+
+    // Between filling the screen and the place before.
+    @objc func zoom(_ sender: Any?) {
+        place(panel.frame == FrameStore.screen(for: panel.frame).visibleFrame ? "return" : "fill")
+    }
+
+    @objc func placeCommand(_ sender: NSMenuItem) { place(sender.representedObject as? String ?? "") }
+
+    func placedHere() -> NSRect? {
+        guard let p = placed, FrameStore.screen(for: p) == FrameStore.screen(for: floaterFrame) else { return nil }
+        return p
+    }
+
+    func setPlaced(_ frame: NSRect?) {
+        placed = frame
+        if let frame { FrameStore.save(frame, key: "fullPlaced") } else { UserDefaults.standard.removeObject(forKey: "fullPlaced") }
+    }
+
+    func place(_ how: String) {
+        guard mode == "full" else { return }
+        if how == "return" {
+            // Without one to undo (say after a restart), the full view goes back beside the floater.
+            let before = beforePlace ?? (frame: NSRect.zero, placed: nil)
+            beforePlace = nil
+            setPlaced(before.placed)
+            animate(to: before.frame == .zero ? fullFrame() : before.frame)
+            return
+        }
+        let v = FrameStore.screen(for: panel.frame).visibleFrame
+        let size = panel.frame.size, w = v.width / 2, h = v.height / 2
+        let frames: [String: NSRect] = [
+            "fill": v,
+            "center": NSRect(x: v.midX - size.width / 2, y: v.midY - size.height / 2, width: size.width, height: size.height),
+            "left": NSRect(x: v.minX, y: v.minY, width: w, height: v.height),
+            "right": NSRect(x: v.midX, y: v.minY, width: w, height: v.height),
+            "top": NSRect(x: v.minX, y: v.midY, width: v.width, height: h),
+            "bottom": NSRect(x: v.minX, y: v.minY, width: v.width, height: h),
+            "topleft": NSRect(x: v.minX, y: v.midY, width: w, height: h),
+            "topright": NSRect(x: v.midX, y: v.midY, width: w, height: h),
+            "bottomleft": NSRect(x: v.minX, y: v.minY, width: w, height: h),
+            "bottomright": NSRect(x: v.midX, y: v.minY, width: w, height: h),
+        ]
+        guard let frame = frames[how].map({ FrameStore.clamp($0, to: v) }) else { return }
+        beforePlace = (panel.frame, placedHere())
+        setPlaced(frame)
+        animate(to: frame)
+    }
+
+    // The floater keeps its distance to the nearest edges; a placed full view keeps its share of the
+    // screen (a left half stays the left half).
+    @objc func moveToScreen(_ sender: NSMenuItem) {
+        guard let target = NSScreen.screens.first(where: { FrameStore.screenID($0) == sender.representedObject as? String })
+        else { return }
+        let from = FrameStore.screen(for: floaterFrame).visibleFrame, to = target.visibleFrame
+        if let p = placedHere() { setPlaced(FrameStore.scale(p, from: from, to: to)) }
+        beforePlace = nil
+        floaterFrame = FrameStore.carry(floaterFrame, from: from, to: to)
+        FrameStore.save(floaterFrame, key: "floaterFrame")
+        animate(to: mode == "full" ? fullFrame() : floaterFrame)
+    }
+
+    // Right after launch Trotzdem has not seen another app step back yet: take the owner of the topmost
+    // ordinary window instead.
+    func appBehind() -> NSRunningApplication? {
+        otherWindows().lazy.compactMap { NSRunningApplication(processIdentifier: $0.pid) }
+            .first { $0.activationPolicy == .regular }
+    }
+
+    // Other apps' ordinary windows on screen, front to back.
+    func otherWindows() -> [(pid: pid_t, number: Int)] {
+        let me = ProcessInfo.processInfo.processIdentifier
+        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        return windows.compactMap { w in
+            guard (w[kCGWindowLayer as String] as? Int) == 0, let pid = w[kCGWindowOwnerPID as String] as? pid_t, pid != me,
+                  let number = w[kCGWindowNumber as String] as? Int else { return nil }
+            return (pid, number)
+        }
+    }
+
+    // While it waits to shrink, the full view is an ordinary window, so the app you went to covers it.
+    // Changing its level puts it on top of the ordinary windows, so it then goes behind the front one.
+    func stepBack() {
+        panel.level = .normal
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.panel.level == .normal, let front = self.otherWindows().first else { return }
+            self.panel.order(.below, relativeTo: front.number)
+        }
+    }
+
+    func togglePrivacy() {
+        privacy.toggle()
+        UserDefaults.standard.set(privacy, forKey: "privacy")
+        setStatus(statusText)
+        if privacy {
+            if mode == "full" { collapse(returnFocus: true) } else { panel.orderOut(nil) }
+        } else {
+            panel.orderFrontRegardless()
+        }
+    }
+
+    // A Slack link without its workspace's id opens in the browser, whose Slack page hands it to the app.
+    // Once Slack shows the link's conversation, its workspace's id is noted for the link's domain, so
+    // the next links there open in the app (POST /api/slack/workspace). It waits up to 5 minutes, since the
+    // browser may ask first or want a sign-in. A newer link ends the watch.
+    func learnSlackWorkspace(after url: URL) {
+        let parts = url.pathComponents
+        guard url.scheme == "https", url.host?.hasSuffix(".slack.com") == true, parts.count > 2, parts[1] == "archives",
+              AXIsProcessTrusted() else { return }
+        slackWatch += 1
+        let watch = slackWatch, link = url.absoluteString, channel = parts[2]
+        DispatchQueue.global(qos: .utility).async {
+            for _ in 0..<300 {
+                guard DispatchQueue.main.sync(execute: { watch == self.slackWatch }) else { return }
+                Thread.sleep(forTimeInterval: 1)
+                guard let slack = NSRunningApplication.runningApplications(withBundleIdentifier: Controller.slackID).first,
+                      let shown = SlackReader.shown(pid: slack.processIdentifier), shown.channel == channel else { continue }
+                DispatchQueue.main.async {
+                    guard watch == self.slackWatch else { return }
+                    self.post("api/slack/workspace", ["link": link, "team": shown.team]) { _, _, _ in }
+                }
+                return
+            }
+        }
+    }
+
+    // The full view that has lost focus and waits to shrink comes back instead.
+    func toggle() {
+        if mode == "full" && panel.isKeyWindow { collapse(returnFocus: true) } else { expand() }
+    }
+
+    // tro://task/… from anywhere (a note, a browser, `open`): the full view with that task selected.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        guard let url = urls.last(where: { $0.scheme == "tro" }) else { return }
+        pendingLink = url.absoluteString
+        // When Trotzdem starts for the link, the window and the page come later; "ready" opens it then.
+        if pageReady { openPendingLink() }
+    }
+
+    func openPendingLink() {
+        guard pendingLink != nil else { return }
+        expand()
+        guard let link = pendingLink,
+              let json = (try? JSONEncoder().encode(link)).flatMap({ String(data: $0, encoding: .utf8) }) else { return }
+        pendingLink = nil
+        js("tro.open(\(json))")
+    }
+
+    func capture() {
+        // A task is one line: the clipboard's lines are joined and cut to a sane length.
+        let clip = NSPasteboard.general.string(forType: .string) ?? ""
+        let text = String(clip.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }.joined(separator: " ").prefix(300))
+        let json = (try? JSONEncoder().encode(text)).flatMap { String(data: $0, encoding: .utf8) } ?? "\"\""
+        expand()
+        js("tro.capture(\(json))")
+    }
+
+    // MARK: A task from the mail selected in Mail, the Slack message you're on or the page open in Chrome
+    // or Safari (⌥⌘]), confirmed by a notification
+
+    static let slackID = "com.tinyspeck.slackmacgap"
+    // The browsers, and how their AppleScript names the front tab's address and title.
+    static let browsers: [String: (name: String, tab: String)] = [
+        "com.google.Chrome": ("Google Chrome", "set t to active tab of front window\nreturn (URL of t) & linefeed & (title of t)"),
+        "com.apple.Safari": ("Safari", "set t to current tab of front window\nreturn (URL of t) & linefeed & (name of t)"),
+    ]
+
+    func captureFromApp() {
+        let id = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? ""
+        if let browser = Controller.browsers[id] { return capturePage(id, browser.name, browser.tab) }
+        switch id {
+        case "com.apple.mail": captureMail()
+        case Controller.slackID: captureSlack()
+        default: notify("Nothing to add", "Select a message in Mail, point at one in Slack or open a page in Chrome or Safari, then press the shortcut.")
+        }
+    }
+
+    // The front tab's title, linking to the page.
+    func capturePage(_ id: String, _ name: String, _ tab: String) {
+        guard let result = runScript(name, what: "page", """
+            tell application id "\(id)"
+              if (count of windows) is 0 then return ""
+              \(tab)
+            end tell
+            """) else { return }
+        let parts = result.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+        guard parts.count == 2, !parts[0].isEmpty else {
+            notify("No page to add", "Open a page in \(name), then press the shortcut.")
+            return
+        }
+        post("api/capture/page", ["url": parts[0], "title": parts[1]]) { ok, message, answer in
+            let text = (answer?["touched"] as? [String: Any])?["text"] as? String ?? parts[1]
+            self.notify(ok ? "Added to the Trotzdem inbox" : "Trotzdem could not add the page", ok ? text : message)
+        }
+    }
+
+    // An AppleScript to an app Trotzdem controls (Mail, a browser): its answer, else nil after saying why not.
+    func runScript(_ app: String, what: String, _ source: String) -> String? {
+        var error: NSDictionary?
+        let result = NSAppleScript(source: source)?.executeAndReturnError(&error).stringValue ?? ""
+        guard let error else { return result }
+        let denied = error[NSAppleScript.errorNumber] as? Int == -1743
+        notify("Trotzdem could not read the \(what)", denied
+            ? "Allow Trotzdem to control \(app) in System Settings › Privacy & Security › Automation."
+            : error[NSAppleScript.errorMessage] as? String ?? "\(app) did not answer.")
+        return nil
+    }
+
+    // The message comes from Slack's accessibility tree (mac/slack.swift); the gateway titles it.
+    func captureSlack() {
+        guard let slack = NSWorkspace.shared.frontmostApplication else { return }
+        guard AXIsProcessTrusted() else {
+            // macOS lists Trotzdem under Accessibility and offers to open the settings.
+            AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
+            notify("Trotzdem can't read Slack yet", "Allow Trotzdem in System Settings › Privacy & Security › Accessibility, then press the shortcut again.")
+            return
+        }
+        DispatchQueue.global(qos: .userInitiated).async {
+            let read = SlackReader.read(pid: slack.processIdentifier)
+            DispatchQueue.main.async {
+                guard case .success(let c) = read else {
+                    self.notify("No Slack message to add", "Point at a message, or open its thread, then press the shortcut.")
+                    return
+                }
+                if let team = c.team { self.post("api/slack/workspace", ["link": c.permalink, "team": team]) { _, _, _ in } }
+                let body: [String: Any] = ["permalink": c.permalink, "conversation": c.conversation, "messages": c.messages, "user": NSFullUserName()]
+                self.post("api/capture/slack", body) { ok, message, answer in
+                    let text = (answer?["touched"] as? [String: Any])?["text"] as? String ?? ""
+                    self.notify(ok ? "Added to the Trotzdem inbox" : "Trotzdem could not add the message", ok ? text : message)
+                }
+            }
+        }
+    }
+
+    func captureMail() {
+        guard NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.apple.mail" else {
+            notify("No mail to add", "Select a message in Mail, then press the shortcut.")
+            return
+        }
+        guard let result = runScript("Mail", what: "mail", """
+            tell application "Mail"
+              set picked to selection
+              if picked is {} then return ""
+              set m to item 1 of picked
+              return (message id of m) & linefeed & (subject of m)
+            end tell
+            """) else { return }
+        let parts = result.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+        guard parts.count == 2, !parts[0].isEmpty else {
+            notify("No mail to add", "Select a message in Mail, then press the shortcut.")
+            return
+        }
+        let subject = parts[1]
+        post("api/capture/mail", ["subject": subject, "messageId": parts[0]]) { ok, message, _ in
+            self.notify(ok ? "Added to the Trotzdem inbox" : "Trotzdem could not add the mail", ok ? subject : message)
+        }
+    }
+
+    // A write to the gateway, as the page makes it (x-tro marks it as ours).
+    func post(_ path: String, _ body: [String: Any], done: @escaping (Bool, String, [String: Any]?) -> Void) {
+        var req = URLRequest(url: config.base.appendingPathComponent(path))
+        req.httpMethod = "POST"
+        req.setValue("1", forHTTPHeaderField: "x-tro")
+        req.setValue("application/json", forHTTPHeaderField: "content-type")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        URLSession.shared.dataTask(with: req) { data, res, err in
+            let status = (res as? HTTPURLResponse)?.statusCode ?? 0
+            let answer = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+            let message = answer?["error"] as? String ?? err?.localizedDescription ?? "The Trotzdem gateway did not answer."
+            DispatchQueue.main.async { done(status == 200, message, answer) }
+        }.resume()
+    }
+
+    func notify(_ title: String, _ body: String) {
+        let center = UNUserNotificationCenter.current()
+        center.requestAuthorization(options: [.alert]) { granted, _ in
+            guard granted else { NSLog("Trotzdem: notifications are off: \(title): \(body)"); return }
+            let content = UNMutableNotificationContent()
+            content.title = title
+            content.body = body
+            center.add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
+        }
+    }
+
+    // Banners show while Trotzdem is the active app too.
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+                                withCompletionHandler done: @escaping (UNNotificationPresentationOptions) -> Void) {
+        done([.banner])
+    }
+
+    // MARK: Window delegate: remember what the user does, ignore our own animations
+
+    func windowDidResignKey(_ note: Notification) {
+        guard mode == "full" else { return }
+        collapseTimer?.invalidate()
+        guard collapseDelay > 0 else {
+            collapse(returnFocus: false)
+            return
+        }
+        stepBack()
+        collapseTimer = Timer.scheduledTimer(withTimeInterval: collapseDelay, repeats: false) { [weak self] _ in
+            guard let self, !self.panel.isKeyWindow else { return }
+            self.collapse(returnFocus: false)
+        }
+    }
+
+    func windowDidBecomeKey(_ note: Notification) {
+        panel.level = .floating
+        collapseTimer?.invalidate()
+        collapseTimer = nil
+    }
+
+    func windowDidMove(_ note: Notification) {
+        guard !programmatic else { return }
+        if mode == "floater" {
+            floaterFrame = panel.frame
+            FrameStore.save(floaterFrame, key: "floaterFrame")
+        } else if placedHere() != nil {
+            keepPlaced()
+        } else if panel.frame.size == lastFullFrame.size {
+            let dx = panel.frame.minX - lastFullFrame.minX, dy = panel.frame.minY - lastFullFrame.minY
+            floaterFrame = floaterFrame.offsetBy(dx: dx, dy: dy)
+            FrameStore.save(floaterFrame, key: "floaterFrame")
+            lastFullFrame = panel.frame
+        }
+    }
+
+    // A placed full view moved or resized by hand stays placed there. Taken to another screen, the
+    // floater goes along, so it opens there again.
+    func keepPlaced() {
+        let screen = FrameStore.screen(for: panel.frame)
+        if screen != FrameStore.screen(for: floaterFrame) {
+            floaterFrame = FrameStore.carry(floaterFrame, from: FrameStore.screen(for: floaterFrame).visibleFrame,
+                                            to: screen.visibleFrame)
+            FrameStore.save(floaterFrame, key: "floaterFrame")
+        }
+        setPlaced(panel.frame)
+        lastFullFrame = panel.frame
+    }
+
+    func windowDidResize(_ note: Notification) {
+        panel.invalidateShadow()
+        guard !programmatic else { return }
+        if mode == "floater" {
+            floaterFrame = panel.frame
+            FrameStore.save(floaterFrame, key: "floaterFrame")
+        } else if placedHere() != nil {
+            keepPlaced()
+        } else {
+            UserDefaults.standard.set(NSStringFromSize(panel.frame.size), forKey: "fullSize")
+            lastFullFrame = panel.frame
+        }
+    }
+
+    // MARK: Web view
+
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard let body = message.body as? [String: Any], let type = body["type"] as? String else { return }
+        switch type {
+        case "collapse": collapse(returnFocus: true)
+        case "open":
+            if let s = body["url"] as? String, let url = URL(string: s) {
+                NSWorkspace.shared.open(url)
+                learnSlackWorkspace(after: url)
+            }
+        case "ready":
+            js("tro.setMode('\(mode)')")
+            pageReady = true
+            openPendingLink()
+        case "copy":
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(body["text"] as? String ?? "", forType: .string)
+        case "status": setStatus(body["text"] as? String ?? "")
+        case "hotkeys": sendHotKeys()
+        case "collapseDelay": js("tro.collapseDelay(\(collapseDelay))")
+        case "setCollapseDelay":
+            if let seconds = body["seconds"] as? Double, seconds >= 0, seconds <= 3600 { collapseDelay = seconds }
+            js("tro.collapseDelay(\(collapseDelay))")
+        // While the settings record a shortcut, the app lets go of its own, so pressing one reaches the page.
+        case "recordHotkey":
+            if body["on"] as? Bool == true { unregisterHotKeys() } else { registerHotKeys() }
+        // A new shortcut, or none for the default.
+        case "setHotkey":
+            guard let name = body["name"] as? String,
+                  let h = Controller.hotKeySpecs.first(where: { $0.name == name }) else { break }
+            if let spec = body["spec"] as? String, Controller.parseHotKey(spec) != nil {
+                UserDefaults.standard.set(spec, forKey: h.key)
+            } else {
+                UserDefaults.standard.removeObject(forKey: h.key)
+            }
+            registerHotKeys()
+            sendHotKeys()
+        default: break
+        }
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        if let url = action.request.url, !["http", "about"].contains(url.scheme ?? "") {
+            NSWorkspace.shared.open(url)
+            decisionHandler(.cancel)
+        } else {
+            decisionHandler(.allow)
+        }
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.loadPage() }
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        js("tro.setMode('\(mode)')")
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { loadPage() }
+
+    // MARK: Global hot keys (Carbon; they need no accessibility permission)
+
+    func installHotKeyHandler() {
+        var type = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+        InstallEventHandler(GetApplicationEventTarget(), { _, event, ctx in
+            guard let ctx, let event else { return noErr }
+            var key = EventHotKeyID()
+            GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID),
+                              nil, MemoryLayout<EventHotKeyID>.size, nil, &key)
+            let me = Unmanaged<Controller>.fromOpaque(ctx).takeUnretainedValue()
+            DispatchQueue.main.async {
+                switch key.id {
+                case Controller.privacyHotKeyID: me.togglePrivacy()
+                case Controller.captureHotKeyID: me.capture()
+                case Controller.mailHotKeyID: me.captureFromApp()
+                default: me.toggle()
+                }
+            }
+            return noErr
+        }, 1, &type, Unmanaged.passUnretained(self).toOpaque(), nil)
+    }
+
+    // Each shortcut's defaults key holds one or more comma-separated keys, e.g. "ctrl+opt+t, cmd+opt+t".
+    func registerHotKeys() {
+        unregisterHotKeys()
+        for h in Controller.hotKeySpecs {
+            var taken = false
+            for spec in hotKeyValue(h).split(separator: ",").map({ $0.trimmingCharacters(in: .whitespaces) }) {
+                guard let (code, mods) = Controller.parseHotKey(spec) else { NSLog("Trotzdem: bad hotkey \(spec)"); continue }
+                var ref: EventHotKeyRef?
+                let id = EventHotKeyID(signature: OSType(0x5452_4F31), id: h.id)
+                let status = RegisterEventHotKey(code, mods, id, GetApplicationEventTarget(), 0, &ref)
+                if status == noErr { hotKeys.append(ref) } else { taken = true; NSLog("Trotzdem: hotkey \(spec) is taken (\(status))") }
+            }
+            hotKeyTaken[h.name] = taken
+        }
+    }
+
+    func unregisterHotKeys() {
+        for ref in hotKeys { if let ref { UnregisterEventHotKey(ref) } }
+        hotKeys = []
+    }
+
+    func hotKeyValue(_ h: (name: String, key: String, fallback: String, id: UInt32)) -> String {
+        UserDefaults.standard.string(forKey: h.key) ?? h.fallback
+    }
+
+    // For the settings: { name: { spec, default, taken } }.
+    func sendHotKeys() {
+        var info: [String: Any] = [:]
+        for h in Controller.hotKeySpecs {
+            info[h.name] = ["spec": hotKeyValue(h), "default": h.fallback, "taken": hotKeyTaken[h.name] ?? false]
+        }
+        guard let data = try? JSONSerialization.data(withJSONObject: info), let json = String(data: data, encoding: .utf8) else { return }
+        js("tro.hotkeys(\(json))")
+    }
+
+    static func parseHotKey(_ spec: String) -> (UInt32, UInt32)? {
+        let keys: [String: Int] = [
+            "a": kVK_ANSI_A, "b": kVK_ANSI_B, "c": kVK_ANSI_C, "d": kVK_ANSI_D, "e": kVK_ANSI_E, "f": kVK_ANSI_F,
+            "g": kVK_ANSI_G, "h": kVK_ANSI_H, "i": kVK_ANSI_I, "j": kVK_ANSI_J, "k": kVK_ANSI_K, "l": kVK_ANSI_L,
+            "m": kVK_ANSI_M, "n": kVK_ANSI_N, "o": kVK_ANSI_O, "p": kVK_ANSI_P, "q": kVK_ANSI_Q, "r": kVK_ANSI_R,
+            "s": kVK_ANSI_S, "t": kVK_ANSI_T, "u": kVK_ANSI_U, "v": kVK_ANSI_V, "w": kVK_ANSI_W, "x": kVK_ANSI_X,
+            "y": kVK_ANSI_Y, "z": kVK_ANSI_Z, "space": kVK_Space, "return": kVK_Return, ".": kVK_ANSI_Period, ",": kVK_ANSI_Comma,
+            "[": kVK_ANSI_LeftBracket, "]": kVK_ANSI_RightBracket, "/": kVK_ANSI_Slash, ";": kVK_ANSI_Semicolon,
+            "'": kVK_ANSI_Quote, "-": kVK_ANSI_Minus, "=": kVK_ANSI_Equal, "`": kVK_ANSI_Grave, "\\": kVK_ANSI_Backslash,
+            "0": kVK_ANSI_0, "1": kVK_ANSI_1, "2": kVK_ANSI_2, "3": kVK_ANSI_3, "4": kVK_ANSI_4,
+            "5": kVK_ANSI_5, "6": kVK_ANSI_6, "7": kVK_ANSI_7, "8": kVK_ANSI_8, "9": kVK_ANSI_9,
+        ]
+        let mods: [String: Int] = ["cmd": cmdKey, "opt": optionKey, "alt": optionKey, "ctrl": controlKey, "shift": shiftKey]
+        var code: Int?
+        var flags = 0
+        for part in spec.lowercased().split(separator: "+").map(String.init) {
+            if let m = mods[part] { flags |= m } else if let k = keys[part] { code = k } else { return nil }
+        }
+        guard let code else { return nil }
+        return (UInt32(code), UInt32(flags))
+    }
+}
+
+let app = NSApplication.shared
+let controller = Controller()
+app.delegate = controller
+app.setActivationPolicy(.regular)
+app.run()

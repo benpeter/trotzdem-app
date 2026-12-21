@@ -1,0 +1,533 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, writeFile, readFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Vault } from '../../server/vault.js';
+import { createApi } from '../../server/api.js';
+import { openSettings } from '../../server/settings.js';
+
+const today = '2026-12-15';
+
+async function setup(files, opts = {}) {
+  const root = await mkdtemp(join(tmpdir(), 'tro-api-'));
+  for (const [path, text] of Object.entries(files)) {
+    await mkdir(join(root, path, '..'), { recursive: true });
+    await writeFile(join(root, path), text);
+  }
+  const vault = new Vault(root);
+  await vault.load();
+  let n = 0;
+  const api = createApi({ vault, today: () => today, inbox: 'Inbox.md', newId: () => `tro-id${++n}`, ...opts });
+  const call = (method, path, body, query = {}) => api.handle({ method, path, query, body });
+  const file = (p) => readFile(join(root, p), 'utf8');
+  const find = (text) => vault.tasks().find((t) => t.description.startsWith(text));
+  const act = (text, action, value, extra = {}) => {
+    const t = find(text);
+    return call('POST', '/api/act', { id: t.id, raw: t.raw, action, value, ...extra });
+  };
+  return { call, file, find, act };
+}
+
+test('GET /api/view returns the focus view', async () => {
+  const { call } = await setup({ 'a.md': '- [ ] A #now #doing\n- [ ] B #now #top3' });
+  const r = await call('GET', '/api/view');
+  assert.equal(r.status, 200);
+  assert.equal(r.body.active.text, 'A');
+  assert.equal(r.body.sections[0].tasks[0].text, 'B');
+});
+
+test('activate moves #doing to the chosen task, across files', async () => {
+  const { act, file } = await setup({ 'a.md': '- [ ] A #now #doing', 'b.md': '- [ ] B #now' });
+  const r = await act('B', 'activate');
+  assert.equal(r.body.active.text, 'B');
+  assert.equal(r.body.touched.raw, '- [ ] B #now #doing');
+  assert.equal(await file('a.md'), '- [ ] A #now');
+  assert.equal(await file('b.md'), '- [ ] B #now #doing');
+});
+
+test('pause clears the active task', async () => {
+  const { act, file } = await setup({ 'a.md': '- [ ] A #now #doing' });
+  const r = await act('A', 'pause');
+  assert.equal(r.body.active, null);
+  assert.equal(await file('a.md'), '- [ ] A #now');
+});
+
+test('done and cancel stamp the date and drop #doing', async () => {
+  const { act, file } = await setup({ 'a.md': '- [ ] A #now #doing #top3\n- [ ] B #now' });
+  assert.equal((await act('A', 'done')).body.touched, null);
+  await act('B', 'cancel');
+  assert.equal(await file('a.md'), `- [x] A #now #top3 ✅ ${today}\n- [-] B #now ❌ ${today}`);
+});
+
+test('done on a repeating task writes the next one above, without Obsidian, and keeps #doing and #top3 off it', async () => {
+  const { act, file } = await setup({ 'a.md': '- [ ] R #now #top3 #doing 🔁 every week 📅 2026-12-15' });
+  const r = await act('R', 'done');
+  assert.equal(r.status, 200);
+  assert.equal(await file('a.md'), `- [ ] R #now 🔁 every week 📅 2026-12-22 ➕ ${today}\n- [x] R #now #top3 🔁 every week 📅 2026-12-15 ✅ ${today}`);
+});
+
+test('the vault\'s Tasks settings decide the order and the created date; a rule it can\'t read is refused, untouched', async () => {
+  const { act, file } = await setup({
+    '.obsidian/plugins/obsidian-tasks-plugin/data.json': JSON.stringify({ recurrenceOnNextLine: true, setCreatedDate: false }),
+    'a.md': '- [ ] R #now 🔁 every week 📅 2026-12-15\n- [ ] Odd #now 🔁 every blue moon',
+  });
+  await act('R', 'done');
+  assert.deepEqual((await file('a.md')).split('\n').slice(0, 2), [`- [x] R #now 🔁 every week 📅 2026-12-15 ✅ ${today}`, '- [ ] R #now 🔁 every week 📅 2026-12-22']);
+  const odd = await act('Odd', 'done');
+  assert.equal(odd.status, 400);
+  assert.match(odd.body.error, /every blue moon/);
+  assert.equal((await file('a.md')).split('\n')[2], '- [ ] Odd #now 🔁 every blue moon');
+});
+
+test('top3 follows the daily ceremony: due today and a tier when missing', async () => {
+  const { act, file } = await setup({ 'a.md': '- [ ] A #a/home\n- [ ] B #next 📅 2026-12-20' });
+  await act('A', 'top3');
+  await act('B', 'top3');
+  assert.equal(await file('a.md'), `- [ ] A #a/home #now #top3 📅 ${today}\n- [ ] B #next #top3 📅 2026-12-20`);
+  await act('B', 'top3');
+  assert.equal((await file('a.md')).split('\n')[1], '- [ ] B #next 📅 2026-12-20');
+});
+
+test('attribute actions: tier, due, start, priority, wf, area, title', async () => {
+  const { act, file } = await setup({ 'a.md': '- [ ] A #next' });
+  await act('A', 'tier', 'now');
+  await act('A', 'due', '2026-12-18');
+  await act('A', 'start', '2026-12-16');
+  await act('A', 'priority', '1');
+  await act('A', 'wf');
+  await act('A', 'area', 'acme', { create: true });
+  await act('A', 'title', 'A renamed');
+  assert.equal(await file('a.md'), '- [ ] A renamed #now #wf #a/acme ⏫ 📅 2026-12-18 🛫 2026-12-16');
+  await act('A renamed', 'due', null);
+  await act('A renamed', 'wf');
+  assert.equal(await file('a.md'), '- [ ] A renamed #now #a/acme ⏫ 🛫 2026-12-16');
+});
+
+test('capture appends to the inbox and can start the new task right away', async () => {
+  const { call, file } = await setup({ 'Inbox.md': '# Inbox\n', 'a.md': '- [ ] A #now #doing' });
+  await call('POST', '/api/capture', { text: 'Call Anna #now' });
+  const r = await call('POST', '/api/capture', { text: 'Write memo', activate: true });
+  assert.equal(await file('Inbox.md'), `# Inbox\n- [ ] Call Anna #now ➕ ${today}\n- [ ] Write memo #doing ➕ ${today}\n`);
+  assert.equal(await file('a.md'), '- [ ] A #now');
+  assert.equal(r.body.active.text, 'Write memo');
+  assert.equal(r.body.touched.text, 'Write memo');
+});
+
+test('undo reverts the last change, including multi-file ones', async () => {
+  const { act, call, file } = await setup({ 'a.md': '- [ ] A #now #doing', 'b.md': '- [ ] B #now' });
+  await act('B', 'activate');
+  const r = await call('POST', '/api/undo');
+  assert.equal(r.body.active.text, 'A');
+  assert.equal(await file('a.md'), '- [ ] A #now #doing');
+  assert.equal(await file('b.md'), '- [ ] B #now');
+  assert.equal((await call('POST', '/api/undo')).status, 409);
+});
+
+test('one action on several tasks: items, a value each where given, one undo for all', async () => {
+  const { call, file, find } = await setup({ 'a.md': '- [ ] A #next\n- [ ] B #later', 'b.md': '- [ ] C #now #x' });
+  const items = ['A', 'B', 'C'].map((x) => ({ id: find(x).id, raw: find(x).raw }));
+  const r = await call('POST', '/api/act', { items, action: 'due', value: '2026-12-20' });
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.body.touched.map((t) => t.text), ['A', 'B', 'C']);
+  assert.equal(await file('a.md'), '- [ ] A #next 📅 2026-12-20\n- [ ] B #later 📅 2026-12-20');
+  assert.equal(await file('b.md'), '- [ ] C #now #x 📅 2026-12-20');
+  await call('POST', '/api/undo');
+  assert.equal(await file('a.md'), '- [ ] A #next\n- [ ] B #later');
+  assert.equal(await file('b.md'), '- [ ] C #now #x');
+  const tagged = [{ id: find('A').id, raw: find('A').raw, value: ['#y'] }, { id: find('C').id, raw: find('C').raw, value: ['#x', '#y'] }];
+  await call('POST', '/api/act', { items: tagged, action: 'tags', create: true });
+  assert.equal(await file('a.md'), '- [ ] A #next #y\n- [ ] B #later');
+  assert.equal(await file('b.md'), '- [ ] C #now #x #y');
+});
+
+test('several tasks change together or not at all: a stale one rolls the others back', async () => {
+  const { call, file, find } = await setup({ 'a.md': '- [ ] A #next\n- [ ] B #later' });
+  const items = [{ id: find('A').id, raw: find('A').raw }, { id: find('B').id, raw: '- [ ] B changed' }];
+  assert.equal((await call('POST', '/api/act', { items, action: 'tier', value: 'now' })).status, 409);
+  assert.equal(await file('a.md'), '- [ ] A #next\n- [ ] B #later');
+  assert.equal((await call('POST', '/api/undo')).status, 409);
+  assert.equal((await call('POST', '/api/act', { items: [], action: 'wf' })).status, 400);
+});
+
+test('a stale task reference is a conflict', async () => {
+  const { call, find } = await setup({ 'a.md': '- [ ] A #now' });
+  const r = await call('POST', '/api/act', { id: find('A').id, raw: '- [ ] other', action: 'wf' });
+  assert.equal(r.status, 409);
+});
+
+test('all tasks with search words, health and unknown routes', async () => {
+  const { call } = await setup({ 'a.md': '- [ ] Alpha #later\n- [ ] Beta #now' });
+  const s = await call('GET', '/api/view', null, { view: 'all', q: 'alp' });
+  assert.deepEqual(s.body.sections.flatMap((x) => x.tasks.map((t) => t.text)), ['Alpha']);
+  assert.equal((await call('GET', '/api/health')).body.ok, true);
+  assert.equal((await call('GET', '/api/health')).body.vaultName, 'vault');
+  assert.equal((await call('GET', '/api/nope')).status, 404);
+  assert.equal((await call('POST', '/api/act', { action: 'wf' })).status, 400);
+});
+
+const PINS = '_org/tro-pins.md';
+const pinLines = async (file) => (await file(PINS)).split('\n').filter((l) => l.startsWith('- [['));
+
+test('pin adds a block id and a line to the pins file, and the task shows as pinned', async () => {
+  const { act, file } = await setup({ 'a.md': '- [ ] A #now\n- [ ] B #now ^mine' });
+  await act('A', 'pin');
+  const r = await act('B', 'pin');
+  assert.equal(await file('a.md'), '- [ ] A #now ^tro-id1\n- [ ] B #now ^mine');
+  assert.match(await file(PINS), /^---\ndoNotTrackTasks: true\n---\n/);
+  assert.deepEqual(await pinLines(file), ['- [[a#^tro-id1]]', '- [[a#^mine]]']);
+  assert.equal(r.body.sections[0].id, 'pinned');
+  assert.deepEqual(r.body.sections[0].tasks.map((t) => t.text), ['A', 'B']);
+  assert.equal(r.body.touched.pinned, true);
+});
+
+test('pin again unpins, removing only block ids the app made', async () => {
+  const { act, file } = await setup({ 'a.md': '- [ ] A #now\n- [ ] B #now ^mine' });
+  await act('A', 'pin');
+  await act('B', 'pin');
+  await act('A', 'pin');
+  await act('B', 'pin');
+  assert.equal(await file('a.md'), '- [ ] A #now\n- [ ] B #now ^mine');
+  assert.deepEqual(await pinLines(file), []);
+});
+
+test('pinUp and pinDown reorder pins; moving past the ends does nothing', async () => {
+  const { act, file } = await setup({ 'a.md': '- [ ] A #now\n- [ ] B #now\n- [ ] C #now' });
+  for (const x of ['A', 'B', 'C']) await act(x, 'pin');
+  await act('C', 'pinUp');
+  assert.deepEqual(await pinLines(file), ['- [[a#^tro-id1]]', '- [[a#^tro-id3]]', '- [[a#^tro-id2]]']);
+  await act('A', 'pinDown');
+  assert.deepEqual(await pinLines(file), ['- [[a#^tro-id3]]', '- [[a#^tro-id1]]', '- [[a#^tro-id2]]']);
+  const r = await act('C', 'pinUp');
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.body.sections[0].tasks.map((t) => t.text), ['C', 'A', 'B']);
+});
+
+test('done and cancel unpin; undo of a pin restores task and pins file', async () => {
+  const { act, call, file } = await setup({ 'a.md': '- [ ] A #now\n- [ ] B #now' });
+  await act('A', 'pin');
+  await act('B', 'pin');
+  await act('A', 'done');
+  assert.deepEqual(await pinLines(file), ['- [[a#^tro-id2]]']);
+  await call('POST', '/api/undo');
+  await call('POST', '/api/undo');
+  assert.deepEqual(await pinLines(file), ['- [[a#^tro-id1]]']);
+  assert.equal(await file('a.md'), '- [ ] A #now ^tro-id1\n- [ ] B #now');
+});
+
+test('GET /api/inbox lists the tasks to process', async () => {
+  const { call } = await setup({ 'Inbox.md': '- [ ] A\n- [ ] B #wf\n- [ ] C #next' });
+  const r = await call('GET', '/api/inbox');
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.body.sections.map((s) => s.tasks.map((t) => t.text)), [['A']]);
+});
+
+const STATE = '_org/tro-state.md';
+
+test('leaving the inbox adds the area of the file and stamps tro-last-process once', async () => {
+  const { act, call, file } = await setup({
+    'Areas/Home/Tasks.md': '- [ ] A\n- [ ] B #a/music\n- [ ] C #next',
+    'Inbox.md': '- [ ] D',
+    [STATE]: '---\ntro-last-daily: "2026-05-04"\ntro-last-process: "2026-10-06"\ndoNotTrackTasks: true\n---\n# TRO State\n',
+  });
+  const r = await act('A', 'tier', 'next', { view: 'inbox' });
+  assert.deepEqual(r.body.sections.map((s) => s.tasks.map((t) => t.text)), [['B'], ['D']]);
+  assert.equal(r.body.touched.tier, 'next');
+  await act('B', 'wf');
+  await act('C', 'tier', 'later');
+  assert.equal(await file('Areas/Home/Tasks.md'), '- [ ] A #next #a/home\n- [ ] B #a/music #wf\n- [ ] C #later');
+  assert.equal(await file(STATE), '---\ntro-last-daily: "2026-05-04"\ntro-last-process: "2026-12-15"\ndoNotTrackTasks: true\n---\n# TRO State\n');
+  await act('D', 'tier', 'now');
+  assert.equal(await file('Inbox.md'), '- [ ] D #now');
+  for (let i = 0; i < 3; i += 1) await call('POST', '/api/undo');
+  assert.match(await file(STATE), /tro-last-process: "2026-12-15"/);
+  const u = await call('POST', '/api/undo', { view: 'inbox' });
+  assert.equal(u.body.sections.length, 2);
+  assert.match(await file(STATE), /tro-last-process: "2026-10-06"/);
+  assert.equal(await file('Areas/Home/Tasks.md'), '- [ ] A\n- [ ] B #a/music\n- [ ] C #next');
+});
+
+test('starting an inbox item keeps it in the inbox; an unknown view is a 400', async () => {
+  const { act, file } = await setup({ 'Inbox.md': '- [ ] A', [STATE]: '---\ntro-last-process: "2026-10-06"\n---\n' });
+  const r = await act('A', 'activate', undefined, { view: 'inbox' });
+  assert.equal(r.body.sections[0].tasks[0].text, 'A');
+  assert.match(await file(STATE), /2026-10-06/);
+  assert.equal((await act('A', 'pause', undefined, { view: 'nope' })).status, 400);
+});
+
+test('a new area must be one tag word', async () => {
+  const { act, file } = await setup({ 'a.md': '- [ ] A #next' });
+  const create = { create: true };
+  assert.equal((await act('A', 'area', 'garden', create)).status, 200);
+  assert.equal((await act('A', 'area', 'home office', create)).status, 400);
+  assert.equal((await act('A', 'area', '#x', create)).status, 400);
+  assert.equal((await act('A', 'area', 'work/side', create)).status, 200);
+  assert.equal(await file('a.md'), '- [ ] A #next #a/work/side');
+});
+
+test('tags change by difference and refuse the ones other keys own; project replaces #p/', async () => {
+  const { act, file } = await setup({ 'a.md': '- [ ] Call #anna about #x #now' });
+  await act('Call', 'tags', ['#anna', 'ctx/call'], { create: true });
+  assert.equal(await file('a.md'), '- [ ] Call #anna about #now #ctx/call');
+  assert.equal((await act('Call', 'tags', ['#now'])).status, 400);
+  assert.equal((await act('Call', 'tags', ['two words'])).status, 400);
+  assert.equal((await act('Call', 'tags', '#x')).status, 400);
+  await act('Call', 'project', 'talk', { create: true });
+  await act('Call', 'project', 'web-shop', { create: true });
+  assert.equal(await file('a.md'), '- [ ] Call #anna about #now #ctx/call #p/web-shop');
+  await act('Call', 'project', null);
+  assert.equal(await file('a.md'), '- [ ] Call #anna about #now #ctx/call');
+  assert.equal((await act('Call', 'project', 'a b', { create: true })).status, 400);
+});
+
+test('GET /api/facets lists the areas, projects and tags of open tasks, most used first', async () => {
+  const { call } = await setup({ 'Areas/Home/a.md': '- [ ] A #now #p/talk #ctx/call\n- [ ] B #next #p/talk #a/acme\n- [x] C #p/old #x' });
+  assert.deepEqual((await call('GET', '/api/facets')).body, {
+    areas: [['acme', 1], ['home', 1]], projects: [['talk', 2]], tags: [['#ctx/call', 1]],
+  });
+});
+
+test('an area, project or tag that no open task has needs create', async () => {
+  const { act, file } = await setup({ 'a.md': '- [ ] A #next #old\n- [ ] B #now #a/home #p/talk #ctx/call' });
+  assert.equal((await act('A', 'area', 'garden')).status, 400);
+  assert.equal((await act('A', 'project', 'web')).status, 400);
+  assert.equal((await act('A', 'tags', ['#old', '#ctx/new'])).status, 400);
+  await act('A', 'area', 'home');
+  await act('A', 'project', 'talk');
+  await act('A', 'tags', ['#old', '#ctx/call']);
+  assert.equal((await file('a.md')).split('\n')[0], '- [ ] A #next #old #a/home #p/talk #ctx/call');
+  await act('A', 'tags', ['#ctx/call', '#ctx/new'], { create: true });
+  await act('A', 'project', null);
+  assert.equal((await file('a.md')).split('\n')[0], '- [ ] A #next #a/home #ctx/call #ctx/new');
+});
+
+test('daily review start clears stale top 3 and tiers orphaned ones; done stamps the date', async () => {
+  const original = '- [ ] A #now #top3 📅 2026-12-14\n- [ ] B #top3 📅 2026-12-15\n- [ ] C #now #top3 📅 2026-12-15\n- [ ] D #next';
+  const { call, file } = await setup({
+    'a.md': original,
+    [STATE]: '---\ntro-last-daily: "2026-05-04"\ntro-last-weekly: "2026-07-06"\n---\n',
+  });
+  const r = await call('POST', '/api/review', { kind: 'daily', step: 'start', view: 'daily' });
+  assert.equal(await file('a.md'), '- [ ] A #now 📅 2026-12-14\n- [ ] B #top3 #now 📅 2026-12-15\n- [ ] C #now #top3 📅 2026-12-15\n- [ ] D #next');
+  assert.equal(r.body.review.kind, 'daily');
+  assert.equal(r.body.review.last, '2026-05-04');
+  assert.deepEqual(r.body.sections.map((s) => s.id), ['overdue', 'today']);
+  const d = await call('POST', '/api/review', { kind: 'daily', step: 'done' });
+  assert.match(await file(STATE), /tro-last-daily: "2026-12-15"/);
+  assert.equal(d.body.sections[0].id, 'top3');
+  await call('POST', '/api/undo');
+  await call('POST', '/api/undo');
+  assert.match(await file(STATE), /tro-last-daily: "2026-05-04"/);
+  assert.equal(await file('a.md'), original);
+  assert.equal((await call('POST', '/api/review', { kind: 'yearly', step: 'done' })).status, 400);
+  const w = await call('GET', '/api/view', null, { view: 'weekly' });
+  assert.equal(w.body.review.last, '2026-07-06');
+});
+
+test('the focus view says which reviews are due', async () => {
+  const { call } = await setup({
+    'a.md': '- [ ] A #now',
+    [STATE]: '---\ntro-last-daily: "2026-12-15"\ntro-last-weekly: "2026-12-01"\ntro-last-monthly: "2026-12-01"\n---\n',
+  });
+  assert.deepEqual((await call('GET', '/api/view')).body.reviewsDue, ['weekly']);
+});
+
+test('repeat sets or clears the rule; a filter narrows the view of reads and writes', async () => {
+  const { act, call, file } = await setup({ 'a.md': '- [ ] A #now 📅 2026-12-15\n- [ ] B #now #p/talk' });
+  await act('A', 'repeat', 'every week');
+  assert.equal((await file('a.md')).split('\n')[0], '- [ ] A #now 📅 2026-12-15 🔁 every week');
+  assert.equal((await act('A', 'repeat', 'sometimes')).status, 400);
+  await act('A', 'repeat', null);
+  assert.equal((await file('a.md')).split('\n')[0], '- [ ] A #now 📅 2026-12-15');
+  const texts = (r) => r.body.sections.flatMap((s) => s.tasks.map((t) => t.text));
+  assert.deepEqual(texts(await call('GET', '/api/view', null, { project: 'talk' })), ['B']);
+  assert.deepEqual(texts(await act('A', 'tier', 'next', { filter: { project: 'talk' } })), ['B']);
+  assert.deepEqual(texts(await call('POST', '/api/undo', { filter: { area: 'nowhere' } })), []);
+});
+
+test('GET /api/suggest hands the task to the suggester; a stale line is a conflict; no suggester, no suggestions', async () => {
+  const seen = [];
+  const suggester = { suggest: async (t) => (seen.push(t.description), { source: 'model', suggestions: [{ key: '4', kind: 'area', value: 'home', label: 'area home' }] }) };
+  const { call, find } = await setup({ 'a.md': '- [ ] A #now' }, { suggester });
+  const t = find('A');
+  const r = await call('GET', '/api/suggest', null, { id: t.id, raw: t.raw });
+  assert.equal(r.status, 200);
+  assert.equal(r.body.suggestions[0].label, 'area home');
+  assert.deepEqual(seen, ['A #now']);
+  assert.equal((await call('GET', '/api/suggest', null, { id: t.id, raw: '- [ ] other' })).status, 409);
+  const plain = await setup({ 'a.md': '- [ ] A #now' });
+  const p = plain.find('A');
+  assert.deepEqual((await plain.call('GET', '/api/suggest', null, { id: p.id, raw: p.raw })).body, { source: 'off', suggestions: [], reason: 'suggestions are not set up' });
+});
+
+test('GET /api/settings has the settings and the models; POST changes them and warms the suggester', async () => {
+  const settings = await openSettings(join(await mkdtemp(join(tmpdir(), 'tro-api-settings-')), 'settings.json'));
+  let warmed = 0;
+  const suggester = { suggest: async () => ({ source: 'off', suggestions: [] }), warm: async () => { warmed += 1; } };
+  const { call } = await setup({ 'a.md': '- [ ] A #now' }, { settings, suggester });
+  const r = await call('GET', '/api/settings');
+  assert.equal(r.body.settings.suggest.model, 'e5-small');
+  assert.deepEqual(r.body.models.map((m) => m.key), ['e5-small', 'embeddinggemma', 'ollama']);
+  assert.match(r.body.models[0].label, /multilingual-e5-small/);
+  const w = await call('POST', '/api/settings', { suggest: { model: 'ollama', bars: { project: 0.4 } } });
+  assert.equal(w.status, 200);
+  assert.equal(w.body.settings.suggest.model, 'ollama');
+  assert.equal(w.body.settings.suggest.bars.project, 0.4);
+  assert.equal(warmed, 1);
+  assert.equal((await call('POST', '/api/settings', { suggest: { bars: { wf: -1 } } })).status, 400);
+});
+
+test('link gives a task a block id once and keeps one it has; GET /api/task finds it by its link, also after a move', async () => {
+  const { act, call, file } = await setup({
+    'a.md': '- [ ] A #now',
+    'b.md': '- [ ] B #now ^mine',
+    'c.md': '- [x] C ✅ 2026-12-01 ^c1',
+    'd.md': '- [ ] D #now ^dup',
+    'e.md': '- [ ] E #now ^dup',
+  });
+  const r = await act('A', 'link');
+  assert.equal(r.body.touched.blockId, 'tro-id1');
+  assert.equal(await file('a.md'), '- [ ] A #now ^tro-id1');
+  assert.equal((await act('B', 'link')).body.touched.blockId, 'mine');
+  assert.equal(await file('b.md'), '- [ ] B #now ^mine');
+  const found = await call('GET', '/api/task', null, { block: 'tro-id1', file: 'a.md' });
+  assert.equal(found.body.item.text, 'A');
+  assert.equal(found.body.open, true);
+  assert.equal((await call('GET', '/api/task', null, { block: 'tro-id1', file: 'moved.md' })).body.item.text, 'A');
+  const done = (await call('GET', '/api/task', null, { block: 'c1', file: 'c.md' })).body;
+  assert.deepEqual([done.item.text, done.open, done.status], ['C', false, 'x']);
+  assert.equal((await call('GET', '/api/task', null, { block: 'dup', file: 'e.md' })).body.item.text, 'E');
+  assert.equal((await call('GET', '/api/task', null, { block: 'dup', file: 'x.md' })).status, 404);
+  assert.equal((await call('GET', '/api/task', null, { block: 'nope', file: 'a.md' })).status, 404);
+});
+
+test('a view can be grouped by due, area, project, tag or person: in reads and in the view a write returns', async () => {
+  const { act, call } = await setup({ 'a.md': '- [ ] A #now #a/home\n- [ ] B #now #a/acme #agenda/mira\n- [ ] C #now #a/acme' });
+  const groups = (r) => r.body.sections.map((s) => [s.title, s.tasks.map((t) => t.text).join('')]);
+  assert.deepEqual(groups(await call('GET', '/api/view', null, { group: 'area' })), [['acme', 'BC'], ['home', 'A']]);
+  assert.deepEqual(groups(await call('GET', '/api/view', null, { group: 'person', area: 'acme' })), [['@mira', 'B'], ['No one', 'C']]);
+  assert.deepEqual(groups(await act('A', 'tier', 'now', { filter: { group: 'area' } })), [['acme', 'BC'], ['home', 'A']]);
+  assert.deepEqual(groups(await call('GET', '/api/view', null, { view: 'all', group: 'project' })), [['No project', 'ABC']]);
+  assert.equal((await call('GET', '/api/view', null, { group: 'colour' })).status, 400);
+});
+
+test('settings say whether Reminders can be harvested and list its lists; a harvest can be asked for, and runs after a change', async () => {
+  const settings = await openSettings(join(await mkdtemp(join(tmpdir(), 'tro-api-settings-')), 'settings.json'));
+  const harvests = [];
+  const lists = [{ id: 'L1', title: 'Inbox', default: true }];
+  const reminders = {
+    info: async () => ({ available: true, lists, error: null }),
+    harvest: async () => (harvests.push(1), { added: 2, skipped: 0 }),
+  };
+  const { call } = await setup({ 'a.md': '- [ ] A #now' }, { settings, reminders });
+  assert.deepEqual((await call('GET', '/api/settings')).body.reminders, { available: true, lists, error: null });
+  assert.deepEqual((await call('POST', '/api/reminders/harvest', {})).body, { added: 2, skipped: 0 });
+  const r = await call('POST', '/api/settings', { reminders: { enabled: true, list: 'L1' } });
+  assert.deepEqual(r.body.settings.reminders, { enabled: true, list: 'L1', after: 'complete' });
+  assert.equal(harvests.length, 2);
+  const bare = await setup({ 'a.md': '- [ ] A #now' }, { settings });
+  assert.deepEqual((await bare.call('GET', '/api/settings')).body.reminders, { available: false });
+  assert.deepEqual((await bare.call('POST', '/api/reminders/harvest', {})).body, { added: 0, skipped: 0, error: 'harvesting Reminders needs the Mac app' });
+});
+
+test('editing: the title keeps tags, dates and links; the line replaces everything after the checkbox', async () => {
+  const { act, call, file, find } = await setup({ 'a.md': '- [ ] [Re: budget](message://%3Ca@x%3E) #now 📅 2026-12-18 ^tro-1' });
+  await act('[Re: budget]', 'title', 'Re: budget 2027');
+  assert.equal(await file('a.md'), '- [ ] [Re: budget 2027](message://%3Ca@x%3E) #now 📅 2026-12-18 ^tro-1');
+  await act('[Re: budget', 'line', 'Budget #next ^tro-1');
+  assert.equal(await file('a.md'), '- [ ] Budget #next ^tro-1');
+  const t = find('Budget');
+  for (const [action, value] of [['title', '  '], ['line', ''], ['text', 'Old way']]) {
+    assert.equal((await call('POST', '/api/act', { id: t.id, raw: t.raw, action, value })).status, 400);
+  }
+});
+
+test('POST /api/capture/slack: an inbox task with the title the model wrote and where it was, linking to the message', async () => {
+  const prompts = [];
+  const titler = { reply: async (messages) => (prompts.push(messages), '"Review the preflight PR."') };
+  const { call, file } = await setup({ 'Inbox.md': '- [ ] A' }, { titler });
+  const permalink = 'https://sample-team.slack.com/archives/C0SAMPLE1/p1700000000000100';
+  const r = await call('POST', '/api/capture/slack', {
+    permalink, conversation: 'web-dev (Channel) - Acme - Slack', user: 'Alex Kim',
+    messages: ['Priya Shah: @Alex Kim could you review the preflight PR before Friday? 10:02. 2 reactions.'],
+  });
+  assert.equal(r.status, 200);
+  assert.equal(r.body.titled, 'model');
+  assert.equal(r.body.touched.text, 'Review the preflight PR (#web-dev)');
+  assert.equal(r.body.touched.slack, permalink);
+  assert.equal(await file('Inbox.md'), `- [ ] A\n- [ ] [Review the preflight PR (#web-dev)](${permalink}) ➕ ${today}\n`);
+  assert.match(prompts[0][0].content, /to-do titles for Alex Kim/);
+  assert.equal(prompts[0].at(-1).content, 'In #web-dev:\nPriya Shah: @Alex Kim could you review the preflight PR before Friday?');
+});
+
+test('POST /api/capture/slack: without a model, or when it fails, the title is the first words of the message', async () => {
+  const permalink = 'https://sample-team.slack.com/archives/D0SAMPLE3/p1700000000000100';
+  const body = { permalink, conversation: 'Oskar Lind (DM) - Acme - Slack', messages: ['Oskar Lind: can you send me the deck? 09:12.'] };
+  for (const titler of [null, { reply: async () => null }, { reply: async () => { throw new Error('model gone'); } }, { reply: async () => '  ' }]) {
+    const { call, file } = await setup({ 'Inbox.md': '' }, { titler });
+    const r = await call('POST', '/api/capture/slack', body);
+    assert.equal(r.status, 200);
+    assert.equal(r.body.titled, 'words');
+    assert.equal(await file('Inbox.md'), `- [ ] [can you send me the deck? (Oskar Lind)](${permalink}) ➕ ${today}\n`);
+  }
+});
+
+test('POST /api/capture/slack needs the permalink of a message and its text', async () => {
+  const { call, file } = await setup({ 'Inbox.md': '- [ ] A' });
+  const messages = ['Ana: hi 01:00.'];
+  for (const body of [{ messages }, { permalink: 'https://sample-team.slack.com/archives/C1', messages },
+    { permalink: 'https://example.com/archives/C1/p1', messages }, { permalink: 'https://sample-team.slack.com/archives/C1/p1', messages: [] }, undefined]) {
+    assert.equal((await call('POST', '/api/capture/slack', body)).status, 400);
+  }
+  assert.equal(await file('Inbox.md'), '- [ ] A');
+});
+
+test('POST /api/capture/page: an inbox task with the page title linking to the page', async () => {
+  const { call, file } = await setup({ 'Inbox.md': '- [ ] A' });
+  const r = await call('POST', '/api/capture/page', { title: 'TRO · acme/web-app', url: 'https://github.com/acme/web-app' });
+  assert.equal(r.status, 200);
+  assert.equal(r.body.touched.text, 'TRO · acme/web-app');
+  assert.equal(r.body.touched.link, 'https://github.com/acme/web-app');
+  assert.equal(await file('Inbox.md'), `- [ ] A\n- [ ] [TRO · acme/web-app](https://github.com/acme/web-app) ➕ ${today}\n`);
+  assert.equal((await call('POST', '/api/capture/page', { title: 'New Tab', url: 'chrome://newtab/' })).status, 400);
+  assert.equal((await call('POST', '/api/capture/page', { title: 'x' })).status, 400);
+});
+
+test('GET /api/slack/app-link: the slack:// link that opens a Slack link in the app, else the link itself', async () => {
+  const url = 'https://acme.enterprise.slack.com/archives/C0SAMPLE2/p1700000000000100';
+  const { call } = await setup({}, { slackWorkspaces: async () => [{ id: 'E0SAMPLE1', domain: 'acme' }] });
+  const r = await call('GET', '/api/slack/app-link', undefined, { url });
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.body, { url: 'slack://channel?team=E0SAMPLE1&id=C0SAMPLE2&message=1700000000.000100' });
+  assert.equal((await call('GET', '/api/slack/app-link', undefined, { url: 'https://example.com/x' })).status, 400);
+  for (const slackWorkspaces of [null, async () => []]) {
+    const other = await setup({}, { slackWorkspaces });
+    assert.deepEqual((await other.call('GET', '/api/slack/app-link', undefined, { url })).body, { url });
+  }
+});
+
+test('POST /api/slack/workspace keeps the workspace id of a Slack link\'s domain, and its links then open in the app', async () => {
+  const settings = await openSettings(join(await mkdtemp(join(tmpdir(), 'tro-api-settings-')), 'settings.json'));
+  const url = 'https://sample-team.slack.com/archives/C0SAMPLE1/p1700000000000100';
+  const { call } = await setup({}, { settings, slackWorkspaces: async () => [{ id: 'E0SAMPLE2', domain: 'acme-support' }] });
+  assert.deepEqual((await call('GET', '/api/slack/app-link', undefined, { url })).body, { url });
+  const r = await call('POST', '/api/slack/workspace', { link: url, team: 'E0SAMPLE1' });
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.body, { domain: 'sample-team', team: 'E0SAMPLE1' });
+  assert.deepEqual(settings.get().slack.workspaces, { 'sample-team': 'E0SAMPLE1' });
+  assert.deepEqual((await call('GET', '/api/slack/app-link', undefined, { url })).body, { url: 'slack://channel?team=E0SAMPLE1&id=C0SAMPLE1&message=1700000000.000100' });
+  for (const body of [{ link: 'https://example.com/x', team: 'E1' }, { link: url, team: 'nope' }, { link: url }]) {
+    assert.equal((await call('POST', '/api/slack/workspace', body)).status, 400);
+  }
+});
+
+test('POST /api/capture/mail: an inbox task with the subject linking to the message', async () => {
+  const { call, file } = await setup({ 'Inbox.md': '- [ ] A' });
+  const r = await call('POST', '/api/capture/mail', { subject: 'Re: [x] budget', messageId: 'abc@x.com' });
+  assert.equal(r.status, 200);
+  assert.equal(r.body.touched.text, 'Re: [x] budget');
+  assert.equal(r.body.touched.mail, 'message://%3Cabc@x.com%3E');
+  assert.equal(await file('Inbox.md'), `- [ ] A\n- [ ] [Re: \\[x\\] budget](message://%3Cabc@x.com%3E) ➕ ${today}\n`);
+  assert.equal((await call('POST', '/api/capture/mail', { subject: 'no link' })).status, 400);
+  assert.equal((await call('POST', '/api/capture/mail', { subject: 'x', url: 'https://outlook.office.com/mail/0/search?q=x' })).status, 400);
+});

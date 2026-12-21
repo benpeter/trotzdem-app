@@ -1,0 +1,140 @@
+# Architecture
+
+## The vault is the only store
+
+TRO lives in markdown files in the Obsidian vault on the Mac, and that stays the source of truth.
+No surface reads or writes files itself. One process, the gateway, owns the vault, and every surface
+talks to the gateway's API.
+
+```
+ macOS app ─┐
+ browser ───┼── HTTP on 127.0.0.1 ──┐
+            │                       ├── API (server/api.js) ── vault index (server/vault.js) ── ~/vault
+ Slack, iOS ── Cloudflare relay ────┘          │
+            (later, see below)           core/ (parse, filter, views, edits)
+```
+
+## Pieces
+
+`core/` has no I/O. `task.js` parses a task line the way obsidian-tasks 8.4 does and edits it in
+place. `file.js` finds the tasks in a file with what the filter needs (line, heading,
+`doNotTrackTasks`). `rules.js` is the TRO base filter. `pins.js` reads the pins note
+(`_org/tro-pins.md`, block links in pin order). `views.js` builds the views (focus, all tasks,
+inbox, reviews), regroups any of them (due date, area, project, tag, person) and lists the facets. `links.js` finds GitHub references in task text. `title.js` gives a
+task's title (its text as the list shows it) and puts an edited one back word by word, so tags stay
+in place and links keep their target. `recurrence.js`
+writes the next occurrence of a repeating task as the Tasks plugin does, with the same rrule
+library, so completing one needs no Obsidian. `suggest.js`
+turns similar tasks into label suggestions: examples, nearest neighbours, votes, and the prompt and
+schema for an optional chat model. The same modules
+run in Node, in the browser (the web UI imports `dates.js`, `hotkeys.js`, `links.js`, `title.js` and `views.js`) and in a
+Worker.
+
+`server/vault.js` keeps an index of every markdown file, refreshed by a recursive file watcher and
+an mtime rescan every minute (FSEvents can drop events). Writes go through a queue: read the file,
+check the lines still match what the caller saw, replace them, write. Each write returns a patch that
+undo applies in reverse. A pin changes two files (a block id on the task line, a link in the pins
+note), so it is two patches that undo together.
+
+`server/api.js` is the API as a plain function, `handle({ method, path, query, body })` returning
+`{ status, body }`. It knows nothing about HTTP, so a socket from a relay can call it the same way.
+
+| Route | Does |
+| --- | --- |
+| `GET /api/view?view=&area=&project=&tag=&q=&group=` | a view (`focus`, `all`, `inbox`, `daily`, `weekly`, `monthly`): active task, sections (pinned first), counts; narrowed by the filter and the search words `q` if given; `group` (`due`, `area`, `project`, `tag`, `person`) puts its tasks in groups instead of its sections |
+| `GET /api/inbox` | the inbox view: unprocessed tasks, one section per file |
+| `GET /api/facets` | the areas, projects and free tags of open tasks, with counts, most used first |
+| `GET /api/suggest?id=&raw=` | labels suggested for a task from similar tasks (or a chat model), keyed `4` to `0`, and where they came from (`neighbours`, `model`, `off`) |
+| `GET /api/settings` | this Mac's settings (the suggestion model, the bar per kind of label, the Reminders harvest), the models on offer, and Reminders: whether the helper is there, its lists once the harvest is on, or why not |
+| `POST /api/settings` | `{ suggest: { model, bars: { area, project, tag, wf } }, reminders: { enabled, list, after } }`, any part of it; loads the new model in the background and harvests |
+| `POST /api/reminders/harvest` | moves the open reminders of the chosen list to the inbox now; `{ added, skipped, error? }` |
+| `POST /api/act` | `{ id, raw, action, value, view, filter }`, or `items: [{ id, raw, value? }]` instead of `id` and `raw` for one action on several tasks: one undo, and a task that fails puts the ones before it back (`view` and `filter` pick the view the reply carries; also on capture, review and undo); actions: `activate`, `pause`, `done`, `cancel`, `top3`, `tier`, `due`, `start`, `scheduled`, `priority`, `wf`, `area`, `project`, `tags`, `repeat`, `title` (the text without tags, dates and link targets), `line` (all after the checkbox), `pin`, `pinUp`, `pinDown`, `link` (gives the task a block id if it has none). An area, project or tag no open task has yet needs `create: true` |
+| `GET /api/task?block=&file=` | the task a link points at (`core/links.js`: `tro://task/<block id>?file=<path>`): the item, whether it is open, and its status |
+| `POST /api/capture` | `{ text, activate }`: a new task in the inbox |
+| `POST /api/capture/mail` | `{ subject, messageId }` from Mail: an inbox task, the subject linking to the message |
+| `POST /api/review` | `{ kind, step }`: `start` runs the ceremony's first step, `done` stamps `tro-last-<kind>` |
+| `POST /api/undo` | revert the last change |
+| `GET /api/health` | vault name, task count, today |
+
+`id` is `path:line` and `raw` the line as the caller saw it. A line that changed in between makes
+the request fail with 409 instead of overwriting someone else's edit.
+
+`server/http.js` serves the API, server-sent events (`change` after any vault change) and the web
+UI, on loopback only. It refuses other `Host` headers (DNS rebinding) and requires an `x-tro`
+header on writes, which a web page can't send to it.
+
+`server/suggest.js` finds similar tasks with an embedding model: by default multilingual-e5-small
+in the gateway itself (`server/local-model.js`, transformers.js, weights from Hugging Face on first
+use), or EmbeddingGemma, or one in Ollama. The settings (`server/settings.js`, kept per Mac in
+`~/Library/Application Support/TRO/settings.json`) pick the model and the bar each kind of label has
+to clear. Vectors are kept per model in `~/Library/Caches/TRO/`; the nearest neighbours vote on the
+labels, and only if `TRO_CHAT_MODEL` names one, a chat model in Ollama picks them, held to a JSON
+schema of the labels in use. While a model downloads, a question gets no suggestions and a reason
+that says how far it is. It takes one question at a time and remembers answers per task line and
+settings. Being behind the API, suggestions reach every surface, a relayed one too, while the
+models stay on the Mac.
+
+`mac/main.swift` is a non-activating floating panel with a web view, the same kind of window as
+Spotlight. It takes the keyboard without taking focus from the app you were in, and collapses a
+while after it loses the keyboard (`collapseDelay` in its defaults, 30 s; the page reads it with
+`collapseDelay` and sets it with `setCollapseDelay`); getting the keyboard back in time keeps it open.
+While it waits it is an ordinary window (normal level, ordered behind the other app's front window),
+so the app you went to covers it; the floater and the full view with the keyboard float on top.
+
+Because the panel doesn't activate Trotzdem, the menu bar stays the other app's and menu key equivalents
+never fire. `Panel.performKeyEquivalent` sends the app's own keys itself: `⌘Q` `⌘R`, the Edit keys,
+and the Window menu's `⌘M` `⌘W` `⌘H` and `⌃🌐` keys (the floater is Trotzdem's minimized window). The Window menu is Trotzdem's own rather than
+`NSApp.windowsMenu`, whose items AppKit fills in, because the full view opens beside the floater
+(`fullFrame`). Fill, Center, a half or a quarter is kept as `fullPlaced` in the defaults, and the
+full view opens there instead while the floater is on that screen; moving or resizing it by hand
+keeps the new place. Return to Previous Size goes back one place, or clears it.
+
+The app's shortcuts are Carbon hot keys, kept in its defaults and changed from the settings: the
+page asks for them (`hotkeys`), and while it records one the app lets go of all of them
+(`recordHotkey`), so the keys reach the page; `setHotkey` saves and registers again. `⌥⌘]` reads the
+message selected in Mail with AppleScript and hands it to `POST /api/capture/mail`. In Slack it reads
+the message or thread from Slack's accessibility tree (`mac/slack.swift`) and hands its labels, its
+link and the label of its list to `POST /api/capture/slack`. The gateway names the conversation and
+has a chat model write the title (`core/slack.js`, `server/title.js`), so a Slack surface can send
+the same request. In Chrome or Safari it reads the front tab's address and title with AppleScript
+and hands them to `POST /api/capture/page`.
+
+The page hands links to the app (`open`), which opens them with `NSWorkspace`. Slack's app ignores
+`https://` links, so for a Slack link the page first asks `GET /api/slack/app-link`. The gateway
+answers with the `slack://channel?team=…&id=…&message=…` link (`core/slack.js`) when it knows the id
+of the workspace of the link's domain, else with the same link, which then opens in the browser.
+The ids by domain are kept in the settings (`slack.workspaces`), learned by the app from the address
+of Slack's web view (`app.slack.com/client/<id>/…`, `SlackReader.shown`) and sent with
+`POST /api/slack/workspace`: a capture in Slack sends the id it was captured in, and after a Slack
+link opens in the browser the app watches Slack for up to 5 minutes and sends the id once Slack
+shows the link's conversation. Slack's own state (`server/slack.js`) adds its ids where macOS lets
+the gateway read it.
+
+`mac/reminders.swift` is `tro-reminders`, a helper in the app bundle that reads and changes
+Reminders through EventKit and prints JSON (`lists`, `items <list>`, `complete <ids>`, `delete <ids>`).
+The app passes its path to the gateway (`--reminders`), and `server/reminders.js` runs it: every
+minute and when the full view opens it turns the open reminders of the chosen list into inbox lines
+(`core/reminders.js`), appends them, then completes or deletes them. It writes first, so a failure
+in between can leave a reminder in both places but never loses one; ones already written are not
+added again. The app starts the gateway, so macOS asks Trotzdem for the permission.
+
+## Slack and iOS through Cloudflare
+
+The Mac holds the vault and may be asleep, so other surfaces need something always up between them
+and the gateway. The plan:
+
+1. A Worker with one Durable Object, the relay. The gateway opens an outbound WebSocket to it with a
+   shared secret, so the Mac needs no open port. The relay forwards `{ method, path, query, body }`
+   to the gateway, which answers with `api.handle`, the same function the local HTTP server calls.
+   The client for that goes into a new `server/relay.js`.
+2. The relay keeps the last focus view in Durable Object storage. While the Mac is offline, surfaces
+   still show the active task and the top 3, read-only, with the time of that view.
+3. Slack: a Slack app whose endpoints are routes of the same Worker. `/tro` answers with the active
+   task and top 3, with buttons to start or complete tasks; the app's Home tab shows the same. The
+   Worker checks Slack's request signature and calls the relay.
+4. iOS: the web UI already works in a browser. Served by the Worker behind Cloudflare Access and
+   added to the home screen, it is the first iOS surface. A widget or Live Activity for the active
+   task can follow and use the same API.
+
+Writes from any surface go through the gateway, so they get the same stale-line check, undo and
+recurrence handling as the Mac app.

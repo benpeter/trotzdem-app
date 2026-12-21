@@ -1,0 +1,81 @@
+// GitHub references (org/repo#123) in task text, as text and link segments any surface can draw.
+// /issues/<n> also reaches a pull request: GitHub redirects it.
+const REF_RE = /(?<![\w./-])([A-Za-z0-9][A-Za-z0-9-]*)\/([\w.-]+)#(\d+)(?!\w)/g;
+
+export function linkify(text) {
+  const out = [];
+  let at = 0;
+  for (const m of text.matchAll(REF_RE)) {
+    if (m.index > at) out.push({ text: text.slice(at, m.index) });
+    out.push({ text: m[0], url: `https://github.com/${m[1]}/${m[2]}/issues/${m[3]}` });
+    at = m.index + m[0].length;
+  }
+  if (at < text.length) out.push({ text: text.slice(at) });
+  return out;
+}
+
+// A link to a task: tro://task/<block id>?file=<path>. The block id (^id at the end of the line,
+// what Obsidian links to as well) names the task; the file is a hint, so a link still finds a task
+// that moved to another note as long as its id is the only one of its kind. A surface on the web
+// can use the same path and query: https://<host>/task/<block id>?file=<path>.
+const BLOCK_ID_RE = /^[a-zA-Z0-9-]+$/;
+
+export function taskUrl({ path, blockId }) {
+  if (!blockId) return null;
+  return `tro://task/${blockId}?file=${path.split('/').map(encodeURIComponent).join('/')}`;
+}
+
+export function parseTaskUrl(text) {
+  let url;
+  try {
+    url = new URL(text);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== 'tro:' || url.host !== 'task') return null;
+  const blockId = decodeURIComponent(url.pathname.slice(1));
+  if (!BLOCK_ID_RE.test(blockId)) return null;
+  return { blockId, path: url.searchParams.get('file') };
+}
+
+// Links to a mail: Mail's message: URLs (message://%3C<Message-ID>%3E).
+const MAIL_RE = /\b(message:(?:\/\/)?%3C[^\s)\]]+)/i;
+
+export const mailLink = (text) => text.match(MAIL_RE)?.[1] ?? null;
+
+// Links to Slack: a conversation (/archives/<id>) or a message in it (/p<ts>; a reply in a thread
+// adds ?thread_ts=…).
+const SLACK_RE = /https:\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)?\.slack\.com\/archives\/[A-Z0-9]+(?:\/p\d+(?:\?[^\s)\]]*)?)?/;
+
+export const slackLink = (text) => text.match(SLACK_RE)?.[0] ?? null;
+
+// The link a task opens: its mail, its Slack link, else its first web link (a markdown link or a
+// bare URL, without the punctuation after it).
+const WEB_RE = /\]\((https?:\/\/[^\s)]+)\)|(?<![(\w])(https?:\/\/[^\s)\]>]+)/;
+
+export function firstLink(text) {
+  const web = text.match(WEB_RE);
+  return mailLink(text) ?? slackLink(text) ?? (web ? web[1] ?? web[2].replace(/[.,;:!?]+$/, '') : null);
+}
+
+// A task text for a mail: its subject linking to the message by its Message-ID. Brackets and
+// #numbers ("PR #12") are escaped so they stay text, not tags.
+export const escapeLabel = (s) => s.replace(/[[\]]/g, '\\$&').replace(/(^|\s)#/g, '$1\\#');
+const encodeParens = (url) => url.replace(/[()]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+const encodeId = (id) => encodeParens(encodeURI(id));
+
+export function mailTaskText({ subject = '', messageId }) {
+  if (!messageId) return null;
+  const label = subject.replace(/\s+/g, ' ').trim() || '(no subject)';
+  return `[${escapeLabel(label)}](message://%3C${encodeId(messageId)}%3E)`;
+}
+
+// A task text for a web page (the Mac app's shortcut in a browser): its title linking to it, else its
+// address without the scheme. Only web pages count, not a browser's own pages or files.
+const PAGE_RE = /^https?:\/\/\S+$/i;
+
+export function pageTaskText({ title = '', url }) {
+  if (typeof url !== 'string' || !PAGE_RE.test(url)) return null;
+  const label = title.replace(/\s+/g, ' ').trim() || url.replace(/^https?:\/\//i, '');
+  return `[${escapeLabel(label)}](${encodeParens(url)})`;
+}

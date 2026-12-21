@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Trotzdem</title>
+<link rel="stylesheet" href="/app.css">
+<script type="module" src="/app.js"></script>
+</head>
+<body>
+<main id="full">
+  <header class="bar" data-drag>
+    <span class="date"></span>
+    <span class="counts"></span>
+  </header>
+  <form class="prompt" hidden>
+    <label></label>
+    <input autocomplete="off" spellcheck="false">
+  </form>
+  <div class="scroll"><div class="list"></div></div>
+  <footer class="hints"></footer>
+</main>
+<main id="floater"></main>
+<div class="toast" hidden></div>
+<div class="help" hidden>
+  <div class="help-card">
+    <h2>Keys</h2>
+    <dl>
+      <dt>↑ ↓ &nbsp;j k</dt><dd>move</dd>
+      <dt>⇧↑ ⇧↓ &nbsp;⇧J ⇧K</dt><dd>select several tasks (⇧-click too); the keys then change all of them, esc goes back to one</dd>
+      <dt>⏎</dt><dd>work on this (it becomes the active task)</dd>
+      <dt>.</dt><dd>pause: no active task</dd>
+      <dt>p</dt><dd>pin on/off: pinned tasks sit above the top 3</dd>
+      <dt>⇧O ⇧P</dt><dd>move a pin up, down</dd>
+      <dt>x</dt><dd>done</dd>
+      <dt>−</dt><dd>cancel</dd>
+      <dt>t</dt><dd>top 3 on/off</dd>
+      <dt>1 2 3</dt><dd>tier: now, next, later</dd>
+      <dt>4–0</dt><dd>take one of the suggestions shown under the task</dd>
+      <dt>d</dt><dd>due date: t today, 1–9 days, w next week, m next month, e type it</dd>
+      <dt>s</dt><dd>snooze (start date), same keys as due</dd>
+      <dt>⇧R</dt><dd>repeat: d day, b weekday, w week, m month, y year, e type it</dd>
+      <dt>u</dt><dd>priority: 1 highest to 5 lowest, 0 none</dd>
+      <dt>a</dt><dd>area: the letter of one in use</dd>
+      <dt>+</dt><dd>project: one in use (#p/…; tab completes)</dd>
+      <dt>#</dt><dd>tags: ones in use (tab completes)</dd>
+      <dt>@</dt><dd>person: the tags with #agenda/ typed (tab completes)</dd>
+      <dt>⌘N</dt><dd>in a, +, # or @: a new area, project, tag or person</dd>
+      <dt>w</dt><dd>waiting for on/off</dd>
+      <dt>e</dt><dd>edit the title; tab: the whole line</dd>
+      <dt>n</dt><dd>new task (⌘⏎ adds and starts it)</dd>
+      <dt>i</dt><dd>inbox: process tasks without a tier</dd>
+      <dt>r</dt><dd>review: d daily, w weekly, m monthly (⌘⏎ when done)</dd>
+      <dt>/</dt><dd>search the list you see (⌘⏎ makes what you typed a new task)</dd>
+      <dt>⌘/</dt><dd>all tasks, with the search field and the words you typed</dd>
+      <dt>⌘C</dt><dd>copy the text</dd>
+      <dt>⇧⌘C</dt><dd>copy a link to the task (tro://…)</dd>
+      <dt>⌘Z</dt><dd>undo</dd>
+      <dt>o</dt><dd>open in Obsidian</dd>
+      <dt>l</dt><dd>open the task's link: its mail (✉ on the row), Slack message (the bubble) or web page</dd>
+      <dt>⌘F</dt><dd>filter any view: a area, + project, # tag, @ person (⌘F esc clears)</dd>
+      <dt>g</dt><dd>group any view: d due date, a area, + project, # tag, @ person (the same key or g esc ungroups)</dd>
+      <dt>⇧F</dt><dd>show pins and top 3 in the floater</dd>
+      <dt>⌫</dt><dd>in d, s, ⇧R, u, a: clear the value</dd>
+      <dt>esc</dt><dd>back one step: clear the search, the filter, the grouping, then home, then the floater</dd>
+      <dt>⌘,</dt><dd>settings</dd>
+      <dt>⌘M ⌘W</dt><dd>minimize to the floater</dd>
+      <dt>⌘H</dt><dd>hide Trotzdem</dd>
+      <dt>⌃🌐F ⌃🌐C</dt><dd>fill the screen, center</dd>
+      <dt>⌃🌐← → ↑ ↓</dt><dd>left, right, top, bottom half (⌃🌐R back); the Window menu has the quarters and Move to another display</dd>
+      <dt>⌥⌘[</dt><dd>new task from anywhere, filled with the clipboard</dd>
+      <dt>⌥⌘]</dt><dd>a task from the mail selected in Mail, the Slack message or thread you're on, or the page open in Chrome or Safari, linking to it</dd>
+      <dt>⌥⌘P</dt><dd>privacy, from anywhere: no floater, only “Trotzdem” in the menu bar</dd>
+    </dl>
+  </div>
+</div>
+<div class="help settings" hidden>
+  <div class="help-card">
+    <h2>Settings</h2>
+    <div class="options"></div>
+    <p class="note">space or ⏎ switches · ← → change · esc closes</p>
+  </div>
+</div>
+</body>
+</html>

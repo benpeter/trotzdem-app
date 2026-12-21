@@ -1,0 +1,47 @@
+// Tasks of one markdown file, with what the TRO filter needs: line, heading, frontmatter flag.
+import { parseTaskLine } from './task.js';
+
+const FENCE_RE = /^ {0,3}(`{3,}|~{3,})/;
+// Obsidian only flags a list item as a task when text follows the checkbox (unlike the plugin regex).
+const TASK_ITEM_RE = /^[\s\t>]*(?:[-*+]|[0-9]+[.)]) +\[.\]\s+\S/u;
+const HEADING_RE = /^ {0,3}(#{1,6})[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$/;
+
+function readFrontmatter(lines) {
+  if (lines[0] !== '---') return { end: 0, doNotTrackTasks: false };
+  const close = lines.indexOf('---', 1);
+  if (close < 0) return { end: 0, doNotTrackTasks: false };
+  let doNotTrackTasks = false;
+  for (const l of lines.slice(1, close)) {
+    const m = l.match(/^doNotTrackTasks:\s*(.*?)\s*$/);
+    if (m) doNotTrackTasks = ['true', "'true'", '"true"'].includes(m[1]);
+  }
+  return { end: close + 1, doNotTrackTasks };
+}
+
+export function parseFile(path, text) {
+  const lines = text.split('\n').map((l) => (l.endsWith('\r') ? l.slice(0, -1) : l));
+  const { end, doNotTrackTasks } = readFrontmatter(lines);
+  const tasks = [];
+  let fence = null;
+  let header = null;
+  for (let i = end; i < lines.length; i += 1) {
+    const line = lines[i];
+    const f = line.match(FENCE_RE);
+    if (fence) {
+      if (f && f[1][0] === fence[0] && f[1].length >= fence.length && !line.slice(f[0].length).trim()) fence = null;
+      continue;
+    }
+    if (f) {
+      fence = f[1];
+      continue;
+    }
+    const h = line.match(HEADING_RE);
+    if (h) {
+      header = h[2];
+      continue;
+    }
+    const t = TASK_ITEM_RE.test(line) && parseTaskLine(line);
+    if (t) tasks.push(Object.assign(t, { path, line: i, raw: line, header, id: `${path}:${i}`, fileDoNotTrack: doNotTrackTasks }));
+  }
+  return { path, doNotTrackTasks, tasks };
+}
