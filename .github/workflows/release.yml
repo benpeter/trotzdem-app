@@ -30,7 +30,7 @@ jobs:
         run: mac/ci-keys.sh DEVELOPER_ID_P12
         env:
           DEVELOPER_ID_P12: ${{ secrets.DEVELOPER_ID_P12 }}
-          P12_PASSWORD: ${{ secrets.P12_PASSWORD }}
+          APPLE_P12_PASSWORD: ${{ secrets.APPLE_P12_PASSWORD }}
           ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
       - name: Build, notarise, staple
@@ -63,7 +63,7 @@ jobs:
         env:
           APPLE_DISTRIBUTION_P12: ${{ secrets.APPLE_DISTRIBUTION_P12 }}
           MAC_INSTALLER_P12: ${{ secrets.MAC_INSTALLER_P12 }}
-          P12_PASSWORD: ${{ secrets.P12_PASSWORD }}
+          APPLE_P12_PASSWORD: ${{ secrets.APPLE_P12_PASSWORD }}
           APPLE_STORE_PROFILE: ${{ secrets.APPLE_STORE_PROFILE }}
           ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}

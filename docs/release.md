@@ -27,9 +27,9 @@ They are in the environment `release`, which only `v*` tags may use. Pull reques
 | `DEVELOPER_ID_P12` | certificate "Developer ID Application" with its key, base64 |
 | `APPLE_DISTRIBUTION_P12` | certificate "Apple Distribution" with its key, base64 |
 | `MAC_INSTALLER_P12` | certificate "3rd Party Mac Developer Installer" with its key, base64 |
-| `P12_PASSWORD` | the password of the three files |
+| `APPLE_P12_PASSWORD` | the password of the three files |
 | `APPLE_STORE_PROFILE` | Mac App Store provisioning profile for `com.benpeter.trotzdem`, base64 |
-| `ASC_KEY_P8`, `ASC_KEY_ID`, `ASC_ISSUER_ID` | App Store Connect API key (App Manager): the `.p8` as text, its id, the issuer |
+| `ASC_KEY_P8`, `ASC_KEY_ID`, `ASC_ISSUER_ID` | App Store Connect API key (App Manager): the `.p8` base64, its id, the issuer |
 
 ## Before the first submission, by hand in App Store Connect
 

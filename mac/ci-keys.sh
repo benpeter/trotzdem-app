@@ -18,7 +18,7 @@ security unlock-keychain -p "$pass" "$chain"
 for name in "$@"; do
   [ -n "${!name:-}" ] || { echo "the secret $name is not set" >&2; exit 1; }
   printf %s "${!name}" | base64 --decode > "$keys/cert.p12"
-  security import "$keys/cert.p12" -k "$chain" -P "$P12_PASSWORD" -T /usr/bin/codesign -T /usr/bin/productbuild >/dev/null
+  security import "$keys/cert.p12" -k "$chain" -P "$APPLE_P12_PASSWORD" -T /usr/bin/codesign -T /usr/bin/productbuild >/dev/null
   rm "$keys/cert.p12"
 done
 # Apple's intermediates, which make the certificates valid.
@@ -28,5 +28,5 @@ for ca in DeveloperIDG2CA AppleWWDRCAG3; do
 done
 security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$pass" "$chain" >/dev/null
 security list-keychains -d user -s "$chain" login.keychain-db
-printf '%s\n' "$ASC_KEY_P8" > "$keys/AuthKey_$ASC_KEY_ID.p8"
+printf %s "$ASC_KEY_P8" | base64 --decode > "$keys/AuthKey_$ASC_KEY_ID.p8"
 [ -z "${APPLE_STORE_PROFILE:-}" ] || printf %s "$APPLE_STORE_PROFILE" | base64 --decode > "$keys/store.provisionprofile"
