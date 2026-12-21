@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Trotzdem gateway: owns the vault on this Mac and serves the API and web UI on loopback.
 // node server/main.js [--vault ~/vault] [--vault-name vault] [--port 47821] [--inbox _org/Inbox/_Tasks.md]
-//   [--settings ~/Library/Application\ Support/TRO/settings.json] [--reminders <the Mac app's tro-reminders helper>]
+//   [--data TRO: the folder in ~/Library/Application Support and ~/Library/Caches] [--settings <file>]
+//   [--reminders <the Mac app's tro-reminders helper>]
 //   [--models <folder with models that ship with the app>] [--no-suggest]
 //   [--store: the App Store edition, with the shipped model only and nothing from Slack]
 //   [--with-parent: end when stdin closes, so the gateway never outlives the app that started it]
@@ -27,7 +28,8 @@ const { values } = parseArgs({
     'vault-name': { type: 'string' },
     port: { type: 'string', default: process.env.TRO_PORT ?? '47821' },
     inbox: { type: 'string', default: '_org/Inbox/_Tasks.md' },
-    settings: { type: 'string', default: join(homedir(), 'Library/Application Support/TRO/settings.json') },
+    data: { type: 'string', default: 'TRO' },
+    settings: { type: 'string' },
     reminders: { type: 'string' },
     models: { type: 'string' },
     'no-suggest': { type: 'boolean', default: false },
@@ -40,7 +42,7 @@ const secret = process.env.TRO_SECRET || null;
 delete process.env.TRO_SECRET;
 const { store } = values;
 
-const settings = await openSettings(values.settings);
+const settings = await openSettings(values.settings ?? join(homedir(), 'Library/Application Support', values.data, 'settings.json'));
 const root = resolve(values.vault);
 const vault = new Vault(root, { folders: settings.get().areas });
 await vault.load();
@@ -51,7 +53,7 @@ const vaultName = values['vault-name'] ?? basename(root);
 // Label suggestions with the model the settings pick (in the gateway by default; models and
 // vectors are kept in ~/Library/Caches/TRO). For the Ollama choice OLLAMA_HOST and TRO_EMBED_MODEL
 // change the defaults; TRO_CHAT_MODEL adds a chat model in Ollama that picks the labels (none by default).
-const caches = join(homedir(), 'Library/Caches/TRO');
+const caches = join(homedir(), 'Library/Caches', values.data);
 const where = { cacheDir: join(caches, 'models'), bundled: values.models, remote: !store };
 const suggester = values['no-suggest'] ? null : createSuggester({
   allTasks: () => vault.allTasks(),

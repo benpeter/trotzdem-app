@@ -312,6 +312,8 @@ html[data-mode="full"] #floater, html[data-mode="floater"] #full { display: none
 .meta a.mail:hover, .sel .meta a.mail, .meta a.slack:hover, .sel .meta a.slack { color: var(--link); }
 .meta a.mail svg { width: 12px; height: 9px; fill: none; stroke: currentColor; stroke-width: 1.1; }
 .meta a.slack svg { width: 12px; height: 10px; fill: none; stroke: currentColor; stroke-width: 1.1; stroke-linejoin: round; }
+.settings .about a { color: var(--link); }
+html:not([data-slack]) .slack-only { display: none; }
 .settings .name { min-width: 7em; }
 .settings .name.wide { min-width: 13.5em; }
 .settings .value { font-variant-numeric: tabular-nums; }

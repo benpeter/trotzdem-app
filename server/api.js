@@ -387,7 +387,7 @@ export function createApi({
       const pinned = resolvePins(pins(), vault.tasks()).includes(t);
       return { item: toItem(t, today(), { pinned }), open: vault.tasks().includes(t), status: t.status };
     },
-    'GET /api/health': () => ({ ok: true, vaultName, tasks: vault.tasks().length, today: today() }),
+    'GET /api/health': () => ({ ok: true, vaultName, slack, tasks: vault.tasks().length, today: today() }),
     // { id, raw, action, value }, or { items: [{ id, raw, value? }], action, value } for several tasks.
     'POST /api/act': async ({ body }) => {
       viewName(body?.view);

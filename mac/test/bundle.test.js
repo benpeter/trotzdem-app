@@ -56,7 +56,9 @@ const until = async (what, look, ms = 60_000) => {
   }
   throw new Error(`${what} did not happen; the log:\n${log()}`);
 };
-const log = () => { try { return readFileSync(join(library, 'Logs', config.data, 'gateway.log'), 'utf8'); } catch { return ''; } };
+const wholeLog = () => { try { return readFileSync(join(library, 'Logs', config.data, 'gateway.log'), 'utf8'); } catch { return ''; } };
+let earlier = 0;
+const log = () => wholeLog().slice(earlier);
 const running = () => spawnSync('pgrep', ['-f', join(contents, 'MacOS')], { encoding: 'utf8' }).stdout.trim();
 
 before(async () => {
@@ -65,6 +67,8 @@ before(async () => {
   await writeFile(join(vault, 'a.md'), [
     '- [ ] Ask Mira about the boiler #now #a/home', '- [ ] Pay the boiler invoice #next #a/home', '- [ ] Draft the slides for Leo #now #a/work',
   ].join('\n'));
+  earlier = wholeLog().length;
+  await rm(join(library, 'Caches', config.data), { recursive: true, force: true });
   // Hidden, and without shortcuts, so it takes nothing from whoever uses this Mac.
   const quiet = ['-privacy', '1', ...['hotkey', 'privacyHotkey', 'captureHotkey', 'mailHotkey'].flatMap((k) => [`-${k}`, 'none'])];
   execFileSync('open', ['-g', '-n', '-a', app, vault, '--args', ...quiet]);
@@ -77,7 +81,14 @@ after(async () => {
 test('it opens a vault it was given, serves it to itself only, and suggests with its own model', { timeout: 180_000 }, async () => {
   const [, port] = await until('the gateway', () => log().match(/http:\/\/127\.0\.0\.1:(\d+) \(vault .*, 3 open TRO tasks\)/));
   assert.equal((await fetch(`http://127.0.0.1:${port}/api/health`)).status, 401);
-  await until('the state note', () => existsSync(join(vault, '_org/tro-state.md')));
+  // The app keeps its secret to itself; the owner of the process can still read it, which this needs to write a task.
+  const [, secret] = execFileSync('ps', ['-Awwwo', 'command', '-E'], { encoding: 'utf8', maxBuffer: 1 << 26 })
+    .split('\n').find((l) => l.includes(join(contents, 'MacOS/node'))).match(/TRO_SECRET=(\w+)/);
+  const res = await fetch(`http://127.0.0.1:${port}/api/capture`, {
+    method: 'POST', headers: { cookie: `tro=${secret}`, 'x-tro': '1', 'content-type': 'application/json' }, body: JSON.stringify({ text: 'Call Oskar' }),
+  });
+  assert.equal(res.status, 200);
+  assert.match(readFileSync(join(vault, '_org/Inbox/_Tasks.md'), 'utf8'), /- \[ \] Call Oskar/);
   await until('the page', () => /page: ready/.test(log()));
   await until('the embeddings', () => readdirSync(join(library, 'Caches', config.data)).some((f) => f.startsWith('embeddings-')), 120_000);
 });

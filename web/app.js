@@ -1,5 +1,6 @@
 import { dayKeyLabels, dueProximity, relativeLabel, resolveDate } from '/core/dates.js';
 import { hotkeyFromEvent, hotkeyLabel } from '/core/hotkeys.js';
+import { foldersText, parseFolders } from '/core/rules.js';
 import { linkify, parseTaskUrl, slackLink, taskUrl } from '/core/links.js';
 import { setBody, setTitle, taskBody, taskTitle } from '/core/title.js';
 import { letterKeys, matchNames } from '/core/views.js';
@@ -742,6 +743,17 @@ async function submitPrompt(p, value, withMeta, withNew = false) {
     else toList();
     return;
   }
+  if (p.kind === 'folders') {
+    const areas = parseFolders(value);
+    if (!areas) {
+      toast('Write it as folder = area, with a comma between two');
+      return;
+    }
+    closePrompt();
+    await saveSettings({ areas });
+    await load();
+    return;
+  }
   if (p.kind === 'capture') {
     await capture(value, withMeta);
     return;
@@ -1062,11 +1074,12 @@ async function setScreen(screen, { keepQuery = false } = {}) {
 // Settings: ⌘, opens them; j k move, space or ⏎ switches, ← → change a value, esc closes. The
 // switches are kept in this surface, the suggestion settings in the gateway (/api/settings).
 function openSettings() {
-  state.settings = { sel: 0, gateway: null, hotkeys: null, recording: null, collapseDelay: null };
+  state.settings = { sel: 0, gateway: null, hotkeys: null, recording: null, collapseDelay: null, vault: null };
   state.help = false;
   state.chord = null;
   native?.postMessage({ type: 'hotkeys' });
   native?.postMessage({ type: 'collapseDelay' });
+  native?.postMessage({ type: 'vault' });
   render();
   request('/api/settings').then((g) => {
     if (!state.settings) return;
@@ -1077,7 +1090,7 @@ function openSettings() {
 
 // The Mac app's global shortcuts: what each does, by the name main.swift keeps it under.
 const HOTKEYS = [
-  ['show', 'Show or hide Trotzdem'], ['capture', 'New task from the clipboard'], ['mail', 'Task from Mail, Slack or the browser'],
+  ['show', 'Show or hide Trotzdem'], ['capture', 'New task from the clipboard'], ['mail', 'Task from Mail or the browser'],
   ['privacy', 'Privacy'],
 ];
 
@@ -1087,10 +1100,12 @@ const delayLabel = (s) => (s === 0 ? 'right away' : s < 60 ? `after ${s} s` : `a
 
 function settingRows() {
   const rows = OPTIONS.map(([key, label]) => ({ kind: 'toggle', key, label }));
-  if (state.settings.hotkeys) rows.push(...HOTKEYS.map(([key, label]) => ({ kind: 'hotkey', key, label })));
+  if (state.settings.hotkeys) rows.push(...HOTKEYS.map(([key, label]) => ({ kind: 'hotkey', key, label: key === 'mail' && state.slack ? 'Task from Mail, Slack or the browser' : label })));
   if (state.settings.collapseDelay !== null) rows.push({ kind: 'delay', key: 'collapseDelay', label: 'Shrink to the floater' });
+  if (state.settings.vault !== null) rows.push({ kind: 'vault', key: 'vault', label: 'Vault' });
   const g = state.settings.gateway;
   if (!g) return rows;
+  rows.push({ kind: 'areas', key: 'areas', label: 'Areas by folder' });
   rows.push({ kind: 'model', key: 'model', label: 'Model' }, ...BARS.map(([key, label]) => ({ kind: 'bar', key, label })));
   // Reminders: only where the Mac app gives the gateway its helper; the list once macOS let Trotzdem in.
   if (g.reminders?.available) {
@@ -1150,6 +1165,16 @@ function settingsKey(key) {
 
 function changeSetting(row, step) {
   if (row.kind === 'hotkey') return;
+  if (row.kind === 'vault') {
+    native.postMessage({ type: 'chooseVault' });
+    return;
+  }
+  if (row.kind === 'areas') {
+    const value = foldersText(state.settings.gateway.settings.areas);
+    state.settings = null;
+    openPrompt('folders', { label: 'Areas', value, placeholder: 'Areas/Home = home, Areas/Work = work' });
+    return;
+  }
   if (row.kind === 'toggle') {
     state.prefs[row.key] = !state.prefs[row.key];
     localStorage.setItem('tro.prefs', JSON.stringify(state.prefs));
@@ -1207,6 +1232,8 @@ function renderSettings() {
       if (state.settings.recording === row.key) return '<span class="recording">press the new shortcut</span>';
       return `${esc(hotkeyLabel(h.spec))}${h.taken ? ' <span class="warn">taken by another app</span>' : ''}`;
     }
+    if (row.kind === 'vault') return esc(state.settings.vault);
+    if (row.kind === 'areas') return esc(foldersText(g.settings.areas)) || 'none';
     if (row.kind === 'delay') return `‹ ${delayLabel(state.settings.collapseDelay)} ›`;
     if (row.kind === 'model') {
       const m = g.models.find((x) => x.key === g.settings.suggest.model);
@@ -1223,6 +1250,7 @@ function renderSettings() {
   const before = (row) => {
     if (row.kind === 'hotkey' && row.key === HOTKEYS[0][0]) return '<h3>Shortcuts, from any app</h3>';
     if (row.kind === 'delay') return '<h3>Window</h3>';
+    if (row.kind === (state.settings.vault === null ? 'areas' : 'vault')) return '<h3>Vault</h3>';
     return row.kind === 'model' ? '<h3>Suggestions from similar tasks</h3>' : row.key === 'enabled' ? '<h3>Reminders</h3>' : '';
   };
   const after = (row) => {
@@ -1230,6 +1258,7 @@ function renderSettings() {
       return `<p class="note">${state.settings.recording ? 'esc keeps the old one' : '⏎ records a new one'}, ⌫ puts the default back.</p>`;
     }
     if (row.kind === 'delay') return '<p class="note">After Trotzdem loses focus. Coming back in time keeps the full view; esc shrinks it at once.</p>';
+    if (row.kind === 'areas') return '<p class="note">The tasks of a folder belong to its area, without a tag of their own.</p>';
     if (row.kind === 'bar' && row.key === BARS.at(-1)[0]) {
       return '<p class="note">A label is offered when the similar tasks that have it carry this share of their weight. Lower offers more, and more wrong ones.</p>';
     }
@@ -1426,11 +1455,12 @@ el.help.addEventListener('click', () => {
 
 // GitHub, mail and Slack links open in the browser, Mail or Slack; a click on one does not select its row.
 document.addEventListener('click', (e) => {
-  const a = e.target.closest?.('a.gh, a.mail, a.slack');
+  const a = e.target.closest?.('a.gh, a.mail, a.slack, .about a');
   if (!a) return;
   e.preventDefault();
   e.stopPropagation();
-  openUrl(a.href);
+  if (a.id === 'licences' && native) native.postMessage({ type: 'licences' });
+  else openUrl(a.href);
 }, true);
 
 el.settings.addEventListener('click', (e) => {
@@ -1494,15 +1524,25 @@ function showCollapseDelay(seconds) {
   render();
 }
 
+function showVault(name) {
+  if (!state.settings) return;
+  state.settings.vault = name;
+  render();
+}
+
 window.tro = {
   setMode, capture: captureFrom, settings: openSettings, open: openLink, copy: copyText, hotkeys: showHotkeys,
-  collapseDelay: showCollapseDelay,
+  collapseDelay: showCollapseDelay, vault: showVault,
 };
 
 const events = new EventSource('/api/events');
 events.addEventListener('change', scheduleLoad);
 events.addEventListener('hello', scheduleLoad);
 setInterval(load, 5 * 60_000);
-request('/api/health').then((h) => { state.vaultName = h.vaultName; }, () => {});
+request('/api/health').then((h) => {
+  state.vaultName = h.vaultName;
+  state.slack = h.slack;
+  document.documentElement.toggleAttribute('data-slack', h.slack);
+}, () => {});
 render();
 native?.postMessage({ type: 'ready' });

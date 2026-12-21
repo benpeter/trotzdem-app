@@ -9,23 +9,63 @@ import WebKit
 // MARK: - Config (written into the bundle by build.sh)
 
 struct Config {
-    let repo: String
-    let vault: String
+    // The folder with server, core and web: the one in the bundle, or a checkout to work on.
+    let gateway: String
     let port: Int
+    // The folder in ~/Library/Application Support, Caches and Logs.
+    let data: String
 
     static func load() -> Config {
         let url = Bundle.main.url(forResource: "config", withExtension: "json")
         let json = url.flatMap { try? Data(contentsOf: $0) }
             .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
         return Config(
-            repo: json["repo"] as? String ?? "\(home)/trotzdem-app",
-            vault: json["vault"] as? String ?? "\(home)/vault",
-            port: json["port"] as? Int ?? 47821
+            gateway: json["gateway"] as? String ?? "\(Bundle.main.resourcePath ?? "")/gateway",
+            port: json["port"] as? Int ?? 47821,
+            data: json["data"] as? String ?? "TRO"
         )
     }
+}
 
-    var base: URL { URL(string: "http://127.0.0.1:\(port)/")! }
+// MARK: - The vault the user picked
+
+// Kept as a bookmark, so it is found again after a restart. The store edition is sandboxed: it may open
+// the vault only through a security-scoped one, and so may the gateway, if access starts before the gateway does.
+enum VaultFolder {
+    private static let key = "vaultBookmark"
+    private static var open: URL?
+    #if STORE
+    private static let creation: URL.BookmarkCreationOptions = .withSecurityScope
+    private static let resolution: URL.BookmarkResolutionOptions = .withSecurityScope
+    #else
+    private static let creation: URL.BookmarkCreationOptions = []
+    private static let resolution: URL.BookmarkResolutionOptions = []
+    #endif
+
+    static func save(_ url: URL) -> Bool {
+        guard let data = try? url.bookmarkData(options: creation, includingResourceValuesForKeys: nil, relativeTo: nil) else { return false }
+        UserDefaults.standard.set(data, forKey: key)
+        return true
+    }
+
+    // The vault, with access to it from here on; nil when there is none yet or it is gone.
+    static func enter() -> URL? {
+        var stale = false
+        guard let data = UserDefaults.standard.data(forKey: key),
+              let url = try? URL(resolvingBookmarkData: data, options: resolution, relativeTo: nil, bookmarkDataIsStale: &stale)
+        else { return nil }
+        #if STORE
+        guard url.startAccessingSecurityScopedResource() else { return nil }
+        #endif
+        guard (try? FileManager.default.contentsOfDirectory(atPath: url.path)) != nil else {
+            url.stopAccessingSecurityScopedResource()
+            return nil
+        }
+        open?.stopAccessingSecurityScopedResource()
+        open = url
+        if stale { _ = save(url) }
+        return url
+    }
 }
 
 // MARK: - Gateway process
@@ -33,53 +73,88 @@ struct Config {
 final class Gateway {
     private let config: Config
     private var process: Process?
+    private var log: FileHandle?
+    private var vault: URL?
     private var stopping = false
+    private var restarting = false
+    // What every request has to bring (server/http.js), new at each launch: only this app gets to the vault.
+    private let secret = (0..<4).map { _ in String(UInt64.random(in: .min ... .max), radix: 16) }.joined()
+    // Where it listens, once it does; onStart then runs, after a restart too.
+    private(set) var base: URL?
+    var onStart: (() -> Void)?
 
     init(config: Config) { self.config = config }
 
-    func ensureRunning(_ done: @escaping () -> Void) {
-        var req = URLRequest(url: config.base.appendingPathComponent("api/health"))
-        req.timeoutInterval = 1
-        URLSession.shared.dataTask(with: req) { _, resp, _ in
-            let ok = (resp as? HTTPURLResponse)?.statusCode == 200
-            DispatchQueue.main.async {
-                if !ok { self.spawn() }
-                done()
-            }
-        }.resume()
+    var cookie: HTTPCookie? {
+        HTTPCookie(properties: [.name: "tro", .value: secret, .domain: "127.0.0.1", .path: "/"])
     }
 
-    // Through a login shell, so node comes from the user's nvm setup.
-    private func spawn() {
-        let logDir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/TRO")
-        try? FileManager.default.createDirectory(at: logDir, withIntermediateDirectories: true)
-        let logURL = logDir.appendingPathComponent("gateway.log")
-        if !FileManager.default.fileExists(atPath: logURL.path) {
-            FileManager.default.createFile(atPath: logURL.path, contents: nil)
-        }
-        let log = try? FileHandle(forWritingTo: logURL)
-        log?.seekToEndOfFile()
+    // On a new vault, once the old gateway is gone and has freed the port.
+    func start(vault: URL) {
+        self.vault = vault
+        guard let process, process.isRunning else { return spawn() }
+        restarting = true
+        process.terminate()
+    }
 
+    func note(_ line: String) { log?.write(Data((line + "\n").utf8)) }
+
+    private func openLog() -> FileHandle? {
+        let dir = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0].appendingPathComponent("Logs/\(config.data)")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let url = dir.appendingPathComponent("gateway.log")
+        if !FileManager.default.fileExists(atPath: url.path) { FileManager.default.createFile(atPath: url.path, contents: nil) }
+        let handle = try? FileHandle(forWritingTo: url)
+        handle?.seekToEndOfFile()
+        return handle
+    }
+
+    private func spawn() {
+        guard let vault, let node = Bundle.main.path(forAuxiliaryExecutable: "node") else { return }
+        base = nil
+        log = log ?? openLog()
         let p = Process()
-        p.executableURL = URL(fileURLWithPath: "/bin/zsh")
-        var command = "exec node \"$0\" --vault \"$1\" --port \"$2\""
-        var args = ["\(config.repo)/server/main.js", config.vault, String(config.port)]
+        p.executableURL = URL(fileURLWithPath: node)
+        var args = ["\(config.gateway)/server/main.js", "--vault", vault.path, "--port", String(config.port), "--data", config.data, "--with-parent"]
+        if let models = Bundle.main.path(forResource: "models", ofType: nil) { args += ["--models", models] }
         // The helper that harvests Reminders (reminders.swift); macOS asks Trotzdem, which started it.
-        if let helper = Bundle.main.path(forAuxiliaryExecutable: "tro-reminders") {
-            command += " --reminders \"$3\""
-            args.append(helper)
-        }
-        p.arguments = ["-lc", command] + args
-        p.standardOutput = log
+        if let helper = Bundle.main.path(forAuxiliaryExecutable: "tro-reminders") { args += ["--reminders", helper] }
+        #if STORE
+        args.append("--store")
+        #endif
+        p.arguments = args
+        var env = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("NODE_") }
+        env["TRO_SECRET"] = secret
+        p.environment = env
+        // Held open: the gateway ends when it closes, also when Trotzdem crashes.
+        p.standardInput = Pipe()
         p.standardError = log
-        p.terminationHandler = { [weak self] _ in
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
-                guard let self, !self.stopping else { return }
-                self.ensureRunning {}
+        let out = Pipe()
+        p.standardOutput = out
+        var said = ""
+        out.fileHandleForReading.readabilityHandler = { [weak self] handle in
+            let data = handle.availableData
+            guard !data.isEmpty else { return handle.readabilityHandler = nil }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.log?.write(data)
+                guard self.base == nil, self.process === p else { return }
+                said += String(decoding: data, as: UTF8.self)
+                guard let m = said.range(of: #"http://127\.0\.0\.1:\d+ "#, options: .regularExpression) else { return }
+                self.base = URL(string: said[m].trimmingCharacters(in: .whitespaces) + "/")
+                self.onStart?()
             }
         }
-        try? p.run()
+        p.terminationHandler = { [weak self] _ in
+            DispatchQueue.main.async {
+                guard let self, !self.stopping else { return }
+                let wait = self.restarting ? 0.0 : 1.0
+                self.restarting = false
+                DispatchQueue.main.asyncAfter(deadline: .now() + wait) { if !self.stopping { self.spawn() } }
+            }
+        }
         process = p
+        do { try p.run() } catch { note("the gateway did not start: \(error.localizedDescription)") }
     }
 
     func stop() {
@@ -282,9 +357,12 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScr
     let launchedAt = Date()
     // A tro:// link that came before the page could take it (opening Trotzdem with a link).
     var pendingLink: String?
+    #if !STORE
     // The Slack link whose workspace is being learned (learnSlackWorkspace); a newer one ends the watch.
     var slackWatch = 0
+    #endif
     var pageReady = false
+    var vault: URL?
 
     let floaterMin = NSSize(width: 160, height: 34)
     let fullMin = NSSize(width: 360, height: 300)
@@ -307,7 +385,14 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScr
         installHotKeyHandler()
         registerHotKeys()
         UNUserNotificationCenter.current().delegate = self
-        gateway.ensureRunning { self.loadPage() }
+        gateway.onStart = { [weak self] in self?.loadPage() }
+        if let vault = VaultFolder.enter() {
+            self.vault = vault
+            gateway.start(vault: vault)
+        } else {
+            loadPage()
+            expand()
+        }
     }
 
     // ⌘-Tab (or the Dock) to Trotzdem opens the full view; right after launch it stays a floater.
@@ -361,6 +446,11 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScr
         let main = NSMenu()
         let appItem = NSMenuItem()
         let appMenu = NSMenu()
+        appMenu.addItem(withTitle: "About Trotzdem", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        appMenu.addItem(withTitle: "Privacy Policy", action: #selector(openPrivacyPolicy), keyEquivalent: "")
+        appMenu.addItem(withTitle: "Licences", action: #selector(openLicences), keyEquivalent: "")
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "Choose Vault…", action: #selector(chooseVault), keyEquivalent: "")
         appMenu.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",")
         appMenu.addItem(withTitle: "Reload", action: #selector(reload), keyEquivalent: "r")
         appMenu.addItem(.separator())
@@ -501,7 +591,43 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScr
 
     func loadPage() {
         pageReady = false
-        web.load(URLRequest(url: config.base))
+        guard vault != nil else {
+            if let welcome = Bundle.main.url(forResource: "welcome", withExtension: "html") {
+                web.loadFileURL(welcome, allowingReadAccessTo: welcome)
+            }
+            return
+        }
+        guard let base = gateway.base, let cookie = gateway.cookie else { return }
+        web.configuration.websiteDataStore.httpCookieStore.setCookie(cookie) { self.web.load(URLRequest(url: base)) }
+    }
+
+    @objc func openPrivacyPolicy() { NSWorkspace.shared.open(URL(string: "https://trotzdem.dev/privacy")!) }
+
+    @objc func openLicences() {
+        if let url = Bundle.main.url(forResource: "NOTICES", withExtension: "txt") { NSWorkspace.shared.open(url) }
+    }
+
+    @objc func chooseVault() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.message = "Choose your Obsidian vault, or a new folder for your tasks."
+        panel.prompt = "Use as Vault"
+        panel.level = .modalPanel
+        NSApp.activate()
+        panel.begin { [weak self] answer in
+            if answer == .OK, let url = panel.url { self?.useVault(url) }
+        }
+    }
+
+    func useVault(_ url: URL) {
+        guard VaultFolder.save(url), let vault = VaultFolder.enter() else {
+            notify("Trotzdem can't open \(url.lastPathComponent)", "Choose another folder in the settings.")
+            return
+        }
+        self.vault = vault
+        gateway.start(vault: vault)
     }
 
     @objc func reload() { loadPage() }
@@ -517,6 +643,10 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScr
         web?.evaluateJavaScript("tro.copy()") { result, _ in
             if (result as? Bool) != true { NSApp.sendAction(#selector(NSText.copy(_:)), to: nil, from: sender) }
         }
+    }
+
+    func quoted(_ text: String) -> String? {
+        (try? JSONEncoder().encode(text)).flatMap { String(data: $0, encoding: .utf8) }
     }
 
     func js(_ code: String) {
@@ -702,6 +832,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScr
         }
     }
 
+    #if !STORE
     // A Slack link without its workspace's id opens in the browser, whose Slack page hands it to the app.
     // Once Slack shows the link's conversation, its workspace's id is noted for the link's domain, so
     // the next links there open in the app (POST /api/slack/workspace). It waits up to 5 minutes, since the
@@ -727,6 +858,8 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScr
         }
     }
 
+    #endif
+
     // The full view that has lost focus and waits to shrink comes back instead.
     func toggle() {
         if mode == "full" && panel.isKeyWindow { collapse(returnFocus: true) } else { expand() }
@@ -734,6 +867,11 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScr
 
     // tro://task/… from anywhere (a note, a browser, `open`): the full view with that task selected.
     func application(_ application: NSApplication, open urls: [URL]) {
+        // A folder dropped on Trotzdem becomes the vault.
+        if let folder = urls.last(where: { $0.isFileURL }) {
+            if panel == nil { _ = VaultFolder.save(folder) } else { useVault(folder) }
+            return
+        }
         guard let url = urls.last(where: { $0.scheme == "tro" }) else { return }
         pendingLink = url.absoluteString
         // When Trotzdem starts for the link, the window and the page come later; "ready" opens it then.
@@ -744,7 +882,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScr
         guard pendingLink != nil else { return }
         expand()
         guard let link = pendingLink,
-              let json = (try? JSONEncoder().encode(link)).flatMap({ String(data: $0, encoding: .utf8) }) else { return }
+              let json = quoted(link) else { return }
         pendingLink = nil
         js("tro.open(\(json))")
     }
@@ -754,15 +892,16 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScr
         let clip = NSPasteboard.general.string(forType: .string) ?? ""
         let text = String(clip.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty }.joined(separator: " ").prefix(300))
-        let json = (try? JSONEncoder().encode(text)).flatMap { String(data: $0, encoding: .utf8) } ?? "\"\""
         expand()
-        js("tro.capture(\(json))")
+        js("tro.capture(\(quoted(text) ?? "''"))")
     }
 
     // MARK: A task from the mail selected in Mail, the Slack message you're on or the page open in Chrome
     // or Safari (⌥⌘]), confirmed by a notification
 
+    #if !STORE
     static let slackID = "com.tinyspeck.slackmacgap"
+    #endif
     // The browsers, and how their AppleScript names the front tab's address and title.
     static let browsers: [String: (name: String, tab: String)] = [
         "com.google.Chrome": ("Google Chrome", "set t to active tab of front window\nreturn (URL of t) & linefeed & (title of t)"),
@@ -774,8 +913,12 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScr
         if let browser = Controller.browsers[id] { return capturePage(id, browser.name, browser.tab) }
         switch id {
         case "com.apple.mail": captureMail()
+        #if STORE
+        default: notify("Nothing to add", "Select a message in Mail or open a page in Chrome or Safari, then press the shortcut.")
+        #else
         case Controller.slackID: captureSlack()
         default: notify("Nothing to add", "Select a message in Mail, point at one in Slack or open a page in Chrome or Safari, then press the shortcut.")
+        #endif
         }
     }
 
@@ -810,6 +953,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScr
         return nil
     }
 
+    #if !STORE
     // The message comes from Slack's accessibility tree (mac/slack.swift); the gateway titles it.
     func captureSlack() {
         guard let slack = NSWorkspace.shared.frontmostApplication else { return }
@@ -835,6 +979,8 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScr
             }
         }
     }
+
+    #endif
 
     func captureMail() {
         guard NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.apple.mail" else {
@@ -862,7 +1008,12 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScr
 
     // A write to the gateway, as the page makes it (x-tro marks it as ours).
     func post(_ path: String, _ body: [String: Any], done: @escaping (Bool, String, [String: Any]?) -> Void) {
-        var req = URLRequest(url: config.base.appendingPathComponent(path))
+        guard let base = gateway.base, let cookie = gateway.cookie else {
+            return done(false, vault == nil ? "Choose your vault in Trotzdem first." : "Trotzdem is still starting.", nil)
+        }
+        var req = URLRequest(url: base.appendingPathComponent(path))
+        req.httpShouldHandleCookies = false
+        req.setValue("\(cookie.name)=\(cookie.value)", forHTTPHeaderField: "cookie")
         req.httpMethod = "POST"
         req.setValue("1", forHTTPHeaderField: "x-tro")
         req.setValue("application/json", forHTTPHeaderField: "content-type")
@@ -965,17 +1116,24 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScr
         case "open":
             if let s = body["url"] as? String, let url = URL(string: s) {
                 NSWorkspace.shared.open(url)
+                #if !STORE
                 learnSlackWorkspace(after: url)
+                #endif
             }
         case "ready":
             js("tro.setMode('\(mode)')")
             pageReady = true
+            gateway.note("page: ready")
             openPendingLink()
         case "copy":
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(body["text"] as? String ?? "", forType: .string)
         case "status": setStatus(body["text"] as? String ?? "")
         case "hotkeys": sendHotKeys()
+        case "vault":
+            if let name = vault?.lastPathComponent, let json = quoted(name) { js("tro.vault(\(json))") }
+        case "chooseVault": chooseVault()
+        case "licences": openLicences()
         case "collapseDelay": js("tro.collapseDelay(\(collapseDelay))")
         case "setCollapseDelay":
             if let seconds = body["seconds"] as? Double, seconds >= 0, seconds <= 3600 { collapseDelay = seconds }
@@ -1000,7 +1158,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScr
 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-        if let url = action.request.url, !["http", "about"].contains(url.scheme ?? "") {
+        if let url = action.request.url, !["http", "about", "file"].contains(url.scheme ?? "") {
             NSWorkspace.shared.open(url)
             decisionHandler(.cancel)
         } else {
