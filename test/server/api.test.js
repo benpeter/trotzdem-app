@@ -163,6 +163,7 @@ test('all tasks with search words, health and unknown routes', async () => {
   assert.equal((await call('GET', '/api/health')).body.ok, true);
   assert.equal((await call('GET', '/api/health')).body.vaultName, 'vault');
   assert.equal((await call('GET', '/api/health')).body.slack, true);
+  assert.equal((await call('GET', '/api/health')).body.obsidian, null);
   assert.equal((await call('GET', '/api/nope')).status, 404);
   assert.equal((await call('POST', '/api/act', { action: 'wf' })).status, 400);
 });

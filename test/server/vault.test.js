@@ -137,3 +137,14 @@ test('the folders that name areas can change while the vault is open', async () 
   await changed;
   assert.equal(v.tasks()[0].folderArea, 'house');
 });
+
+test('whether the folder is an Obsidian vault, and one with the Advanced URI plugin', async () => {
+  for (const [files, want] of [
+    [{}, null],
+    [{ '.obsidian/app.json': '{}' }, 'note'],
+    [{ '.obsidian/plugins/obsidian-advanced-uri/manifest.json': '{}' }, 'line'],
+  ]) {
+    const root = await fixture({ 'a.md': '- [ ] A #now', ...files });
+    assert.equal(new Vault(root).obsidian(), want);
+  }
+});

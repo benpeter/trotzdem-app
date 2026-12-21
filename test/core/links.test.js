@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   firstLink, linkify, mailLink, mailTaskText, pageTaskText, parseTaskUrl, slackLink, taskUrl,
+  obsidianUrl,
 } from '../../core/links.js';
 
 const gh = (ref) => {
@@ -90,4 +91,11 @@ test('the link of a task: its mail, then its Slack link, then the first web link
   assert.equal(firstLink('check https://github.com/acme/web-app/pull/1 today'), 'https://github.com/acme/web-app/pull/1');
   assert.equal(firstLink('at https://a.io/x.'), 'https://a.io/x');
   for (const s of ['acme/web-app#1 plain', '[[some note]] #now', '']) assert.equal(firstLink(s), null, s);
+});
+
+test('a note opens in Obsidian at its line with the Advanced URI plugin, without it at the note, else not there', () => {
+  const at = { vault: 'My notes', path: 'Areas/Home & garden.md', line: 4 };
+  assert.equal(obsidianUrl('line', at), 'obsidian://adv-uri?vault=My%20notes&filepath=Areas%2FHome%20%26%20garden.md&line=5');
+  assert.equal(obsidianUrl('note', at), 'obsidian://open?vault=My%20notes&file=Areas%2FHome%20%26%20garden.md');
+  assert.equal(obsidianUrl(null, at), null);
 });
