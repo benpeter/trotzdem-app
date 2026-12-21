@@ -899,9 +899,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScr
     // MARK: A task from the mail selected in Mail, the Slack message you're on or the page open in Chrome
     // or Safari (⌥⌘]), confirmed by a notification
 
-    #if !STORE
     static let slackID = "com.tinyspeck.slackmacgap"
-    #endif
     // The browsers, and how their AppleScript names the front tab's address and title.
     static let browsers: [String: (name: String, tab: String)] = [
         "com.google.Chrome": ("Google Chrome", "set t to active tab of front window\nreturn (URL of t) & linefeed & (title of t)"),
@@ -914,6 +912,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScr
         switch id {
         case "com.apple.mail": captureMail()
         #if STORE
+        case Controller.slackID: notify("Slack needs the other Trotzdem", "Tasks from Slack work in the download from trotzdem.dev.")
         default: notify("Nothing to add", "Select a message in Mail or open a page in Chrome or Safari, then press the shortcut.")
         #else
         case Controller.slackID: captureSlack()
