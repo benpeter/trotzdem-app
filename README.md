@@ -1,8 +1,10 @@
 # Trotzdem app
 
 A keyboard-first window for working through TRO tasks day to day. The tasks stay where they are:
-obsidian-tasks lines in the Obsidian vault. The app reads and edits those lines and keeps nothing
-outside the vault.
+lines in a folder of Markdown notes. The app reads and edits those lines and keeps nothing outside the
+folder. It works with Obsidian but doesn't need it: an Obsidian vault is such a folder, and the tasks are
+written the way its Tasks plugin does (obsidian-tasks). Below, the vault is that folder, whichever app you
+use for it.
 
 TRO is the method (tiers, top 3, reviews) and keeps its name, as do the `tro://` links, the bundle id
 `com.benpeter.tro` and the `TRO` folders in `~/Library`, from when the app was called TRO too.
@@ -25,9 +27,9 @@ suggestion model and the server are in the app.
 | --- | --- | --- |
 | `⌥⌘]` (below) | Mail, Safari, Chrome and Slack | Mail, Safari and Chrome |
 | Models for suggestions | multilingual-e5-small, EmbeddingGemma, Ollama | multilingual-e5-small |
-| Runs | with your rights | in the macOS sandbox, with access to the vault you choose |
+| Runs | with your rights | in the macOS sandbox, with access to the folder you choose |
 
-On first start, choose your vault, or a new folder to start with. Settings (`⌘,`) › Vault changes it
+On first start, choose the folder with your notes, or a new, empty one. Settings (`⌘,`) › Notes changes it
 later, as does dropping a folder on the app. If tasks belong to an area by the folder they are in, say so
 under Areas by folder, like `Areas/Home = home, Areas/Work = work`.
 
@@ -108,7 +110,7 @@ days, monthly after 30). The hint bar lists every key.
 | `w` | waiting for on or off |
 | `e` | edit the title: the text without tags, dates and link targets. `tab` switches to the whole line and back; links keep their target, tags stay where they are |
 | `n` | new task in the inbox; `⌘⏎` adds it and starts it |
-| `o` | open the task's line in Obsidian |
+| `o` | open the note the task is in: in Obsidian if the folder is a vault of it (at the task's line with its Advanced URI plugin), else in the app your Mac opens Markdown files with |
 | `/` | search the list you see (below) |
 | `⌘/` | All tasks, with the search field (below) |
 | `⌘F` then `a` `+` `#` `@` | filter the view to an area, project, tag or person (below); `⌘F` `esc` clears it |

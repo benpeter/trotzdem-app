@@ -30,7 +30,7 @@
   <array>
     <dict>
       <key>CFBundleTypeName</key>
-      <string>Vault</string>
+      <string>Folder of notes</string>
       <key>CFBundleTypeRole</key>
       <string>Editor</string>
       <key>LSHandlerRank</key>

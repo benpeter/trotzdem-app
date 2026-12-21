@@ -1,7 +1,7 @@
 // The vault on disk: an index of task files kept fresh by a watcher, and line edits that
 // check the line is still what the caller saw before writing.
 import { EventEmitter } from 'node:events';
-import { watch } from 'node:fs';
+import { existsSync, watch } from 'node:fs';
 import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { dirname, join, relative, sep } from 'node:path';
 import { parseFile } from '../core/file.js';
@@ -56,6 +56,12 @@ export class Vault extends EventEmitter {
     this.timers = new Map();
     this.cache = null;
     this.all = null;
+  }
+
+  // Null for a plain folder; else whether Obsidian can open a note at a line, or only the note.
+  obsidian() {
+    if (!existsSync(join(this.root, '.obsidian'))) return null;
+    return existsSync(join(this.root, '.obsidian/plugins/obsidian-advanced-uri')) ? 'line' : 'note';
   }
 
   async load() {

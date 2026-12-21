@@ -20,11 +20,11 @@
 <body>
 <main id="full">
   <h1>Where are your tasks?</h1>
-  <p>Trotzdem works on the tasks in an Obsidian vault: a folder of Markdown files. Choose yours, or make a new folder to start with.</p>
+  <p>Trotzdem works on the tasks in a folder of Markdown notes. Choose yours, or make a new one to start with. An Obsidian vault works too.</p>
   <button autofocus>Choose the folder…</button>
   <p class="muted">Your tasks stay in that folder. You can change it later in the settings (⌘,).</p>
 </main>
-<main id="floater">Choose your vault to start</main>
+<main id="floater">Choose your notes folder to start</main>
 <script>
   const native = window.webkit.messageHandlers.tro;
   window.tro = { setMode: (mode) => { document.documentElement.dataset.mode = mode; } };

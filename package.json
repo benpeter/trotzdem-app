@@ -2,7 +2,7 @@
   "name": "trotzdem-app",
   "version": "0.1.0",
   "private": true,
-  "description": "Keyboard-first day-to-day UI for TRO tasks stored in an Obsidian vault",
+  "description": "Keyboard-first window for the tasks in your Markdown notes (macOS)",
   "type": "module",
   "engines": {
     "node": ">=22"

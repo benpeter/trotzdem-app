@@ -79,3 +79,10 @@ export function pageTaskText({ title = '', url }) {
   const label = title.replace(/\s+/g, ' ').trim() || url.replace(/^https?:\/\//i, '');
   return `[${escapeLabel(label)}](${encodeParens(url)})`;
 }
+
+// Where o opens a task's note in Obsidian, by what the vault has (Vault.obsidian); null without Obsidian.
+export function obsidianUrl(kind, { vault, path, line }) {
+  const [v, file] = [vault, path].map(encodeURIComponent);
+  if (kind === 'line') return `obsidian://adv-uri?vault=${v}&filepath=${file}&line=${line + 1}`;
+  return kind === 'note' ? `obsidian://open?vault=${v}&file=${file}` : null;
+}

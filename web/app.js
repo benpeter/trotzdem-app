@@ -1,7 +1,7 @@
 import { dayKeyLabels, dueProximity, relativeLabel, resolveDate } from '/core/dates.js';
 import { hotkeyFromEvent, hotkeyLabel } from '/core/hotkeys.js';
 import { foldersText, parseFolders } from '/core/rules.js';
-import { linkify, parseTaskUrl, slackLink, taskUrl } from '/core/links.js';
+import { linkify, obsidianUrl, parseTaskUrl, slackLink, taskUrl } from '/core/links.js';
 import { setBody, setTitle, taskBody, taskTitle } from '/core/title.js';
 import { letterKeys, matchNames } from '/core/views.js';
 
@@ -364,7 +364,7 @@ function hints() {
     ...(suggested ? [k('4–0', 'take a suggestion')] : []),
     k('⏎', 'work on'), k('x', 'done'), k('-', 'cancel'), k('t', 'top 3'), k('1 2 3', 'now, next, later'), k('w', 'waiting'),
     k('u', 'priority'), k('d', 'due'), k('s', 'snooze'), k('⇧R', 'repeat'), k('a', 'area'), k('+', 'project'), k('#', 'tags'), k('@', 'person'),
-    k('p', pinned ? 'unpin' : 'pin'), ...(pinned ? [k('⇧O ⇧P', 'move pin')] : []), k('e', 'edit'), ...(linkOf(selected()) ? [k('l', 'link')] : []), k('o', 'Obsidian'),
+    k('p', pinned ? 'unpin' : 'pin'), ...(pinned ? [k('⇧O ⇧P', 'move pin')] : []), k('e', 'edit'), ...(linkOf(selected()) ? [k('l', 'link')] : []), k('o', state.obsidian ? 'Obsidian' : 'note'),
     k('⇧↑ ⇧↓', 'select several'), k('.', 'pause'), k('/', 'search'), ...(inAll() ? [] : [k('⌘/', 'all tasks')]), k('n', 'new'), k('i', inInbox() ? 'home' : 'inbox'), k('r', review),
     k('⌘F', 'filter'), k('g', 'group'), ...(back ? [k('esc', back)] : []), k('⌘Z', 'undo'), k('⌘,', 'settings'), k('?', 'keys'),
   );
@@ -594,8 +594,12 @@ async function openLink(text) {
   return null;
 }
 
-function openInObsidian(t) {
-  openUrl(`obsidian://adv-uri?vault=${encodeURIComponent(state.vaultName)}&filepath=${encodeURIComponent(t.path)}&line=${t.line + 1}`);
+// In Obsidian where the folder is a vault of it, else in the Mac's app for Markdown files.
+function openNote(t) {
+  const url = obsidianUrl(state.obsidian, { vault: state.vaultName, path: t.path, line: t.line });
+  if (native) native.postMessage({ type: 'openNote', path: t.path, url });
+  else if (url) openUrl(url);
+  else toast(`The task is in ${t.path}`);
 }
 
 function collapse() {
@@ -1102,7 +1106,7 @@ function settingRows() {
   const rows = OPTIONS.map(([key, label]) => ({ kind: 'toggle', key, label }));
   if (state.settings.hotkeys) rows.push(...HOTKEYS.map(([key, label]) => ({ kind: 'hotkey', key, label: key === 'mail' && state.slack ? 'Task from Mail, Slack or the browser' : label })));
   if (state.settings.collapseDelay !== null) rows.push({ kind: 'delay', key: 'collapseDelay', label: 'Shrink to the floater' });
-  if (state.settings.vault !== null) rows.push({ kind: 'vault', key: 'vault', label: 'Vault' });
+  if (state.settings.vault !== null) rows.push({ kind: 'vault', key: 'vault', label: 'Folder' });
   const g = state.settings.gateway;
   if (!g) return rows;
   rows.push({ kind: 'areas', key: 'areas', label: 'Areas by folder' });
@@ -1250,7 +1254,7 @@ function renderSettings() {
   const before = (row) => {
     if (row.kind === 'hotkey' && row.key === HOTKEYS[0][0]) return '<h3>Shortcuts, from any app</h3>';
     if (row.kind === 'delay') return '<h3>Window</h3>';
-    if (row.kind === (state.settings.vault === null ? 'areas' : 'vault')) return '<h3>Vault</h3>';
+    if (row.kind === (state.settings.vault === null ? 'areas' : 'vault')) return '<h3>Notes</h3>';
     return row.kind === 'model' ? '<h3>Suggestions from similar tasks</h3>' : row.key === 'enabled' ? '<h3>Reminders</h3>' : '';
   };
   const after = (row) => {
@@ -1384,7 +1388,7 @@ document.addEventListener('keydown', async (e) => {
     e: one(() => item && editTask(item)),
     n: () => openPrompt('capture', { label: 'New', placeholder: 'Task text; #now #a/home and dates work too' }),
     '/': () => openFind(),
-    o: one(() => item && openInObsidian(item)),
+    o: one(() => item && openNote(item)),
     l: one(() => (linkOf(item) ? openUrl(linkOf(item)) : toast('No link in this task'))),
     F: () => toggleFloaterTop3(),
     i: () => setScreen(inInbox() ? 'focus' : 'inbox'),
@@ -1542,6 +1546,7 @@ setInterval(load, 5 * 60_000);
 request('/api/health').then((h) => {
   state.vaultName = h.vaultName;
   state.slack = h.slack;
+  state.obsidian = h.obsidian;
   document.documentElement.toggleAttribute('data-slack', h.slack);
 }, () => {});
 render();

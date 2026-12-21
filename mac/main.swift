@@ -450,7 +450,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScr
         appMenu.addItem(withTitle: "Privacy Policy", action: #selector(openPrivacyPolicy), keyEquivalent: "")
         appMenu.addItem(withTitle: "Licences", action: #selector(openLicences), keyEquivalent: "")
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: "Choose Vault…", action: #selector(chooseVault), keyEquivalent: "")
+        appMenu.addItem(withTitle: "Choose Notes Folder…", action: #selector(chooseVault), keyEquivalent: "")
         appMenu.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",")
         appMenu.addItem(withTitle: "Reload", action: #selector(reload), keyEquivalent: "r")
         appMenu.addItem(.separator())
@@ -612,8 +612,8 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScr
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.canCreateDirectories = true
-        panel.message = "Choose your Obsidian vault, or a new folder for your tasks."
-        panel.prompt = "Use as Vault"
+        panel.message = "Choose the folder with your Markdown notes (an Obsidian vault is one), or make a new one."
+        panel.prompt = "Use This Folder"
         panel.level = .modalPanel
         NSApp.activate()
         panel.begin { [weak self] answer in
@@ -867,7 +867,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScr
 
     // tro://task/… from anywhere (a note, a browser, `open`): the full view with that task selected.
     func application(_ application: NSApplication, open urls: [URL]) {
-        // A folder dropped on Trotzdem becomes the vault.
+        // A folder dropped on Trotzdem becomes the vault: the folder of notes the tasks are in.
         if let folder = urls.last(where: { $0.isFileURL }) {
             if panel == nil { _ = VaultFolder.save(folder) } else { useVault(folder) }
             return
@@ -1008,7 +1008,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScr
     // A write to the gateway, as the page makes it (x-tro marks it as ours).
     func post(_ path: String, _ body: [String: Any], done: @escaping (Bool, String, [String: Any]?) -> Void) {
         guard let base = gateway.base, let cookie = gateway.cookie else {
-            return done(false, vault == nil ? "Choose your vault in Trotzdem first." : "Trotzdem is still starting.", nil)
+            return done(false, vault == nil ? "Choose your notes folder in Trotzdem first." : "Trotzdem is still starting.", nil)
         }
         var req = URLRequest(url: base.appendingPathComponent(path))
         req.httpShouldHandleCookies = false
@@ -1119,6 +1119,11 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScr
                 learnSlackWorkspace(after: url)
                 #endif
             }
+        case "openNote":
+            guard let path = body["path"] as? String, let vault else { break }
+            let link = (body["url"] as? String).flatMap(URL.init(string:))
+            let obsidian = link.flatMap { NSWorkspace.shared.urlForApplication(toOpen: $0) } != nil
+            NSWorkspace.shared.open(obsidian ? link! : vault.appendingPathComponent(path))
         case "ready":
             js("tro.setMode('\(mode)')")
             pageReady = true
