@@ -312,14 +312,16 @@ also show the number of new comments, or that there are new commits, and `l` ope
 
 `w` sends such a task back to waiting until something new happens; `w` again takes it off waiting for. Otherwise it
 stays under Today until you change or finish it, or the reason is gone: an approval is withdrawn, a pull request
-reopened. Trotzdem never finishes it for you and writes nothing about it into your notes.
+reopened. A waiting task with a start date to come (`🛫`) comes back early only for what happens after you set that
+date; the rest brings it back on the day. Trotzdem never finishes it for you and writes nothing about it into your notes.
 
 Trotzdem asks GitHub every minute, 5 minutes (the default), 15 minutes or hour, or only when it opens, and
 when you open the full window, at most once a minute. "Check now" asks at once. When GitHub can't be
 reached, the last known state stays, and the tooltip says from when it is. Merged and closed ones are asked for once
 an hour.
 
-It needs an account, and takes as many as you have; for each repository it finds the one that can read it:
+It needs an account: without one it can't ask, and the settings and the top of the list say so. It takes as many as
+you have; for each repository it finds the one that can read it:
 
 - **Accounts from GitHub CLI** (in the download): if you use `gh`, all its `github.com` accounts work at the
   flip of a switch. Their tokens stay with `gh`, and its active account stays as it is.

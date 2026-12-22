@@ -87,7 +87,9 @@ what was known, notes when something was found, and says in words why a task is 
 last answer, by GitHub's clock. The last states, those accounts and since when each kind of news counts for a waiting
 task are in `github.json` next to the settings file. A task is back by its line without the block id, so any change to
 it ends that, and undo brings it back; so does something new. `keep` (`w`) moves the time from which news counts to
-what the user saw. An error keeps the last state and makes only that account
+what the user saw. `asleep` in that file says since when a waiting task has a start date to come: until then only what
+happened later, by GitHub's times, brings it back. Conflicts have no time there; those found at the first look are old.
+Without an account GitHub CLI is asked for the names of its accounts, to offer them, never for a token. An error keeps the last state and makes only that account
 wait. Finished pull requests are asked for once an hour. The rounds go by the clock, so sleep adds none.
 
 Pasted tokens are in the keychain, through `tro-keychain` (`mac/keychain.swift`): the page asks the app
