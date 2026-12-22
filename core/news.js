@@ -38,6 +38,8 @@ export function learn(before = {}, node, { time, server, mine }) {
 
   if (known.type !== 'pr') return { known, fresh };
 
+  // The first builds of 1.2 took GitHub's word where approvals were missing: that was none, so the real one is news.
+  if (before.review === 'approved' && before.approvals === undefined && known.review !== 'approved') delete known.verdict;
   const verdict = ['approved', 'changes'].includes(known.review) ? known.review : null;
   if (verdict) {
     const state = verdict === 'approved' ? 'APPROVED' : 'CHANGES_REQUESTED';

@@ -270,7 +270,8 @@ const STATE_ICONS = {
   pr: { open: ['git-pull-request', 'open'], draft: ['git-pull-request-draft', 'grey'], merged: ['git-merge', 'done'], closed: ['git-pull-request-closed', 'closed'] },
   issue: { open: ['issue-opened', 'open'], completed: ['issue-closed', 'done'], not_planned: ['skip', 'grey'], duplicate: ['skip', 'grey'] },
 };
-const CHECK_ICONS = { passed: ['check', 'open'], failed: ['x', 'closed'], running: ['dot-fill', 'running'] };
+// Passed checks have none: a green check says approved.
+const CHECK_ICONS = { failed: ['x', 'closed'], running: ['dot-fill', 'running'] };
 const REVIEW_ICONS = { approved: ['check-circle-fill', 'open'], changes: ['file-diff', 'closed'] };
 const CONFLICT_ICON = ['alert', 'running'];
 const COMMENT_ICON = ['comment', 'news'];

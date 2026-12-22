@@ -32,7 +32,12 @@ const FIELDS = `fragment s on IssueOrPullRequest {
   __typename
   ... on PullRequest {
     state isDraft closedAt reviewDecision mergeable headRefOid statusCheckRollup { state }
-    latestOpinionatedReviews(last: 10) { nodes { state submittedAt url author { login } } }
+    latestOpinionatedReviews(last: 10, writersOnly: true) { nodes { state submittedAt url commit { oid } author { login } } }
+    baseRef {
+      branchProtectionRule { requiredApprovingReviewCount requiresCodeOwnerReviews requireLastPushApproval }
+      refUpdateRule { requiredApprovingReviewCount requiresCodeOwnerReviews }
+      rules(first: 30) { nodes { repositoryRuleset { enforcement } parameters { ... on PullRequestParameters { requiredApprovingReviewCount requireCodeOwnerReview requireLastPushApproval } } } }
+    }
     reviews(last: 10, states: [COMMENTED]) { nodes { id comments(first: 1) { totalCount nodes { url } } } }
   }
   ... on Issue { state stateReason closedAt }
@@ -169,6 +174,8 @@ export function createGithub({ api = GITHUB, tasks, repos, settings, save, state
       const [r, n] = [`r${repos.indexOf(repoOf(key))}`, `n${key.slice(key.indexOf('#') + 1)}`];
       const node = data[r]?.[n];
       if (node) {
+        // Rules it may not read are not "none".
+        if (errors.some((e) => e.path?.[0] === r && e.path[1] === n && e.path[2] === 'baseRef')) node.baseRef = null;
         found.set(key, { node, by: a.id, server });
         continue;
       }
@@ -355,11 +362,11 @@ export function createGithub({ api = GITHUB, tasks, repos, settings, save, state
       if (!on()) return [];
       const news = newsFor(t);
       return refsOf(t).filter((r) => state.refs[r.key]).map((r) => {
-        const { type, state: is, checks, review, conflicts, read } = state.refs[r.key];
+        const { type, state: is, checks, review, approvals = null, conflicts, read } = state.refs[r.key];
         const comments = news.find((x) => x.key === r.key && x.kind === 'comments');
         const commits = news.some((x) => x.key === r.key && x.kind === 'commits');
         return {
-          ...r, type, state: is, checks, review, conflicts, read, missed: missed.get(r.key) ?? null,
+          ...r, type, state: is, checks, review, approvals, conflicts, read, missed: missed.get(r.key) ?? null,
           news: comments || commits ? { ...(comments && { comments: comments.count, url: comments.url }), ...(commits && { commits }) } : null,
         };
       });

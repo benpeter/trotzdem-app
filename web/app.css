@@ -346,8 +346,8 @@ a.gh { color: var(--link); text-decoration: none; cursor: pointer; }
 .state .done, .back.merged { color: var(--gh-done); }
 .state .closed, .back.closed, .back.changes, .back.checks-failed { color: var(--gh-closed); }
 .state .running, .back.conflicts { color: var(--gh-running); }
-.back.approved, .back.checks-passed { color: var(--gh-open); }
-.state .news, .state .n, .back.comments, .back.commits { color: var(--link); }
+.back.approved { color: var(--gh-open); }
+.state .news, .state .n, .back.comments, .back.commits, .back.checks-passed { color: var(--link); }
 .state .n { font-size: 0.75em; font-weight: 600; }
 .state .grey { color: var(--gh-grey); }
 .meta .back { font-weight: 600; }
