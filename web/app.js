@@ -1433,6 +1433,8 @@ async function saveSettings(patch) {
   }
 }
 
+const TICK = '<svg viewBox="0 0 12 12"><path d="M2.5 6.3 5 8.8 9.6 3.6"/></svg>';
+
 function renderSettings() {
   el.settings.hidden = !state.settings;
   if (!state.settings) return;
@@ -1468,6 +1470,7 @@ function renderSettings() {
   const { reminders, github } = g?.settings ?? {};
   const switches = ['enabled', 'top3', 'github', 'cli', 'back'];
   const checked = (row) => (row.kind === 'toggle' ? state.prefs[row.key] : row.key === 'github' ? github.enabled : row.key === 'cli' ? github.cli : row.key === 'back' ? github.back[row.news] : row.key === 'top3' ? reminders.top3.enabled : reminders.enabled);
+  const isSwitch = (row) => row.kind === 'toggle' || switches.includes(row.key);
   const before = (row) => {
     if (row.kind === 'hotkey' && row.key === HOTKEYS[0][0]) return '<h3>Shortcuts, from any app</h3>';
     if (row.kind === 'delay') return '<h3>Window</h3>';
@@ -1508,11 +1511,13 @@ function renderSettings() {
   };
   const all = settingRows();
   el.options.innerHTML = all.map((row, i) => before(row)
-    + `<div class="option${i === state.settings.sel ? ' sel' : ''}" data-row="${i}">`
-    + (row.kind === 'toggle' || switches.includes(row.key) ? `<span class="check">${checked(row) ? '✓' : ''}</span>${esc(row.label)}`
+    + `<div class="option${i === state.settings.sel ? ' sel' : ''}" data-row="${i}" tabindex="-1" ${isSwitch(row) ? `role="checkbox" aria-checked="${checked(row)}"` : 'role="button"'}>`
+    + (isSwitch(row) ? `<span class="box" aria-hidden="true">${TICK}</span><span>${esc(row.label)}</span>`
       : `<span class="name${['hotkey', 'delay', 'github'].includes(row.kind) ? ' wide' : ''}">${esc(row.label)}</span><span class="value">${value(row)}</span>`)
     + `</div>${after(row)}`).join('');
   const sel = el.options.querySelector('.sel');
+  // The selected row has the focus, so VoiceOver reads it and its state.
+  if (!state.commands) sel?.focus({ preventScroll: true });
   for (const x of [sel?.nextElementSibling, sel]) if (x?.matches('.note, .sel')) x.scrollIntoView({ block: 'nearest' });
 }
 

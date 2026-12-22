@@ -28,3 +28,17 @@ test('every state GitHub can give has an icon', async () => {
   const used = [...js.matchAll(/\['([a-z-]+)', '(?:open|grey|done|closed|running|news)'\]/g)].map((m) => m[1]);
   assert.deepEqual([...new Set(used)].sort(), Object.keys(OCTICONS).sort());
 });
+
+test('every switch in the settings shows a box, ticked or empty, and says so to VoiceOver', () => {
+  const js = readFileSync(new URL('../../web/app.js', import.meta.url), 'utf8');
+  const [, render] = js.match(/^function renderSettings\(\) \{(.*?)^\}/ms);
+  // One place draws them, for the rows that are switches and no others.
+  assert.match(render, /const isSwitch = \(row\) => row\.kind === 'toggle' \|\| switches\.includes\(row\.key\);/);
+  assert.match(render, /role="checkbox" aria-checked="\$\{checked\(row\)\}"/);
+  assert.match(render, /<span class="box" aria-hidden="true">/);
+  assert.doesNotMatch(render, /'✓' : ''/);
+  // The box itself is the same in both states; ticked, it is filled and has a tick.
+  const css = readFileSync(new URL('../../web/app.css', import.meta.url), 'utf8');
+  assert.match(css, /\.settings \.box \{[^}]*border: 1\.5px solid/);
+  assert.match(css, /\[aria-checked=true\] \.box \{ border-color: var\(--accent\); background: var\(--accent\); \}/);
+});
