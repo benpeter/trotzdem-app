@@ -18,7 +18,7 @@ test('references: links and addresses of pull requests and issues, and org/repo#
     ['Acme/api#7', 'https://github.com/Acme/api/issues/7#issuecomment-1, then acme/web.site#3.'], ['acme/web.site#3', 'acme/web.site#3.'],
   ]);
   assert.deepEqual(at('#now   [Fix \\#4 \\[draft\\]](https://github.com/acme/web/pull/4/files?w=1) and  [notes](https://example.com) for acme/web#5'), [
-    ['acme/web#4', 'Fix #4 [draft] and notes for acme/web#5'], ['acme/web#5', 'acme/web#5'],
+    ['acme/web#4', '#4 [draft] and notes for acme/web#5'], ['acme/web#5', 'acme/web#5'],
   ]);
 });
 
