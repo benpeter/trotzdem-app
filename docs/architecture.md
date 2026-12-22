@@ -109,7 +109,7 @@ window sizes and the strip that drags the full view grow with it, and so does th
 size at normal text is kept as `floaterSize`. The floater's text goes by its window, which the page measures
 itself: WebKit takes `vh` and `cqh` for zoomed pixels.
 
-Shortcuts, Siri and Spotlight get their three actions from `mac/intents.swift` (App Intents). macOS runs them
+Shortcuts and Spotlight get their three actions from `mac/intents.swift` (App Intents). macOS runs them
 in the app, which it starts in the background if need be; they ask the gateway like the page does, and wait
 up to 20 s for it to start. What macOS lists comes from `Metadata.appintents` in the bundle, not from the
 code: `mac/build.sh` makes it with the tools Xcode uses. The German texts and phrases are in
