@@ -97,14 +97,15 @@ test('with GitHub on, its links are read with GitHub CLI\'s accounts and the pag
   const at = `http://127.0.0.1:${port}`;
   const events = (await fetch(`${at}/api/events`)).body.getReader();
   const post = async (path, body) => (await fetch(at + path, { method: 'POST', headers: { 'x-tro': '1', 'content-type': 'application/json' }, body: JSON.stringify(body) })).json();
+  const view = async () => (await fetch(`${at}/api/view`)).json();
+  while (!(await view()).sections.length) await new Promise((resolve) => { setTimeout(resolve, 20); });
   const { github } = await post('/api/settings', { github: { enabled: true, cli: true } });
   assert.deepEqual([github.cli, github.tokens], [true, false]);
   const { github: after } = await post('/api/github/check', {});
   assert.deepEqual(after.accounts.map((a) => [a.login, a.state, a.owners]), [['priya', 'works', ['acme']]]);
   let heard = '';
   while (!heard.includes('event: change')) heard += Buffer.from((await events.read()).value).toString();
-  const view = await (await fetch(`${at}/api/view`)).json();
-  assert.deepEqual(view.sections.map((s) => [s.id, s.tasks[0].back]), [['today', 'merged']]);
+  assert.deepEqual((await view()).sections.map((s) => [s.id, s.tasks[0].back]), [['today', 'merged']]);
   const store = await start(t, ['--port', '0', '--store'], env);
   assert.equal((await (await fetch(`http://127.0.0.1:${store.port}/api/settings`)).json()).github.cli, false);
 });
