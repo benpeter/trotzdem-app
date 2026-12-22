@@ -114,7 +114,7 @@ and `?` for every key (both below). After a key that asks for a second one, it s
 | `+` | project (`#p/…`): one in use, `tab` completes and `⏎` takes the first match; `⌘N` makes what you typed a new one |
 | `#` | the other tags (`#agenda/…`, `#ctx/…`): ones in use, `tab` completes; `⌘N` saves new ones too |
 | `@` | a person: the tags with `#agenda/` typed, so the names in use complete |
-| `w` | waiting for on or off; on a task that is [back from waiting](#github): keep waiting |
+| `w` then `1`–`9` `m` `e`, or any other key | waiting for on or off, then [until when](#waiting-for), if you like; on a task that is back from waiting: keep waiting |
 | `e` | edit the title: the text without tags, dates and link targets. `tab` switches to the whole line and back; links keep their target, tags stay where they are |
 | `n` | new task in the inbox; `⌘⏎` adds it and starts it |
 | `o` | open the note the task is in: in Obsidian if the folder is a vault of it (at the task's line with its Advanced URI plugin), else in the app your Mac opens Markdown files with |
@@ -179,6 +179,18 @@ has been closed for more than 30 seconds. The floater always shows everything.
 later, none), area (`a`), project (`+`), tag (`#`) or person (`@`). Tasks keep the view's order
 inside a group, waiting-for tasks at the bottom; one with two tags or people is listed under each.
 The grouping works with a filter and a search, stays on across views and goes like the filter.
+
+## Waiting for
+
+`w` marks a task as waiting (`#wf`) right away. The hint bar then offers the days known from `d`: `w` `3` waits for three
+days, `w` `m` until the 1st of next month, `w` `e` until a day you type. The task gets that start date (`🛫`) and is gone until
+then. Without a day, just go on: `⏎`, `esc` or any other key, which does what it always does. One `⌘Z` takes back both.
+
+On that day it stands under Today, at the bottom, still waiting, with "ask again" in front of its labels, until you change
+it. `w` sends it on and asks again until when, so `w` `w` `w` goes through several. It takes the old start date off the line.
+
+Start dates from before you first ran this version don't count, so waiting tasks you snoozed long ago stay where they
+are. A task that repeats by its start date alone doesn't ask either: it needs that date for the next one.
 
 ## All commands
 
