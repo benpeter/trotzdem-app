@@ -89,7 +89,7 @@ export function createApi({
     if (v.review) return { ...v, review: { ...v.review, last: lastDone(v.review.kind) } };
     if (viewName(name) !== 'focus') return v;
     const last = Object.fromEntries(REVIEWS.map((k) => [k, lastDone(k)]));
-    return { ...v, reviewsDue: reviewsDue(last, today()) };
+    return { ...v, reviewsDue: reviewsDue(last, today()), noAccount: github?.noAccount() ?? false };
   };
   // The view plus the task an action changed (null once it is done), so a surface can follow it.
   const itemOf = (id) => {
@@ -353,7 +353,7 @@ export function createApi({
       const t = vault.tasks().find((x) => x.id === id && x.raw === raw);
       if (!t) throw new ApiError(409, 'The task changed since it was shown; refreshed.');
       const undo = await github?.keep(t, value);
-      return { patches: undo ? [{ undo }] : [], touched: id };
+      return { patches: undo ? [{ undo, path: t.path, raw }] : [], touched: id };
     }
     if (action === 'pinUp' || action === 'pinDown') {
       return { patches: await movePin(id, raw, action === 'pinUp' ? -1 : 1), touched: id };
@@ -602,7 +602,9 @@ export function createApi({
       const patches = undoStack.pop();
       if (!patches) throw new ApiError(409, 'Nothing to undo.');
       await takeBack(patches);
-      return view(body?.view, filterOf(body?.filter));
+      // The tasks that wait no longer, so the page selects them again.
+      const back = patches.filter((p) => p.undo).map((p) => vault.tasks().find((t) => t.path === p.path && t.raw === p.raw)?.id);
+      return viewWith(back, body?.view, filterOf(body?.filter));
     },
   };
 

@@ -5,6 +5,7 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
+import { ymd } from '../core/dates.js';
 import { finished, githubRefs } from '../core/github.js';
 import { KINDS, STANDING, learn, reasons } from '../core/news.js';
 import { WF_TAG } from '../core/views.js';
@@ -46,9 +47,9 @@ const newsOf = (since) => {
 const COMMITS = '... on PullRequest { commits(last: 10) { nodes { commit { oid author { name user { login } } } } } }';
 
 // What was read last (refs), which account reads which repository, and per waiting task since when each kind of news
-// brings it back (back), kept in a file. on: the kinds that were switched on in the last round.
+// brings it back (back), kept in a file. asleep: since when a waiting task has a start date to come. on: the kinds that were switched on in the last round.
 export async function openState(file) {
-  const state = { refs: {}, repos: {}, back: {}, on: ['done'], checked: null };
+  const state = { refs: {}, repos: {}, back: {}, asleep: {}, on: ['done'], checked: null };
   try {
     Object.assign(state, JSON.parse(await readFile(file, 'utf8')));
   } catch {
@@ -56,10 +57,16 @@ export async function openState(file) {
   }
   // The first builds of 1.2 knew merged and closed only.
   for (const [line, x] of Object.entries(state.back)) if (typeof x === 'string') state.back[line] = { done: x };
-  state.save = async () => {
+  const write = async () => {
     await mkdir(dirname(file), { recursive: true });
     await writeFile(`${file}.new`, JSON.stringify(state));
     await rename(`${file}.new`, file);
+  };
+  // One after the other: a round and a key can both save.
+  let last = Promise.resolve();
+  state.save = () => {
+    last = last.catch(() => {}).then(write);
+    return last;
   };
   return state;
 }
@@ -89,19 +96,23 @@ export function createGithub({ api = GITHUB, tasks, settings, save, state, keych
     return known.get(id);
   };
 
+  // Which accounts GitHub CLI has.
+  async function askCli(fresh) {
+    if (!fresh && now() - logins.at <= FINISHED_EVERY) return;
+    try {
+      logins = { at: now(), list: await cli.logins(), error: null };
+    } catch (e) {
+      logins = { ...logins, at: now(), error: e.message };
+      log(`github: ${e.message}`);
+    }
+  }
+
   // The tokens pasted, then GitHub CLI's accounts that have none here.
   async function accounts({ fresh = false } = {}) {
     const { accounts: pasted, cli: useCli } = settings();
     const list = pasted.map((a) => ({ ...a, source: 'token' }));
     if (!useCli || !cli) return list;
-    if (fresh || now() - logins.at > FINISHED_EVERY) {
-      try {
-        logins = { at: now(), list: await cli.logins(), error: null };
-      } catch (e) {
-        logins = { ...logins, at: now(), error: e.message };
-        log(`github: ${e.message}`);
-      }
-    }
+    await askCli(fresh);
     return [...list, ...logins.list.filter((x) => !pasted.some((a) => a.login === x)).map((login) => ({ id: `gh:${login}`, login, source: 'cli' }))];
   }
   const tokenOf = (a) => (a.source === 'cli' ? cli.token(a.login) : keychain?.get(a.id));
@@ -169,9 +180,12 @@ export function createGithub({ api = GITHUB, tasks, settings, save, state, keych
   async function round({ all = false, force = all } = {}) {
     if (!settings().enabled) return;
     tried = now();
+    noticed();
     const wanted = [...new Set(tasks().flatMap((t) => githubRefs(t).map((r) => r.key)))];
     const left = new Set(wanted.filter((key) => all || !finished(state.refs[key]) || now() - Date.parse(state.refs[key].read) > FINISHED_EVERY - SLACK));
     const list = await accounts({ fresh: all });
+    // No account: the settings offer GitHub CLI's by name. Their tokens stay where they are.
+    if (!list.length && cli && !settings().cli) await askCli(all);
     const paused = (a) => { const k = about(a.id); return k.until - SLACK > now() && (k.limited || !force); };
     // The accounts whose repositories others may try as well.
     const down = new Set(list.filter((a) => paused(a) || about(a.id).state === 'refused').map((a) => a.id));
@@ -277,11 +291,24 @@ export function createGithub({ api = GITHUB, tasks, settings, save, state, keych
     state.on = on;
   }
 
+  // A start date to come says "not before then". Notes since when a task has one, by its line; what happened before
+  // that brings it back on the day.
+  const starts = (t) => t.start && t.start > ymd(new Date(now()));
+  function noticed() {
+    if (!on()) return;
+    const time = new Date(now()).toISOString();
+    const lines = tasks().filter((t) => t.tags.includes(WF_TAG) && starts(t) && githubRefs(t).length).map(lineOf);
+    const asleep = Object.fromEntries(lines.map((line) => [line, state.asleep[line] ?? time]));
+    if (Object.keys(asleep).join('\n') === Object.keys(state.asleep).join('\n')) return;
+    state.asleep = asleep;
+    state.save().catch((e) => log(`github: ${e.message}`));
+  }
+
   // Why a waiting task is back, or an empty list.
   function newsFor(t) {
     const entry = on() && t.tags.includes(WF_TAG) && state.back[lineOf(t)];
     if (!entry) return [];
-    return reasons(entry, githubRefs(t).map((ref) => ({ ref, known: state.refs[ref.key] ?? null })), settings().back);
+    return reasons(entry, githubRefs(t).map((ref) => ({ ref, known: state.refs[ref.key] ?? null })), settings().back, starts(t) ? state.asleep[lineOf(t)] : null);
   }
 
   // What no open task has had for a while. Kept that long for undo, and for a task that moves between notes.
@@ -309,6 +336,9 @@ export function createGithub({ api = GITHUB, tasks, settings, save, state, keych
 
   return {
     check: (options) => (on() ? check(options) : Promise.resolve()),
+    noticed,
+    // On, with links in the tasks and nobody to ask as.
+    noAccount: () => Boolean(on() && !settings().accounts.length && !(settings().cli && cli && (logins.list.length || logins.at === -Infinity)) && tasks().some((t) => githubRefs(t).length)),
     idle: async () => { while (running) await running; },
     // Once a minute. By the clock, so hours asleep are one round.
     tick() {
@@ -401,11 +431,13 @@ export function createGithub({ api = GITHUB, tasks, settings, save, state, keych
     // For the settings.
     async info() {
       const base = { tokens: Boolean(keychain), cli: Boolean(cli) };
-      if (!on()) return { ...base, accounts: [], links: 0, read: 0, checked: null, running: false };
+      if (!on()) return { ...base, offer: [], accounts: [], links: 0, read: 0, checked: null, running: false };
       const wanted = new Set(tasks().flatMap((t) => githubRefs(t).map((r) => r.key)));
       const list = await accounts();
       return {
         ...base,
+        // Accounts of GitHub CLI that are there and not used.
+        offer: list.length || settings().cli ? [] : logins.list,
         cliError: settings().cli ? logins.error : null,
         accounts: list.map((a) => {
           const { state: is, sso, refusedBy, expires } = about(a.id);

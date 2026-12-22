@@ -119,6 +119,7 @@ const syncTop3 = () => api.top3?.sync().then(({ done, error = null }) => {
 });
 let top3Timer;
 vault.on('change', () => {
+  github.noticed();
   if (!api.top3?.changed()) return;
   clearTimeout(top3Timer);
   top3Timer = setTimeout(syncTop3, 300);

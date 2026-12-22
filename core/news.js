@@ -57,7 +57,11 @@ export function learn(before = {}, node, { time, server, mine }) {
   }
 
   if (known.conflicts === null) known.conflicts = before.conflicts ?? false;
-  if (known.conflicts && !(before.conflicts && before.conflicted)) known.conflicted = found('conflicts');
+  if (known.conflicts && !(before.conflicts && before.conflicted)) {
+    known.conflicted = found('conflicts');
+    // GitHub does not say since when; there at the first look, they are older than that.
+    known.conflictsOld = !before.first;
+  }
 
   known.head = node.headRefOid;
   const commits = node.commits?.nodes.map((c) => c.commit) ?? [];
@@ -79,32 +83,33 @@ function people(logins) {
 }
 
 // Why a task is back: entry says since when each kind counts for it, links are its references with what is known of
-// each, on the kinds that are switched on. The most important first; each { kind, word, name, text, at, url, found }
+// each, on the kinds that are switched on; after: only what happened later than that. The most important first; each { kind, word, name, text, at, url, found }
 // with the word for the task and the text for this one link.
-export function reasons(entry, links, on) {
+export function reasons(entry, links, on, after = null) {
   const out = [];
-  const counts = (kind, found) => Boolean(on[kind] && entry?.[kind] !== undefined && found && found >= entry[kind]);
+  const counts = (kind, found, happened = found) => Boolean(on[kind] && entry?.[kind] !== undefined && found && found >= entry[kind]
+    && (!after || Date.parse(happened) > Date.parse(after)));
   const add = (kind, { ref, known }, x) => out.push({ kind, name: ref.name, key: ref.key, url: ref.url, at: null, ...x });
   const states = links.map((l) => l.known);
   // The first builds of 1.2 kept no time for it.
   const ended = (known) => known.done ?? known.read;
-  if (states.length && states.every(finished) && states.some((s) => counts('done', ended(s)))) {
+  if (states.length && states.every(finished) && states.some((s) => counts('done', ended(s), s.closedAt))) {
     for (const l of links) add('done', l, { word: backWord(states), text: l.known.state === 'merged' ? 'merged' : 'closed', at: l.known.closedAt, found: ended(l.known) });
   }
   for (const l of links.filter((x) => x.known)) {
     const { known } = l;
     const open = !finished(known);
     const { verdict, checked, pushed } = known;
-    if (open && verdict && verdict.is === known.review && counts(verdict.is, verdict.found)) {
+    if (open && verdict && verdict.is === known.review && counts(verdict.is, verdict.found, verdict.at ?? undefined)) {
       const word = verdict.is === 'approved' ? 'approved' : 'changes requested';
       add(verdict.is, l, { word, text: `${word}${people([verdict.by])}`, at: verdict.at, url: verdict.url ?? l.ref.url, found: verdict.found });
     }
-    const unread = (known.events ?? []).filter((e) => counts('comments', e.found));
+    const unread = (known.events ?? []).filter((e) => counts('comments', e.found, e.at));
     if (unread.length) {
       const n = counts('comments', known.more) ? Infinity : unread.reduce((sum, e) => sum + e.n, 0);
       add('comments', l, { count: n, text: comments(n) + people(unread.map((e) => e.by)), at: unread.at(-1).at, url: unread[0].url, found: unread.at(-1).found });
     }
-    if (open && known.conflicts && counts('conflicts', known.conflicted)) add('conflicts', l, { word: 'conflicts', text: 'conflicts', found: known.conflicted });
+    if (open && known.conflicts && counts('conflicts', known.conflicted, known.conflictsOld ? null : undefined)) add('conflicts', l, { word: 'conflicts', text: 'conflicts', found: known.conflicted });
     if (open && checked && counts('checks', checked.found)) add('checks', l, { word: `checks ${checked.is}`, text: `checks ${checked.is}`, at: checked.found, found: checked.found });
     if (open && pushed && counts('commits', pushed.found)) add('commits', l, { word: 'new commits', text: `new commits${people([pushed.by])}`, at: pushed.found, found: pushed.found });
   }

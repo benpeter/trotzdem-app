@@ -447,6 +447,7 @@ function renderFull() {
     el.counts.textContent = `${n} to review · last ${v.review.last ? dateTitle(v.review.last) : 'never'}`;
   } else {
     const due = v.reviewsDue?.length ? [`<span class="due">${esc(v.reviewsDue.join(', '))} review due</span>`] : [];
+    if (v.noAccount) due.push('<span class="due">GitHub needs an account: ⌘,</span>');
     el.counts.innerHTML = [`${c.now} now`, c.wf && `${c.wf} waiting`, c.inbox && `${c.inbox} inbox`].filter(Boolean)
       .concat(due).join(' · ');
   }
@@ -549,12 +550,21 @@ async function takeSuggestion(key) {
 
 const DONE_TOAST = { done: 'Done', cancel: 'Cancelled', keep: 'Waiting on, until something new' };
 
-async function act(item, action, value, extra = {}) {
+// Puts the cursor on a row, whichever task is there now, within the section if that still has one.
+function stayAt({ index, section }) {
+  const list = rows();
+  state.selIndex = list[index]?.section !== section && list[index - 1]?.section === section ? index - 1 : index;
+  state.selId = null;
+  state.marked = null;
+}
+
+async function act(item, action, value, { stay = null, ...extra } = {}) {
   if (!item) return null;
   try {
     const v = await request('/api/act', { id: item.id, raw: item.raw, action, value, ...extra, view: state.screen, filter: filterParams() });
     if (state.picked?.id === item.id) state.picked = v.touched;
     state.view = v;
+    if (stay !== null) stayAt(stay);
     render();
     if (DONE_TOAST[action]) toast(`${DONE_TOAST[action]} · ⌘Z undoes`);
     if (action === 'pin') toast(v.touched?.pinned ? 'Pinned · ⇧O ⇧P move it' : 'Unpinned');
@@ -568,14 +578,15 @@ async function act(item, action, value, extra = {}) {
 
 // An action on the tasks the keys change, one or several: one request either way, so one ⌘Z.
 // valueFor gives each task a value of its own (the tags of several).
-async function actOn(items, action, value, { valueFor, ...extra } = {}) {
-  if (items.length < 2) return act(items[0], action, valueFor && items[0] ? valueFor(items[0]) : value, extra);
+async function actOn(items, action, value, { valueFor, stay = null, ...extra } = {}) {
+  if (items.length < 2) return act(items[0], action, valueFor && items[0] ? valueFor(items[0]) : value, { stay, ...extra });
   try {
     const list = items.map((t) => ({ id: t.id, raw: t.raw, ...(valueFor ? { value: valueFor(t) } : {}) }));
     const v = await request('/api/act', { items: list, action, value, ...extra, view: state.screen, filter: filterParams() });
     const picked = v.touched.find((t) => t.id === state.picked?.id);
     if (picked) state.picked = picked;
     state.view = v;
+    if (stay !== null) stayAt(stay);
     render();
     if (DONE_TOAST[action]) toast(`${DONE_TOAST[action]}: ${items.length} tasks · ⌘Z undoes`);
     if (action === 'pin') toast(`${v.touched[0]?.pinned ? 'Pinned' : 'Unpinned'} ${items.length} tasks`);
@@ -594,10 +605,13 @@ function toggleAll(action, has) {
 }
 
 // w on tasks that are back from waiting: they wait on, until something new. Others selected with them stay as they are.
-function waitOn() {
+// They leave their place, so the cursor stays there, on the next task, as after x; after the last one of a section on
+// the one before it.
+async function waitOn() {
   const back = targets().filter((t) => t.news);
   if (!back.length) return toggleAll('wf', (t) => t.wf);
-  return actOn(back, 'keep', undefined, { valueFor: (t) => t.news.at });
+  const index = rows().findIndex((r) => r.item.id === back[0].id);
+  return actOn(back, 'keep', undefined, { valueFor: (t) => t.news.at, stay: { index, section: rows()[index].section } });
 }
 
 function movePin(item, action) {
@@ -612,6 +626,12 @@ function movePin(item, action) {
 async function undo() {
   try {
     state.view = await request('/api/undo', { view: state.screen, filter: filterParams() });
+    const back = state.view.touched.map((t) => t.id).filter((id) => rows().some((r) => r.item.id === id));
+    if (back.length) {
+      state.selId = back[0];
+      state.anchorId = back[0];
+      state.marked = back.length > 1 ? new Set(back) : null;
+    }
     render();
     toast('Undone');
   } catch (e) {
@@ -1234,9 +1254,6 @@ function settingRows() {
     const github = (key, label, more = {}) => rows.push({ kind: 'github', key, label, ...more });
     github('github', 'Show the state of GitHub pull requests and issues');
     if (g.settings.github.enabled) {
-      github('every', 'Check GitHub');
-      github('check', 'Check now', { act: true });
-      for (const [key, label] of BACK) github('back', label, { news: key });
       if (g.github.cli) github('cli', 'Use the accounts from GitHub CLI');
       for (const a of g.github.accounts) github('account', a.login, { account: a, act: true });
       if (g.github.tokens && native) {
@@ -1244,6 +1261,9 @@ function settingRows() {
         github('readOnly', 'Make a token that only reads', { act: true });
         github('classic', 'Make a classic token', { act: true });
       }
+      github('every', 'Check GitHub');
+      github('check', 'Check now', { act: true });
+      for (const [key, label] of BACK) github('back', label, { news: key });
     }
   }
   return rows;
@@ -1412,6 +1432,15 @@ function accountHtml(a) {
   return `${parts}${more ? ` <span class="size">${esc(more)}</span>` : ''}`;
 }
 
+// Without an account nothing can be asked, so the first switch says what to do next.
+function noAccountHtml({ offer, cli, tokens, running }, useCli) {
+  if (running && !offer.length) return '<p class="note">Looking for accounts…</p>';
+  const add = tokens && native ? 'make a token on GitHub, copy it, then press ⏎ on “Add an account”' : 'add one in the Mac app';
+  const next = offer.length ? `GitHub CLI has ${esc(new Intl.ListFormat('en-GB').format(offer))} on this Mac: turn on “Use the accounts from GitHub CLI” below. Or ${add}.`
+    : cli && useCli ? `GitHub CLI is not logged in to any. Run <b>gh auth login</b> in Terminal, or ${add}.` : `Next: ${add}.`;
+  return `<p class="note warn">Trotzdem has no GitHub account yet, so it can’t ask for anything. ${next}</p>`;
+}
+
 async function saveSettings(patch) {
   try {
     const g = await request('/api/settings', patch);
@@ -1466,7 +1495,6 @@ function renderSettings() {
     if (row.kind === (state.settings.vault === null ? 'areas' : 'vault')) return '<h3>Notes</h3>';
     if (row.key === 'github') return '<h3>GitHub</h3>';
     if (row.news === BACK[0][0]) return '<h3>Bring a waiting task back when</h3>';
-    if (row.kind === 'github' && row === firstAccountRow) return '<h3>GitHub accounts</h3>';
     return row.kind === 'model' ? '<h3>Suggestions from similar tasks</h3>' : row.key === 'top3' ? '<h3>Reminders</h3>' : '';
   };
   const after = (row) => {
@@ -1485,6 +1513,7 @@ function renderSettings() {
       return `<p class="note">${title ? `In the list “${esc(title)}”` : 'In a list of its own'}, through your iCloud. Ticked there, a task is done here too.</p>`;
     }
     if (row.key === 'github') {
+      if (github.enabled && !g.github.accounts.length) return noAccountHtml(g.github, github.cli);
       return '<p class="note">Asks GitHub about the pull requests and issues your open tasks link to.</p>';
     }
     if (row.news === BACK.at(-1)[0]) return '<p class="note">It then shows under Today and says why. w sends it back to waiting, until something new. Your own comments and commits don’t count, nor do those of bots.</p>';
@@ -1499,7 +1528,6 @@ function renderSettings() {
     return '<p class="note">Every minute and when this window opens, the open reminders of the list move to the inbox. Repeating ones stay in Reminders.</p>';
   };
   const all = settingRows();
-  const firstAccountRow = all.find((r) => ['cli', 'account', 'add'].includes(r.key));
   el.options.innerHTML = all.map((row, i) => before(row)
     + `<div class="option${i === state.settings.sel ? ' sel' : ''}" data-row="${i}">`
     + (row.kind === 'toggle' || switches.includes(row.key) ? `<span class="check">${checked(row) ? '✓' : ''}</span>${esc(row.label)}`
