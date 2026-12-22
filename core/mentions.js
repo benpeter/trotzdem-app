@@ -64,7 +64,20 @@ const BARE_RES = [
   String.raw`((?:merge|rebase|mark|close|reopen|approve|land|review|unblock|revert|(?:rebased?|stacked|based|depends?|blocked|conflicts?) (?:on|onto|by|with)) )(${LIST})${AFTER}`,
   String.raw`((?:once|until|when|if|after|before|while|unless|sobald|wenn|falls|solange) )(${LIST})(?= (?:(?:is|are|gets|has been|ist|sind|wird) (?:not |nicht )?${DONE}|${DONE} (?:ist|sind)|lands?|merges)(?!\p{L}))`,
   String.raw`(?<!(?:um|at|gegen|ab|bis|vor|nach|am) )()(${LIST})(?= ${VERB})`,
+  String.raw`()(${LIST})(?= (?:(?:(?:has|have|needs?) to|must|should) (?:first )?be (?:released|merged|reviewed|approved|closed|rebased|fixed)|(?:muss|müssen|sollte) (?:erst |zuerst |noch |vorher )?(?:released|gemergt|gemerged|gereviewt|reviewt|approved|rebased|geschlossen) werden)(?!\p{L}))`,
 ].map((x) => new RegExp(String.raw`(?<!\d(?:, | and | und | or | oder | & ))${START}${x}`, 'giu'));
+
+// A number of three digits or more is hardly that of a link by chance, so it needs none of these words, only no sign that
+// it counts, names or dates something else.
+const LONG_RE = new RegExp(String.raw`${START}([1-9]\d{2,})${END}(?![/_-]\S)`, 'gu');
+// "1154, 1155 and 1156 rows"
+const MORE_RE = /^(?:(?:, | and | und | or | oder )\d+)+/;
+const YEAR_RE = /^(?:19|20)\d\d$/;
+const COUNTED = ['about', 'over', 'around', 'approx', 'nearly', 'almost', 'only', 'ca', 'circa', 'etwa', 'rund', 'über', 'fast', 'nur', 'um', 'gegen', '(?<!look(?:s|ed|ing)? )at', 'page', 'line', 'port', 'error', 'code', 'invoice', 'order',
+  'ticket', 'case', 'total', 'sum', 'house', 'account', 'phone', 'tel', 'pin', 'commit', 'build', 'version', 'jira', 'gitlab', 'bitbucket', 'linear', 'zeile', 'fehler', 'rechnung', 'bestellung', 'auftrag', 'summe', 'konto', 'plz', 'haus', 'hausnummer', 'chf', 'eur', 'usd',
+  '\\p{L}*(?:stra(?:ss|ß)e|weg|gasse|allee)', '\\p{L}+[-_.][\\p{L}\\d._-]+', '\\d[\\d.:]*'].join('|');
+const COUNTED_RE = new RegExp(`(?:^|[^\\p{L}\\p{N}_-])(?:${COUNTED})[.:]? $`, 'iu');
+const UNIT_RE = new RegExp(String.raw`^ ?(?:[€$£%]|(?:euros?|francs?|franken|dollars?|chf|eur|usd|k?wh|k?m|cm|mm|k?g|[kmg]b|px|ms|s|h|uhr|people|persons?|users?|lines?|rows?|files?|tests?|commits?|branches|issues?|prs?|pages?|items?|pieces?|times|metres?|meters?|miles?|seconds?|years?|leute|personen|gäste|zeilen|dateien|seiten|stück|mal|metern?|sekunden|minuten|jahren?)(?!\p{L})|(?:of|to|von|bis) \d)`, 'iu');
 
 // Verbs in front of "PR 12" that are also names of repositories.
 const VERBS = new Set(['build', 'check', 'close', 'deploy', 'fix', 'merge', 'open', 'release', 'review', 'start', 'test', 'update', 'watch']);
@@ -120,7 +133,7 @@ export function githubText(task, known = NONE) {
     if (wordy && !AFTER_RE.test(open.slice(m.index + all.length))) continue;
     const owners = known.names.get(name.toLowerCase());
     let full = owner ? owners?.get(owner.toLowerCase()) : owners?.size === 1 && [...owners.values()][0];
-    if (!full && owner && /[\d._-]/.test(name) && known.owners.has(owner.toLowerCase())) full = `${owner}/${name}`;
+    if (!full && owner && (/pr|pull/i.test(between) || /[\d._-]/.test(name)) && known.owners.has(owner.toLowerCase())) full = `${owner}/${name}`;
     // "web-shop #12" can be a repository's number or a tag: only what the task links to anyway.
     if (full && between === ' #' && !refs.has(`${full}#${number}`.toLowerCase())) full = null;
     if (full) add(m.index, m.index + all.length, full, 'issues', number, { how: 'repo' });
@@ -155,6 +168,14 @@ export function githubText(task, known = NONE) {
   if (refs.size) {
     short(MARKED_RE, false);
     for (const re of BARE_RES) short(re, true);
+    for (const m of [...open.matchAll(LONG_RE)]) {
+      const [number] = m;
+      const end = m.index + number.length;
+      const hit = target(number);
+      if (!hit || YEAR_RE.test(number) || LABEL_RE.test(open.slice(0, m.index)) || COUNTED_RE.test(open.slice(0, m.index)) || UNIT_RE.test(open.slice(end).replace(MORE_RE, ''))) continue;
+      spans.push({ from: m.index, to: end, key: hit.key, how: 'short', url: hit.url });
+      hide(m.index, end);
+    }
   }
   if (!spans.length) return { text: displayText(task), links: [], refs: [] };
 
