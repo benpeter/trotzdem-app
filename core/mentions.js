@@ -3,13 +3,38 @@
 import { displayText } from './task.js';
 
 const REF = String.raw`(?<![\w./#-])([A-Za-z0-9][A-Za-z0-9-]*)\/([\w.-]+)#(\d+)(?!\w)`;
-const PAGE = String.raw`https?:\/\/(?:www\.)?github\.com\/([\w-]+)\/([\w.-]+)\/(pull|issues)\/(\d+)(?!\w)`;
+const PAGE = String.raw`https?:\/\/(?:www\.)?github\.com\/([\w-]+)\/([\w.-]+)\/(pull|issues|discussions)\/(\d+)(?!\w)`;
 const URL_RE = new RegExp(`^${PAGE}`);
 const PLAIN_RE = new RegExp(`${PAGE}[^\\s)\\]>]*|${REF}`, 'g');
 // A markdown link, or a link to a note, which is no reference whatever it reads.
-const LINK_RE = /\[\[[^\]]+\]\]|\[((?:\\.|[^\]\\])+)\]\(([^)]*)\)/g;
+const LINK_RE = /\[\[[^\]]+\]\]|(?<!\\)\[((?:\\.|[^\]\\])+)\]\(([^)]*)\)/g;
 // Where a short mention is none: in code, an address or a tag (but #12 can be both).
 const OPAQUE_RE = /`[^`]*`|\b(?:https?|message|tro):\S+|(?<!\S)#(?!\d+(?![\p{L}\p{N}_/-]))\S+/gu;
+// The pull request, issue or discussion a page of GitHub is about, or null.
+export function githubPage(url) {
+  const [, owner, name, kind, number] = url.match(URL_RE) ?? [];
+  return number ? { owner, name, kind, number } : null;
+}
+
+const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+// Where the label of a link to it names it (acme/web#12, web#12, PR #12, #12), as [from, to]; null when it does not.
+export function ownReference(label, { owner, name, number }) {
+  const [o, n] = [owner, name].map(escapeRe);
+  const end = String.raw`${number}(?!\w)`;
+  const called = String.raw`(?:#| ${KIND} \\?#?| \\?#)${end}`;
+  for (const re of [
+    `(?<![\\w./#-])${o}/${n}${called}`,
+    `(?<![\\w./#-])${n}${called}`,
+    String.raw`(?<![\w./#-])(?:${KIND}|discussion) \\?#?${end}(?: · ${o}/${n}(?![\w./-]))?`,
+    String.raw`(?<![\w./#-])(?:\\#|(?<!\s)#)${end}`,
+  ]) {
+    const m = [...label.matchAll(new RegExp(re, 'giu'))].at(-1);
+    if (m) return [m.index, m.index + m[0].length];
+  }
+  return null;
+}
+
 // Stand in the text while it turns into what the list shows; no text has these characters.
 const [OPEN, CLOSE, HASH, HOLE] = ['\uFDD0', '\uFDD1', '\uFDD2', '\uFDD3'];
 
@@ -97,7 +122,7 @@ export function githubText(task, known = NONE) {
   const add = (from, to, full, kind, number, { url, how = 'full' } = {}) => {
     const name = `${full}#${number}`;
     const key = name.toLowerCase();
-    if (!refs.has(key)) refs.set(key, { key, name, number, url: `https://github.com/${full}/${kind}/${number}`, from });
+    if (!refs.has(key)) refs.set(key, { key, name, number, kind, url: `https://github.com/${full}/${kind}/${number}`, from });
     spans.push({ from, to, key, how, url: url ?? refs.get(key).url });
   };
   const plain = (from, to) => {
@@ -117,8 +142,14 @@ export function githubText(task, known = NONE) {
     const [all, label, target] = m;
     const hit = target?.match(URL_RE);
     from = m.index + all.length;
-    if (hit) add(m.index, from, `${hit[1]}/${hit[2]}`, hit[3], hit[4], { url: target.split(/\s/)[0] });
-    if (label !== undefined) plain(m.index + 1, m.index + 1 + label.length);
+    const [start, end] = [m.index + 1, m.index + 1 + (label?.length ?? 0)];
+    // Of a title that names it, only that part is the link.
+    const own = hit && ownReference(label, githubPage(target));
+    if (hit) add(own ? start + own[0] : m.index, own ? start + own[1] : from, `${hit[1]}/${hit[2]}`, hit[3], hit[4], { url: target.split(/\s/)[0] });
+    if (label !== undefined) {
+      plain(start, own ? start + own[0] : end);
+      if (own) plain(start + own[1], end);
+    }
     hide(m.index, from);
   }
   plain(from, description.length);
@@ -188,7 +219,7 @@ export function githubText(task, known = NONE) {
   const opened = [];
   for (const { at, i, mark } of marks) {
     // #12 in a mention is no tag to leave out.
-    const piece = description.slice(done, at);
+    const piece = mark === OPEN && description[at] === '#' ? description.slice(done, at).replace(/\\$/, '') : description.slice(done, at);
     marked += (spans[opened.at(-1)]?.how ?? 'full') === 'full' ? piece : piece.replace('#', HASH);
     marked += mark;
     if (mark === OPEN) opened.push(i);
@@ -216,7 +247,7 @@ export function githubText(task, known = NONE) {
     } else if (part === CLOSE) inside.pop();
     else put(part);
   }
-  const listed = [...refs.values()].map(({ key, name, url }) => ({ key, name, url, at: starts.get(key) }));
+  const listed = [...refs.values()].filter((r) => r.kind !== 'discussions').map(({ key, name, url }) => ({ key, name, url, at: starts.get(key) }));
   return { text, links, refs: listed.sort((a, b) => a.at - b.at) };
 }
 

@@ -40,10 +40,6 @@ test('a task from a mail is its subject linking to the message; brackets and #nu
 
 test('a task from a web page: its title linking to the page', () => {
   assert.equal(
-    pageTaskText({ title: 'Fix the CORS preflight · Pull Request #12 · acme/admin', url: 'https://github.com/acme/admin/pull/12' }),
-    '[Fix the CORS preflight · Pull Request \\#12 · acme/admin](https://github.com/acme/admin/pull/12)',
-  );
-  assert.equal(
     pageTaskText({ title: '  Foo [bar]\n page ', url: 'https://en.wikipedia.org/wiki/Foo_(bar)' }),
     '[Foo \\[bar\\] page](https://en.wikipedia.org/wiki/Foo_%28bar%29)',
   );
@@ -51,6 +47,44 @@ test('a task from a web page: its title linking to the page', () => {
   for (const url of ['chrome://newtab/', 'about:blank', 'file:///Users/x.html', '', undefined]) {
     assert.equal(pageTaskText({ title: 'x', url }), null);
   }
+});
+
+test('a task from a pull request, an issue or a discussion: its title without what GitHub adds, and the reference as the link', () => {
+  const at = 'https://github.com/acme/web-shop';
+  const page = (title, path) => pageTaskText({ title, url: `${at}/${path}` });
+  for (const [title, path, text] of [
+    ['Fix the header by oskar · Pull Request #12 · acme/web-shop', 'pull/12', 'Fix the header'],
+    ['Fix the header by oskar · Pull Request #12 · acme/web-shop · GitHub', 'pull/12', 'Fix the header'],
+    ['Bump two packages by dependabot[bot] · Pull Request #12 · acme/web-shop', 'pull/12', 'Bump two packages'],
+    ['Sort by name by oskar-l · Pull Request #12 · acme/web-shop', 'pull/12', 'Sort by name'],
+    ['Header · Cart · Pull Request #9 by leo · Pull Request #12 · acme/web-shop', 'pull/12', 'Header · Cart · Pull Request \\#9'],
+    ['Fix the header · Pull Request #12 · acme/web-shop', 'pull/12', 'Fix the header'],
+    ['Fix the header by oskar · Pull Request #12 · acme/old-name', 'pull/12', 'Fix the header'],
+    ['Fix the header von oskar · Pull-Anfrage Nr. 12 · acme/web-shop · GitHub', 'pull/12', 'Fix the header'],
+    ['Sort by name · Issue #12 · acme/web-shop · GitHub', 'issues/12', 'Sort by name'],
+    ['Problem beim Laden · Problem #12 · acme/web-shop', 'issues/12', 'Problem beim Laden'],
+    ['How do I sort by name? · acme/web-shop · Discussion #12 · GitHub', 'discussions/12', 'How do I sort by name?'],
+    ['How do I sort? · Discussion #12 · acme/web-shop', 'discussions/12', 'How do I sort?'],
+    ['Wie sortiere ich? · acme/web-shop · Diskussion #12', 'discussions/12', 'Wie sortiere ich?'],
+    // Not what GitHub adds: another number, or in the middle.
+    ['Fix · Issue #11 · acme/web-shop', 'issues/12', 'Fix · Issue \\#11 · acme/web-shop'],
+    ['Revert "Issue #12 · acme/web-shop" today', 'issues/12', 'Revert "Issue \\#12 · acme/web-shop" today'],
+    ['Written by Mira', 'pull/12', 'Written by Mira'],
+    ['', 'pull/12', ''],
+    // Brackets stay as they are where Markdown reads no link in them.
+    ['[one search panel] reserve space … before they load by oskar · Pull Request #12 · acme/web-shop', 'pull/12', '[one search panel] reserve space … before they load'],
+    ['[a](b) [[c]] by oskar · Pull Request #12 · acme/web-shop', 'pull/12', '\\[a\\](b) \\[\\[c\\]\\]'],
+    ['Broken [ bracket · Issue #12 · acme/web-shop', 'issues/12', 'Broken \\[ bracket'],
+    ['Fix #7 and #8 · Issue #12 · acme/web-shop', 'issues/12', 'Fix \\#7 and \\#8'],
+  ]) assert.equal(page(title, path), `${text} [acme/web-shop#12](${at}/${path})`.trim(), title);
+  // Where in it stays in the address; what GitHub adds to count a visit does not.
+  for (const [path, kept] of [
+    ['pull/12/files', 'pull/12/files'], ['pull/12/files#diff-1R3', 'pull/12/files#diff-1R3'], ['pull/12/commits', 'pull/12/commits'], ['pull/12/checks?check_run_id=5', 'pull/12/checks?check_run_id=5'],
+    ['pull/12#issuecomment-99', 'pull/12#issuecomment-99'], ['issues/12#issuecomment-99', 'issues/12#issuecomment-99'], ['discussions/12#discussioncomment-3', 'discussions/12#discussioncomment-3'],
+    ['pull/12?notification_referrer_id=NT_x#issuecomment-99', 'pull/12#issuecomment-99'], ['pull/12/', 'pull/12'],
+  ]) assert.equal(page('Fix', path), `Fix [acme/web-shop#12](${at}/${kept})`, path);
+  // Other pages of GitHub keep their title as the link.
+  for (const path of ['pulls', 'issues', 'pull/new', 'tree/main', 'issues/new']) assert.equal(page('Title', path), `[Title](${at}/${path})`);
 });
 
 test('a Slack link is a link to a Slack conversation or message; the first one counts', () => {

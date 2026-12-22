@@ -14,7 +14,7 @@ import {
 } from '../core/task.js';
 import { completeRepeating } from '../core/recurrence.js';
 import { areaFromPath } from '../core/rules.js';
-import { whereLine } from '../core/where.js';
+import { nested, outdent, whereLine } from '../core/where.js';
 import {
   ACTIVE_TAG, GROUPS, REVIEWS, TIERS, TOP3_TAG, WF_TAG, allView, facets, focusView, groupView, inboxView, isFreeTag, isInbox,
   asksAgain, reviewView, reviewsDue, toItem,
@@ -231,6 +231,19 @@ export function createApi({
     return { patches: [patch], touched: t.id };
   }
 
+  // Takes the task out of its note, with where you stopped. What else is under it stays, one level up.
+  async function remove(id, raw) {
+    const t = taskAt(id, raw);
+    const lines = linesOf(t.path);
+    const block = lines.slice(t.line, t.line + 1 + nested(lines, t.line));
+    const rest = block.filter((_, i) => i && t.line + i !== t.where?.line);
+    // The unpinning reads the task, so it comes first.
+    const patches = await unpin(t.id, raw, { keepId: true });
+    patches.push({ ...(await vault.replace(t.path, t.line, block, outdent(rest, t.indent))), raw });
+    if (isInbox(t)) patches.push(...(await stamp('process')));
+    return { patches, touched: null };
+  }
+
   // Pin lines that point at the task on this line, last first so earlier line numbers hold.
   const pinsOf = (id, raw) => {
     const task = { path: pathOf(id), blockId: parseTaskLine(raw)?.blockId };
@@ -354,6 +367,7 @@ export function createApi({
     // A block id for a link to the task (core/links.js).
     if (action === 'link') return { patches: (await ensureBlockId(id, raw)).patches, touched: id };
     if (action === 'where') return where(id, raw, value);
+    if (action === 'delete') return remove(id, raw);
     // A task that is back from waiting waits on, until the next news (server/github.js). The note stays as it is, but for
     // the start date it asked again for.
     if (action === 'keep') {
@@ -389,10 +403,13 @@ export function createApi({
   // or not at all: a task that fails puts the ones before it back.
   async function actAll({ items, action, value, create = false }) {
     need(Array.isArray(items) && items.length, 'items must list the tasks');
+    // From the last line up, so the lines of the others hold.
+    const lineOf = (item) => Number(String(item?.id).split(':').at(-1));
+    const list = action === 'delete' ? [...items].sort((a, b) => lineOf(b) - lineOf(a)) : items;
     const patches = [];
     const touched = [];
     try {
-      for (const item of items) {
+      for (const item of list) {
         const r = await act({ id: item?.id, raw: item?.raw, action, value: item && 'value' in item ? item.value : value, create });
         patches.push(...r.patches);
         touched.push(r.touched);
@@ -632,8 +649,8 @@ export function createApi({
       const patches = undoStack.pop();
       if (!patches) throw new ApiError(409, 'Nothing to undo.');
       await takeBack(patches);
-      // The tasks that left the list to wait, so the page selects them again.
-      const was = patches.some((p) => p.undo || p.follow) ? patches.flatMap((p) => (p.raw ? [p.raw] : p.before).map((raw) => ({ path: p.path, raw }))) : [];
+      // The tasks that left the list to wait and the ones that were deleted, so the page selects them again.
+      const was = patches.some((p) => p.undo || p.follow || p.raw) ? patches.flatMap((p) => (p.raw ? [p.raw] : p.before).map((raw) => ({ path: p.path, raw }))) : [];
       const back = was.map((p) => vault.tasks().find((t) => t.path === p.path && t.raw === p.raw)?.id).filter(Boolean);
       return viewWith([...new Set(back)], body?.view, filterOf(body?.filter));
     },

@@ -1,7 +1,8 @@
 import { dayKeyLabels, dueProximity, relativeLabel, resolveDate } from '/core/dates.js';
 import { hotkeyFromEvent, hotkeyLabel } from '/core/hotkeys.js';
 import { foldersText, parseFolders } from '/core/rules.js';
-import { BY_KEY, GROUPS, GROUP_KEYS, GROUP_LABELS, REPEAT_KEYS, REVIEW_KEYS, command, find, hintBar, keyList, ranked } from '/commands.js';
+import { BY_KEY, GROUPS, GROUP_KEYS, GROUP_LABELS, REPEAT_KEYS, REVIEW_KEYS, command, deleteQuestion, find, hintBar, keyList, ranked } from '/commands.js';
+import { createDelete } from '/delete.js';
 import { obsidianUrl, parseTaskUrl, slackLink, taskUrl } from '/core/links.js';
 import { quick, tokenAt } from '/core/quick.js';
 import { setPriority, setProject, setTag } from '/core/task.js';
@@ -286,10 +287,19 @@ const COMMENT_ICON = ['comment', 'news'];
 const COMMIT_ICON = ['git-commit', 'news'];
 const octicon = (icon, small) => (icon ? `<svg class="${icon[1]}${small ? ' small' : ''}" viewBox="0 0 16 16" aria-hidden="true"><path d="${OCTICONS[icon[0]]}"/></svg>` : '');
 
+// A link that was never read: no state, only why.
+const UNREAD_ICON = ['eye-closed', 'grey'];
+function unreadHtml(r) {
+  const repo = r.name.slice(0, r.name.indexOf('#'));
+  const words = r.missed === 'absent' ? `${r.name} isn’t there.` : `No account can read ${repo}. Check the token’s access under GitHub in the settings.`;
+  return `<a class="gh state unread" href="${esc(r.url)}" title="${esc(words)}" aria-label="${esc(words)}">${octicon(UNREAD_ICON)}</a>`;
+}
+
 function stateHtml(r, brief) {
+  if (!r.state) return brief ? '' : unreadHtml(r);
   const { comments, url, commits } = r.news ?? {};
   const words = [`${r.name}: ${statusWords(r)}`, comments && `${comments} new ${comments === '1' ? 'comment' : 'comments'}`, commits && 'new commits'].filter(Boolean).join(', ');
-  const since = r.missed && `. Last read ${timeLabel(r.read)}; ${r.missed === 'unreadable' ? 'no account can read it now' : 'it can’t be read right now'}`;
+  const since = r.missed && `. Last read ${timeLabel(r.read)}; ${r.missed === 'unreadable' ? 'no account can read it now' : r.missed === 'absent' ? 'it isn’t there now' : 'it can’t be read right now'}`;
   const icons = octicon(STATE_ICONS[r.type][r.state]) + (brief ? '' : octicon(CHECK_ICONS[r.checks], true) + octicon(REVIEW_ICONS[r.review], true)
     + octicon(r.conflicts && CONFLICT_ICON, true) + octicon(commits && COMMIT_ICON, true) + (comments ? `${octicon(COMMENT_ICON, true)}<span class="n">${comments}</span>` : ''));
   const attrs = `title="${esc(words + (since || ''))}" aria-label="${esc(words + (since || ''))}"`;
@@ -319,9 +329,25 @@ const BUBBLE = '<svg viewBox="0 0 12 10" aria-hidden="true"><path d="M2 0.6h8a1.
 // A task that is back opens where its news is.
 const linkOf = (t) => (t?.news && t.news.kind !== 'done' ? t.news.url : t?.link) ?? (state.prefs.ghLinks ? t?.links[0]?.url : null) ?? null;
 
+// The question before a delete, in the place of the suggestions.
+const deleting = createDelete();
+const deleteKey = () => targets().map((t) => `${t.id}\n${t.raw}`).join('\n') || null;
+const deleteStrip = (sel) => (sel && deleting.asked() ? `<div class="suggest ask" role="alert"><span><b>⌫ again</b>${esc(deleteQuestion(targets()))}</span></div>` : '');
+
+function deleteTasks({ key, repeat = false }) {
+  const items = targets();
+  if (!items.length) return null;
+  // From the menu (⌘K) it always asks.
+  if (key !== 'Backspace') deleting.ask(deleteKey());
+  else if (deleting.press(deleteKey(), repeat) === 'delete') return actOn(items, 'delete');
+  render();
+  return null;
+}
+
 // The suggestions for a task, under it: placed over the next row, so nothing moves when they come.
 function suggestStrip(t, sel) {
   const s = state.suggest;
+  if (deleting.asked()) return deleteStrip(sel);
   if (!sel || state.marked || state.prompt || state.chord || s?.id !== t.id) return '';
   if (!s.items?.length) {
     return s.source === 'off' && s.reason ? `<div class="suggest wait"><span class="lead">suggest</span><span>${esc(s.reason)}</span></div>` : '';
@@ -349,6 +375,7 @@ function sectionTitle(id) {
 
 function renderList() {
   syncSelection();
+  if (deleting.asked() && !deleting.asked(deleteKey())) deleting.cancel();
   const v = state.view;
   const list = rows();
   let html = '';
@@ -416,6 +443,7 @@ function hints() {
     return hintLine(...choose, k('⏎', open && p.pick >= 0 ? 'takes it' : PROMPT_ENTER[p.kind] ?? 'save'), ...(NEW_KEY[p.kind] ? [k('⌘N', NEW_KEY[p.kind])] : []), k('esc', 'cancel'));
   }
   if (p) return hintLine(k('⏎', 'save'), k('esc', 'cancel'));
+  if (deleting.asked()) return hintLine(k('⌫', targets().length > 1 ? `delete ${targets().length} tasks` : 'delete'), k('esc', 'keep'));
   const where = state.marked ? [lead(`${targets().length} tasks`)] : onScreen() ? [lead(SCREENS[state.screen])] : [];
   return hintLine(...where, ...hintBar(commandContext()).map(({ key, label }) => k(key, label)));
 }
@@ -442,7 +470,7 @@ function renderFull() {
       .concat(due).join(' · ');
   }
   renderList();
-  el.list.querySelector('.sel')?.scrollIntoView({ block: 'nearest' });
+  for (const x of ['.sel', '.ask']) el.list.querySelector(x)?.scrollIntoView({ block: 'nearest' });
   renderPrompt();
   el.hints.innerHTML = hints();
   renderSettings();
@@ -535,7 +563,7 @@ async function takeSuggestion(key) {
 
 // Actions
 
-const DONE_TOAST = { done: 'Done', cancel: 'Cancelled', keep: 'Waiting on' };
+const DONE_TOAST = { done: 'Done', cancel: 'Cancelled', delete: 'Deleted', keep: 'Waiting on' };
 
 // Puts the cursor on a row, whichever task is there now, within the section if that still has one.
 function stayAt({ index, section }) {
@@ -572,6 +600,7 @@ async function actOn(items, action, value, { valueFor, stay = null, ...extra } =
     const v = await request('/api/act', { items: list, action, value, ...extra, view: state.screen, filter: filterParams() });
     const picked = v.touched.find((t) => t.id === state.picked?.id);
     if (picked) state.picked = picked;
+    else if (action === 'delete' && items.some((t) => t.id === state.picked?.id)) state.picked = null;
     state.view = v;
     if (stay !== null) stayAt(stay);
     render();
@@ -627,6 +656,8 @@ async function undo() {
     state.view = await request('/api/undo', { view: state.screen, filter: filterParams() });
     const back = state.view.touched.map((t) => t.id).filter((id) => rows().some((r) => r.item.id === id));
     if (back.length) {
+      // These ids are of the new view: nothing to follow from the last one.
+      state.shown = rows().map((r) => r.item);
       state.selId = back[0];
       state.anchorId = back[0];
       state.marked = back.length > 1 ? new Set(back) : null;
@@ -719,6 +750,7 @@ function openPrompt(kind, { label, value = '', placeholder = '', item = null, it
 
 function closePrompt() {
   state.prompt = null;
+  deleting.closed();
   el.prompt.hidden = true;
   el.input.blur();
   render();
@@ -1172,6 +1204,7 @@ const UNTIL_RE = /^([1-9me]|Enter|Escape)$/;
 async function resolveChord(key) {
   const kind = state.chord;
   state.chord = null;
+  deleting.closed();
   if (kind === 'until' || kind === 'wait') {
     if (kind === 'wait') await waitOn();
     const { until } = state;
@@ -1340,11 +1373,15 @@ const BACK = [
   ['commits', 'someone pushes commits'], ['checks', 'the checks finish'], ['conflicts', 'there are conflicts'],
 ];
 // GitHub's pages for a new token, filled in with the least that works.
-const NEW_TOKEN = {
-  readOnly: 'https://github.com/settings/personal-access-tokens/new?name=Trotzdem&description=Reads+the+state+of+pull+requests+and+issues'
-    + '&expires_in=365&pull_requests=read&issues=read&statuses=read',
-  classic: 'https://github.com/settings/tokens/new?description=Trotzdem&scopes=repo',
-};
+const readOnlyToken = (owner) => 'https://github.com/settings/personal-access-tokens/new?name=Trotzdem&description=Reads+the+state+of+pull+requests+and+issues'
+  + `&expires_in=365&pull_requests=read&issues=read&statuses=read${owner ? `&target_name=${encodeURIComponent(owner)}` : ''}`;
+const CLASSIC_TOKEN = 'https://github.com/settings/tokens/new?description=Trotzdem&scopes=repo';
+// So many owners that need a token get a row; the page of each lets one choose another.
+const OWNER_ROWS = 3;
+// The owner the last token page was opened for: the window may close meanwhile.
+let madeFor = null;
+const inWords = (list) => new Intl.ListFormat('en-GB').format(list);
+const few = (list) => (list.length > 5 ? inWords([...list.slice(0, 4), `${list.length - 4} more`]) : inWords(list));
 
 const delayLabel = (s) => (s === 0 ? 'right away' : s < 60 ? `after ${s} s` : `after ${s / 60} min`);
 
@@ -1373,7 +1410,9 @@ function settingRows() {
       for (const a of g.github.accounts) github('account', a.login, { account: a, act: true });
       if (g.github.tokens && native) {
         github('add', 'Add an account', { act: true });
-        github('readOnly', 'Make a token that only reads', { act: true });
+        const owners = g.github.missing.slice(0, OWNER_ROWS);
+        for (const owner of owners) github('readOnly', `Make a token for ${owner}`, { act: true, owner, last: owner === owners.at(-1) });
+        if (!owners.length) github('readOnly', 'Make a token that only reads', { act: true, last: true });
         github('classic', 'Make a classic token', { act: true });
       }
       github('every', 'Check GitHub');
@@ -1418,8 +1457,10 @@ function settingsKey(key) {
   const rows = settingRows();
   const row = rows[s.sel];
   if (key !== 'Backspace') s.removing = null;
-  if (key === 'Escape') state.settings = null;
-  else if (row?.account?.source === 'token' && key === 'Backspace') removeAccount(row.account);
+  if (key === 'Escape') {
+    state.settings = null;
+    deleting.closed();
+  } else if (row?.account?.source === 'token' && key === 'Backspace') removeAccount(row.account);
   else if (row?.kind === 'hotkey' && (key === ' ' || key === 'Enter')) {
     s.recording = row.key;
     native.postMessage({ type: 'recordHotkey', on: true });
@@ -1488,7 +1529,7 @@ function changeSetting(row, step) {
   }
 }
 
-function changeGithub({ key, account, news }, step) {
+function changeGithub({ key, account, news, owner }, step) {
   const { github } = state.settings.gateway.settings;
   if (key === 'github') saveSettings({ github: { enabled: !github.enabled } });
   else if (key === 'back') saveSettings({ github: { back: { [news]: !github.back[news] } } });
@@ -1502,11 +1543,19 @@ function changeGithub({ key, account, news }, step) {
   } else if (key === 'add') {
     // The Mac app takes the token from the clipboard to the gateway; it never comes here.
     state.settings.adding = 'asking GitHub…';
+    state.settings.added = false;
     native.postMessage({ type: 'githubToken' });
   } else if (account) {
     // Where a token is renewed or approved for an organisation; GitHub CLI's needs a sign-in with that organisation.
-    openUrl(account.source === 'cli' && account.sso.length ? `https://github.com/orgs/${account.sso[0]}/sso` : 'https://github.com/settings/tokens');
-  } else if (NEW_TOKEN[key]) openUrl(NEW_TOKEN[key]);
+    openUrl(account.source === 'cli' && account.sso.length ? `https://github.com/orgs/${account.sso[0]}/sso`
+      : `https://github.com/settings/${account.kind === 'fine-grained' ? 'personal-access-tokens' : 'tokens'}`);
+  } else if (key === 'readOnly') {
+    madeFor = owner ?? null;
+    openUrl(readOnlyToken(owner));
+  } else if (key === 'classic') {
+    madeFor = null;
+    openUrl(CLASSIC_TOKEN);
+  }
 }
 
 // The Mac app is back with the login of the account it added, or with what is wrong.
@@ -1515,8 +1564,24 @@ function githubAdded(text, ok) {
   if (!state.settings) return;
   state.settings.adding = null;
   state.settings.addError = ok ? null : text;
+  state.settings.added = ok;
   loadSettings();
   render();
+}
+
+// What the token just added can see, right under "Add an account".
+function addedHtml({ added }) {
+  if (!added) return '';
+  const { login, replaced, links, read, unreadable } = added;
+  const start = replaced ? `This token takes the place of the one ${esc(login)} had here.` : '';
+  if (!links) return start ? `<p class="note">${start}</p>` : '';
+  if (read === null) return `<p class="note">${start} What it can read shows after the next check.</p>`;
+  const theirs = madeFor && unreadable.filter((repo) => repo.toLowerCase().startsWith(`${madeFor.toLowerCase()}/`));
+  if (theirs?.length) {
+    return `<p class="note warn">${start} GitHub accepts it, but it can’t read ${esc(few(theirs))}. Either ${esc(madeFor)} has yet to approve it, or the repository isn’t chosen under Repository access on its page.</p>`;
+  }
+  const all = `${start} It reads ${read} of your ${links} ${links === 1 ? 'link' : 'links'}`;
+  return unreadable.length ? `<p class="note">${all}, not those to ${esc(few(unreadable))}. A token that only reads needs their owner chosen as its own, and perhaps the owner’s approval.</p>` : `<p class="note">${all}.</p>`;
 }
 
 // ⌫ twice, because the token is gone with it.
@@ -1540,10 +1605,10 @@ function accountHtml(a) {
   if (state.settings.removing === a.id) return '<span class="warn">⌫ again removes it and its token</span>';
   const warn = (text) => `<span class="warn">${esc(text)}</span>`;
   const parts = [
-    a.state === 'works' ? esc(a.owners.length ? `works, reads ${a.owners.join(', ')}` : 'works') : ACCOUNT_STATES[a.state] ? warn(ACCOUNT_STATES[a.state]) : 'not needed so far',
+    a.state === 'works' ? (a.owners.length ? esc(`works, reads ${a.owners.join(', ')}`) : state.settings.gateway.github.links ? warn('GitHub accepts it, but it reads none of your links') : 'works') : ACCOUNT_STATES[a.state] ? warn(ACCOUNT_STATES[a.state]) : 'not needed so far',
     a.sso.length && warn(`${a.sso.join(', ')} needs SSO approval`), a.refusedBy.length && warn(`${a.refusedBy.join(', ')} refuses this token`),
   ].filter(Boolean).join(', ');
-  const more = [a.source === 'cli' && 'GitHub CLI', a.expires && `until ${dateTitle(a.expires).replace(/^\w+,? /, '')} ${a.expires.slice(0, 4)}`].filter(Boolean).join(', ');
+  const more = [a.source === 'cli' && 'GitHub CLI', a.kind === 'classic' && 'classic token', a.kind === 'fine-grained' && 'only reads', a.expires && `until ${dateTitle(a.expires).replace(/^\w+,? /, '')} ${a.expires.slice(0, 4)}`].filter(Boolean).join(', ');
   return `${parts}${more ? ` <span class="size">${esc(more)}</span>` : ''}`;
 }
 
@@ -1551,7 +1616,7 @@ function accountHtml(a) {
 function noAccountHtml({ offer, cli, tokens, running }, useCli) {
   if (running && !offer.length) return '<p class="note">Looking for accounts…</p>';
   const add = tokens && native ? 'make a token on GitHub, copy it, then press ⏎ on “Add an account”' : 'add one in the Mac app';
-  const next = offer.length ? `GitHub CLI has ${esc(new Intl.ListFormat('en-GB').format(offer))} on this Mac: turn on “Use the accounts from GitHub CLI” below. Or ${add}.`
+  const next = offer.length ? `GitHub CLI has ${esc(inWords(offer))} on this Mac: turn on “Use the accounts from GitHub CLI” below. Or ${add}.`
     : cli && useCli ? `GitHub CLI is not logged in to any. Run <b>gh auth login</b> in Terminal, or ${add}.` : `Next: ${add}.`;
   return `<p class="note warn">Trotzdem has no GitHub account yet, so it can’t ask for anything. ${next}</p>`;
 }
@@ -1637,8 +1702,20 @@ function renderSettings() {
     if (row.news === BACK.at(-1)[0]) return '<p class="note">It then shows under Today and says why. w sends it back to waiting, until something new. Your own comments and commits don’t count, nor do those of bots.</p>';
     if (row.key === 'cli' && g.github.cliError) return `<p class="note warn">${esc(g.github.cliError)}</p>`;
     if (row.key === 'add' && state.settings.addError) return `<p class="note warn">${esc(state.settings.addError)}</p>`;
+    if (row.key === 'add' && state.settings.added) return addedHtml(g.github);
+    if (row.key === 'readOnly' && row.last) {
+      const { missing, cli } = g.github;
+      const who = missing.length === 1 ? missing[0] : 'The organisation';
+      return `<p class="note">On GitHub’s page, choose “All repositories” or the ones you need under Repository access. ${esc(who)} may have to approve the token; until then it reads only public ones. `
+        + `An owner the page doesn’t offer allows no such token: take a classic one${cli ? ', or GitHub CLI' : ''}.</p>`;
+    }
+    if (row.key === 'check') {
+      const { unreadable, absent } = g.github;
+      const lines = [unreadable.length && `No account can read ${esc(few(unreadable))}.`, absent.length && `${esc(few(absent))} ${absent.length === 1 ? 'isn’t' : 'aren’t'} there.`].filter(Boolean);
+      return lines.length ? `<p class="note warn">${lines.join(' ')}</p>` : '';
+    }
     if (row.key === 'classic') {
-      return '<p class="note">Tokens are kept in this Mac’s keychain. ⏎ on an account opens its page on GitHub, for a new token or an SSO approval; ⌫ removes it. A token that only reads works for one owner, so several organisations need one each, '
+      return '<p class="note">Tokens are kept in this Mac’s keychain. ⏎ on an account opens its page on GitHub, for a new token or an SSO approval; ⌫ removes it. A token that only reads works for one owner, so several need one each, '
         + 'and GitHub may not show it all checks. A classic one covers them all, but could also write. Trotzdem only reads.</p>';
     }
     if (row.kind !== 'reminders' || row.key !== (g?.settings.reminders.enabled && g.reminders.lists ? 'after' : 'enabled')) return '';
@@ -1677,6 +1754,7 @@ const RUN = {
   pinDown: () => movePin(selected(), 'pinDown'),
   done: () => actOn(targets(), 'done'),
   cancel: () => actOn(targets(), 'cancel'),
+  delete: deleteTasks,
   top3: () => toggleAll('top3', (t) => t.top3),
   now: () => actOn(targets(), 'tier', 'now'),
   next: () => actOn(targets(), 'tier', 'next'),
@@ -1746,6 +1824,15 @@ function commandOf(e) {
 document.addEventListener('keydown', async (e) => {
   if (!state.view) return;
   const id = commandOf(e);
+  // Any other key ends the question before a delete, and does its own job; esc does only that.
+  if (deleting.asked() && id !== 'delete') {
+    deleting.cancel();
+    render();
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      return;
+    }
+  }
   if (id === 'commands' && !state.settings?.recording) {
     e.preventDefault();
     toggleCommands();
@@ -1765,6 +1852,8 @@ document.addEventListener('keydown', async (e) => {
   if (state.settings) {
     if (e.metaKey || e.key === 'Shift') return;
     e.preventDefault();
+    // Held down, ⌫ does not answer its own question.
+    if (e.key === 'Backspace' && e.repeat) return;
     settingsKey(e.key);
     return;
   }
@@ -1846,6 +1935,7 @@ function openCommands({ keys = false } = {}) {
 function closeCommands() {
   const { focus } = state.commands;
   state.commands = null;
+  deleting.closed();
   el.commands.hidden = true;
   el.commandInput.blur();
   if (focus === el.input && state.prompt) focus.focus();
@@ -1962,6 +2052,14 @@ el.commands.addEventListener('click', async (e) => {
 
 // Mouse: click selects, double-click works on it
 
+document.addEventListener('mousedown', () => {
+  if (!deleting.asked()) return;
+  deleting.cancel();
+  // The click still finds the row it began on.
+  el.list.querySelector('.suggest.ask')?.remove();
+  el.hints.innerHTML = hints();
+}, true);
+
 el.list.addEventListener('click', (e) => {
   const take = e.target.closest('.suggest [data-key]');
   if (take) {
@@ -2017,6 +2115,7 @@ el.floater.addEventListener('click', () => {
 
 function setMode(mode) {
   if (mode !== 'full' && mode !== 'floater') return;
+  deleting.cancel();
   if (mode === 'floater') {
     state.chord = null;
     stopRecording();

@@ -2,12 +2,15 @@
 // their label. A new title goes back onto the line word by word, so tags stay where they are and
 // links keep their target; a link goes only when all of its label does.
 import { escapeLabel } from './links.js';
+import { githubPage, ownReference } from './mentions.js';
 import { parseTaskLine, setText, TAG_CHARS } from './task.js';
 
 const SEGMENT_RE = new RegExp(
-  `\\[\\[([^\\]|]+)(?:\\|([^\\]]+))?\\]\\]|\\[((?:\\\\.|[^\\]\\\\])+)\\]\\(([^)]*)\\)|(?<=^|\\s)#${TAG_CHARS}+`,
+  `\\[\\[([^\\]|]+)(?:\\|([^\\]]+))?\\]\\]|(?<!\\\\)\\[((?:\\\\.|[^\\]\\\\])+)\\]\\(([^)]*)\\)|(?<=^|\\s)#${TAG_CHARS}+`,
   'g',
 );
+// In a line, an escaped bracket or # is one word too; the title has it without the backslash.
+const RAW_RE = /\\[[\]#]|\s+|[\p{L}\p{N}_]+|[^\s\p{L}\p{N}_]/gu;
 const TOKEN_RE = /\s+|[\p{L}\p{N}_]+|[^\s\p{L}\p{N}_]/gu;
 const isSpace = (s) => /^\s/.test(s);
 
@@ -26,14 +29,14 @@ function model(core) {
   for (const m of core.matchAll(SEGMENT_RE)) {
     if (m.index > at) text(core.slice(at, m.index));
     if (m[1] !== undefined) segs.push({ kind: 'wiki', raw: m[0], target: m[1], content: m[2] ?? m[1] });
-    else if (m[3] !== undefined) segs.push({ kind: 'link', raw: m[0], url: m[4], content: m[3].replace(/\\([[\]#])/g, '$1') });
+    else if (m[3] !== undefined) segs.push({ kind: 'link', raw: m[0], url: m[4], label: m[3], content: m[3].replace(/\\([[\]#])/g, '$1') });
     else segs.push({ kind: 'tag', raw: m[0] });
     at = m.index + m[0].length;
   }
   if (at < core.length) text(core.slice(at));
   const words = [];
   for (const seg of segs) {
-    seg.tokens = (seg.content?.match(TOKEN_RE) ?? []).map((t) => ({ seg, text: t, del: false, before: '', after: '' }));
+    seg.tokens = (seg.content?.match(seg.kind === 'text' ? RAW_RE : TOKEN_RE) ?? []).map((t) => ({ seg, raw: t, text: t.length === 2 && t[0] === '\\' ? t[1] : t, del: false, before: '', after: '' }));
     for (const tok of seg.tokens) {
       const last = words.at(-1);
       if (isSpace(tok.text) && last?.space) last.toks.push(tok);
@@ -69,12 +72,19 @@ function diff(a, b) {
   return steps;
 }
 
+// Of a title that names the pull request it links to, only the reference stays the link.
+function renderLink(seg, label) {
+  const page = githubPage(seg.url);
+  const [from, to] = (page && ownReference(label, page)) ?? [0, label.length];
+  return `${label.slice(0, from)}[${label.slice(from, to)}](${seg.url})${label.slice(to)}`;
+}
+
 function render(seg) {
-  const content = seg.tokens.map((t) => t.before + (t.del ? '' : t.text) + t.after).join('');
+  const content = seg.tokens.map((t) => t.before + (t.del ? '' : t.raw) + t.after).join('');
   if (seg.kind === 'text') return content;
-  if (content === seg.content) return seg.raw;
   if (!content.trim()) return '';
-  if (seg.kind === 'link') return `[${escapeLabel(content)}](${seg.url})`;
+  if (seg.kind === 'link') return renderLink(seg, content === seg.content ? seg.label : escapeLabel(content));
+  if (content === seg.content) return seg.raw;
   return content === seg.target ? `[[${seg.target}]]` : `[[${seg.target}|${content}]]`;
 }
 

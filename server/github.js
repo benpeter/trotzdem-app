@@ -89,12 +89,15 @@ export function createGithub({ api = GITHUB, tasks, repos, settings, save, state
   const refsOf = (t) => githubRefs(t, repos());
   // What is known of each account since the start: { state, sso, refusedBy, expires, fails, until, limited }.
   const known = new Map();
-  // Why a reference could not be read the last time it was asked for: unreachable or unreadable.
+  // Why a reference could not be read the last time it was asked for: unreachable, unreadable (by any account), or absent
+  // from a repository that can be read.
   const missed = new Map();
   let logins = { at: -Infinity, list: [], error: null };
   let tried = -Infinity;
   let running = null;
   let said = null;
+  // What the token added last can see of the links.
+  let added = null;
   // The logins the accounts say they are, on top of their names here.
   const own = [];
 
@@ -181,7 +184,7 @@ export function createGithub({ api = GITHUB, tasks, repos, settings, save, state
       }
       const error = errors.find((e) => e.path?.[0] === r && (e.path.length < 2 || e.path[1] === n));
       notRead.set(key, error?.extensions?.saml_failure || /\bSAML\b/.test(error?.message ?? '') ? 'sso'
-        : error?.type === 'NOT_FOUND' ? 'unreadable' : error?.type === 'FORBIDDEN' ? 'refused' : 'unreachable');
+        : error?.type === 'NOT_FOUND' ? (data[r] ? 'absent' : 'unreadable') : error?.type === 'FORBIDDEN' ? 'refused' : 'unreachable');
     }
     return { notRead, expires, until };
   }
@@ -233,7 +236,7 @@ export function createGithub({ api = GITHUB, tasks, repos, settings, save, state
           for (const [key, reason] of r.notRead) {
             why.set(key, [...(why.get(key) ?? []), reason]);
             if (reason === 'sso' || reason === 'refused') notes.set(`${a.id} ${key}`, { k, key, reason });
-            if (reason !== 'unreachable' && state.repos[repoOf(key)] === a.id) delete state.repos[repoOf(key)];
+            if (!['unreachable', 'absent'].includes(reason) && state.repos[repoOf(key)] === a.id) delete state.repos[repoOf(key)];
           }
           Object.assign(k, { state: 'works', fails: 0, until: r.until, limited: r.until > 0, expires: r.expires?.slice(0, 10) ?? null, sso: [], refusedBy: [] });
         }
@@ -262,7 +265,7 @@ export function createGithub({ api = GITHUB, tasks, repos, settings, save, state
     for (const key of left) {
       const reasons = why.get(key) ?? [];
       const by = state.repos[repoOf(key)];
-      missed.set(key, !reasons.length || reasons.includes('unreachable') || down.has(by) ? 'unreachable' : 'unreadable');
+      missed.set(key, reasons.includes('absent') ? 'absent' : !reasons.length || reasons.includes('unreachable') || down.has(by) ? 'unreachable' : 'unreadable');
     }
     for (const { k, key, reason } of notes.values()) {
       const owners = reason === 'sso' ? k.sso : k.refusedBy;
@@ -340,6 +343,26 @@ export function createGithub({ api = GITHUB, tasks, repos, settings, save, state
     return options?.all ? running.then(() => check(options)) : running;
   }
 
+  // The references of the open tasks: key -> their name as the notes have it.
+  const named = () => new Map(tasks().flatMap((t) => refsOf(t).map((r) => [r.key, r.name])));
+  const reposOf = (keys, names) => [...new Set([...keys].map((key) => repoOf(names.get(key))))].sort();
+
+  // What a token can read of them, asked once: { read, not }, or { state } when it can't be asked.
+  async function probe(token, keys) {
+    const found = new Map();
+    const not = [];
+    try {
+      for (let i = 0; i < keys.length; i += BATCH) {
+        const { notRead } = await read({ id: null }, token, keys.slice(i, i + BATCH), found);
+        for (const [key, reason] of notRead) if (reason !== 'absent') not.push(key);
+      }
+    } catch (e) {
+      if (!e.state) throw e;
+      return { state: e.state };
+    }
+    return { read: new Set(found.keys()), not };
+  }
+
   const on = () => settings().enabled;
   const account = (id) => settings().accounts.find((a) => a.id === id);
 
@@ -362,7 +385,9 @@ export function createGithub({ api = GITHUB, tasks, repos, settings, save, state
     refs(t) {
       if (!on()) return [];
       const news = newsFor(t);
-      return refsOf(t).filter((r) => state.refs[r.key]).map((r) => {
+      const shown = (r) => state.refs[r.key] || ['unreadable', 'absent'].includes(missed.get(r.key));
+      return refsOf(t).filter(shown).map((r) => {
+        if (!state.refs[r.key]) return { ...r, state: null, missed: missed.get(r.key), news: null };
         const { type, state: is, checks, review, approvals = null, conflicts, read } = state.refs[r.key];
         const comments = news.find((x) => x.key === r.key && x.kind === 'comments');
         const commits = news.some((x) => x.key === r.key && x.kind === 'commits');
@@ -415,23 +440,44 @@ export function createGithub({ api = GITHUB, tasks, repos, settings, save, state
       } catch (e) {
         throw new RangeError(e.state === 'refused' ? 'GitHub does not accept this token.' : e.state === 'limited' ? 'GitHub asks to wait. Try again in a few minutes.' : 'GitHub can’t be reached.');
       }
-      const same = settings().accounts.filter((a) => a.login === login);
-      let id = same.find((a) => about(a.id).state === 'refused')?.id;
+      const kind = secret.startsWith('github_pat_') ? 'fine-grained' : 'classic';
+      const names = named();
+      const keys = [...names.keys()];
+      const mine = await probe(secret, keys);
+      // The tokens of this login that read nothing the new one doesn't. One that can't be asked now stays.
+      const over = [];
+      let id;
       try {
-        for (const a of same) if (await keychain.get(a.id) === secret) id = a.id;
-        id ??= randomUUID();
+        for (const a of settings().accounts.filter((x) => x.login === login)) {
+          const old = await keychain.get(a.id);
+          if (old === secret) {
+            id = a.id;
+            continue;
+          }
+          const theirs = old ? await probe(old, keys) : { state: 'refused' };
+          if (theirs.state === 'refused' || (keys.length ? theirs.read && mine.read && [...theirs.read].every((key) => mine.read.has(key)) : kind === 'classic')) over.push(a.id);
+        }
+        id ??= over[0] ?? randomUUID();
         await keychain.set(id, secret);
+        for (const other of over.filter((x) => x !== id)) await keychain.remove(other);
       } catch (e) {
         throw new RangeError(`The token could not be kept: ${e.message}`);
       }
+      const gone = over.filter((x) => x !== id);
+      for (const x of over) known.delete(x);
       known.delete(id);
-      if (!account(id)) await save({ accounts: [...settings().accounts, { id, login }] });
+      for (const [repo, by] of Object.entries(state.repos)) if (gone.includes(by)) delete state.repos[repo];
+      const entry = { id, login, kind };
+      const rest = settings().accounts.filter((a) => !gone.includes(a.id));
+      await save({ accounts: rest.some((a) => a.id === id) ? rest.map((a) => (a.id === id ? entry : a)) : [...rest, entry] });
+      added = { login, replaced: over.length > 0, links: keys.length, read: mine.read?.size ?? null, unreadable: reposOf(mine.not ?? [], names) };
       check({ all: true });
       return { id, login };
     },
     async remove(id) {
       if (!account(id)) throw new RangeError('there is no such account');
       await keychain?.remove(id);
+      added = null;
       await save({ accounts: settings().accounts.filter((a) => a.id !== id) });
       for (const [repo, by] of Object.entries(state.repos)) if (by === id) delete state.repos[repo];
       known.delete(id);
@@ -441,9 +487,17 @@ export function createGithub({ api = GITHUB, tasks, repos, settings, save, state
     // For the settings.
     async info() {
       const base = { tokens: Boolean(keychain), cli: Boolean(cli) };
-      if (!on()) return { ...base, offer: [], accounts: [], links: 0, read: 0, checked: null, running: false };
-      const wanted = new Set(tasks().flatMap((t) => refsOf(t).map((r) => r.key)));
+      if (!on()) return { ...base, offer: [], accounts: [], links: 0, read: 0, unreadable: [], absent: [], missing: [], added: null, checked: null, running: false };
+      const names = named();
+      const wanted = new Set(names.keys());
       const list = await accounts();
+      const why = (reason) => [...wanted].filter((key) => missed.get(key) === reason);
+      // The owners that need a token, the one with the most links first; without an account that is all of them.
+      const links = new Map();
+      for (const key of list.length ? why('unreadable') : wanted) {
+        const owner = ownerOf(names.get(key));
+        links.set(owner, (links.get(owner) ?? 0) + 1);
+      }
       return {
         ...base,
         // Accounts of GitHub CLI that are there and not used.
@@ -456,6 +510,10 @@ export function createGithub({ api = GITHUB, tasks, repos, settings, save, state
         }),
         links: wanted.size,
         read: [...wanted].filter((key) => state.refs[key] && !missed.has(key)).length,
+        unreadable: reposOf(why('unreadable'), names),
+        absent: why('absent').map((key) => names.get(key)).sort(),
+        missing: [...links].sort((a, b) => b[1] - a[1]).map(([owner]) => owner),
+        added,
         checked: state.checked,
         running: Boolean(running),
       };

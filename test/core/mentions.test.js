@@ -21,7 +21,8 @@ test('the repositories the notes name: from addresses on GitHub and org/repo#123
 });
 
 test('the title of a link to a pull request or issue is the link, to where it goes; so are addresses and org/repo#123', () => {
-  assert.deepEqual(links(`Ask Leo about ${PR(12, 'the \\[new\\] header, \\#12')} #wf`), [['the [new] header, #12', 'acme/web/pull/12']]);
+  assert.deepEqual(links(`Ask Leo about ${PR(12, 'the \\[new\\] header, \\#12')} #wf`), [['#12', 'acme/web/pull/12']]);
+  assert.equal(githubText(task(`Ask Leo about ${PR(12, 'the \\[new\\] header, \\#12')} #wf`), repos).text, 'Ask Leo about the [new] header, #12');
   assert.deepEqual(links('[Header](https://github.com/acme/web/pull/12/files#r3) and https://github.com/acme/web/issues/3#issuecomment-1.'), [
     ['Header', 'acme/web/pull/12/files#r3'], ['https://github.com/acme/web/issues/3#issuecomment-1', 'acme/web/issues/3#issuecomment-1'],
   ]);
@@ -29,6 +30,41 @@ test('the title of a link to a pull request or issue is the link, to where it go
   assert.deepEqual(links('chase leo on (acme/web-app#1073), x'), [['acme/web-app#1073', 'acme/web-app/issues/1073']]);
   assert.deepEqual(links(PR(12, 'Header, after acme/api#5 lands')), [['Header, after ', 'acme/web/pull/12'], ['acme/api#5', 'acme/api/issues/5'], [' lands', 'acme/web/pull/12']]);
   assert.deepEqual(links('[plan](https://example.com) and [repo](https://github.com/acme/web) and [[acme/web#4|note]]'), []);
+});
+
+test('of a title that names its own reference only that is the link, with the symbol in front of it', () => {
+  for (const [title, shown] of [
+    ['Fix the header acme/web#12', 'acme/web#12'], ['acme/web#12: fix the header', 'acme/web#12'], ['Fix (Acme/Web#12) soon', 'Acme/Web#12'], ['Fix the header web#12', 'web#12'],
+    ['Fix the header acme/web PR \\#12', 'acme/web PR #12'], ['Fix the header (PR \\#12)', 'PR #12'], ['Fix the header PR 12', 'PR 12'], ['Fix it \\#12', '#12'],
+    ['\\[one\\] fix by Someone · Pull Request \\#12 · acme/web', 'Pull Request #12 · acme/web'], ['acme/web#12', 'acme/web#12'],
+    ['Fix the header', 'Fix the header'], ['Fix 12 headers', 'Fix 12 headers'], ['Fix acme/web#123', null], ['Fix 3.12', 'Fix 3.12'],
+  ]) {
+    const g = githubText(task(PR(12, title)), repos);
+    const own = g.links.filter((l) => l.url.endsWith('/pull/12')).map((l) => g.text.slice(l.at, l.end));
+    if (shown) assert.deepEqual(own, [shown], title);
+    assert.equal(g.text, title.replace(/\\/g, ''), title);
+    assert.equal(g.refs.find((r) => r.key === 'acme/web#12').at, g.links.find((l) => l.url.endsWith('/pull/12')).at, title);
+  }
+  // The link's own address, also where it says more.
+  assert.deepEqual(links('Fix it [acme/web#12](https://github.com/acme/web/pull/12/files)'), [['acme/web#12', 'acme/web/pull/12/files']]);
+});
+
+test('escaped brackets and # show without the backslash, and take no link with them', () => {
+  for (const [line, text, found] of [
+    ['\\[a\\] Fix \\#7 [acme/web#12](https://github.com/acme/web/pull/12)', '[a] Fix #7 acme/web#12', ['acme/web#12']],
+    ['[a] Fix [acme/web#12](https://github.com/acme/web/pull/12) after \\#12', '[a] Fix acme/web#12 after #12', ['acme/web#12', '#12']],
+    ['Buy \\#7 \\[big\\]', 'Buy #7 [big]', []],
+  ]) {
+    const g = githubText(task(line), repos);
+    assert.deepEqual([g.text, g.links.map((l) => g.text.slice(l.at, l.end))], [text, found], line);
+    assert.equal(displayText(task(line)), text);
+  }
+});
+
+test('a discussion is a link, but nothing GitHub is asked about', () => {
+  const line = 'Answer Leo [acme/web#12](https://github.com/acme/web/discussions/12)';
+  assert.deepEqual([links(line), refs(line)], [[['acme/web#12', 'acme/web/discussions/12']], []]);
+  assert.deepEqual(refs('https://github.com/acme/web/discussions/12'), []);
 });
 
 test('a repository without its owner: linked when the notes know one owner, with a symbol of its own', () => {

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { BY_KEY, COMMANDS, HELP, choicesFor, commandsFor, find, hintBar, keyList, match, ranked } from '../../web/commands.js';
+import { BY_KEY, COMMANDS, HELP, choicesFor, commandsFor, deleteQuestion, find, hintBar, keyList, match, ranked } from '../../web/commands.js';
 
 const task = (x) => ({ id: 'a:1', text: 'Buy bread', labels: [], tags: [], tier: 'now', overdue: false, top3: false, pinned: false, wf: false, active: false, news: null, ...x });
 // What the page tells of itself, for one selected task.
@@ -38,6 +38,29 @@ test('the page runs each command, and takes no key that is not in the table', ()
   const swift = readFileSync(new URL('../../mac/main.swift', import.meta.url), 'utf8');
   const handled = swift.match(/func command\(_ name: String\) \{(.*?)\n {4}\}/s)[1];
   for (const c of COMMANDS.filter((x) => x.native)) assert.match(handled, new RegExp(`"${c.id}"`), c.id);
+});
+
+test('delete is next to cancel, and both say what becomes of the line', () => {
+  const all = commandsFor(ctx()).map((r) => r.id);
+  assert.equal(all.indexOf('delete'), all.indexOf('cancel') + 1);
+  assert.equal(BY_KEY.get('Backspace'), 'delete');
+  assert.equal(found('delete')[0], 'Delete the task…');
+  assert.equal(found('delete', { items: [task(), task({ id: 'a:2' })] })[0], 'Delete the tasks…');
+  assert.ok(!ids({ items: [] }).includes('delete'));
+  const text = (id) => HELP.find((r) => r.id === id).text;
+  assert.equal(text('cancel'), 'cancel: the line stays in the note, marked as cancelled');
+  assert.equal(text('delete'), 'delete: the line goes from the note. It asks first, ⌫ again does it');
+});
+
+test('what the question before a delete says', () => {
+  const ask = (...items) => deleteQuestion(items.map((x) => task(x)));
+  assert.equal(ask({}), 'deletes this task');
+  assert.equal(ask({ where: 'page 4' }), 'deletes this task and where you stopped');
+  assert.equal(ask({ recurring: true }), 'deletes this task, also its repeats');
+  assert.equal(ask({ under: 1 }), 'deletes this task; the line under it stays, one level up');
+  assert.equal(ask({ where: 'page 4', recurring: true, under: 3 }), 'deletes this task and where you stopped, also its repeats; the 3 lines under it stay, one level up');
+  assert.equal(ask({}, {}, {}), 'deletes 3 tasks');
+  assert.equal(ask({ recurring: true, under: 2 }, { recurring: true, under: 1, where: 'x' }), 'deletes 2 tasks and where you stopped, also the repeats of 2; the 3 lines under them stay, one level up');
 });
 
 test('only what makes sense now: undo, a link, pausing, one task or several, none', () => {

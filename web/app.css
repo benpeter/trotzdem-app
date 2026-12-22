@@ -162,6 +162,8 @@ html[data-mode="full"] #floater, html[data-mode="floater"] #full { display: none
 .suggest .lead { color: var(--muted); font-size: 10.5px; letter-spacing: 0.05em; text-transform: uppercase; }
 .suggest b { margin-right: 4px; color: var(--accent); font-weight: 600; }
 .suggest [data-key] { cursor: pointer; }
+.suggest.ask { max-width: calc(100% - 36px); white-space: normal; animation: none; }
+.suggest.ask, .suggest.ask b { color: var(--late); }
 @keyframes suggest-in { from { opacity: 0; transform: translateY(-2px); } }
 @media (prefers-reduced-motion: reduce) { .suggest { animation: none; } }
 

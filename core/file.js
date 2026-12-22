@@ -2,7 +2,7 @@
 // area its folder stands for (folders, core/rules.js), and where you stopped (core/where.js).
 import { areaFromPath } from './rules.js';
 import { parseTaskLine } from './task.js';
-import { columns, listItem, parseWhere } from './where.js';
+import { columns, listItem, nested, parseWhere } from './where.js';
 
 const FENCE_RE = /^ {0,3}(`{3,}|~{3,})/;
 // Obsidian only flags a list item as a task when text follows the checkbox (unlike the plugin regex).
@@ -58,5 +58,7 @@ export function parseFile(path, text, folders = {}) {
     if (where) parent.where = { line: i, raw: line, text: where.text };
     above.push({ width, task: t || null });
   }
+  // The lines under a task, without where you stopped.
+  for (const t of tasks) t.under = lines.slice(t.line + 1, t.line + 1 + nested(lines, t.line)).filter((l) => l.trim()).length - (t.where ? 1 : 0);
   return { path, doNotTrackTasks, tasks };
 }

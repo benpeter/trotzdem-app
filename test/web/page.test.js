@@ -42,3 +42,51 @@ test('every switch in the settings shows a box, ticked or empty, and says so to 
   assert.match(css, /\.settings \.box \{[^}]*border: 1\.5px solid/);
   assert.match(css, /\[aria-checked=true\] \.box \{ border-color: var\(--accent\); background: var\(--accent\); \}/);
 });
+
+test('⌫ deletes only when it was asked for the same tasks, by a new press, and not right after something closed', async () => {
+  const { createDelete } = await import('../../web/delete.js');
+  let time = 10_000;
+  const d = createDelete(() => time);
+  const press = (key, repeat = false) => d.press(key, repeat);
+  assert.equal(press('a'), 'ask');
+  assert.equal(d.asked('a'), true);
+  assert.equal(press('a', true), null, 'held down');
+  assert.equal(press('a'), 'delete');
+  assert.equal(d.asked('a'), false);
+  // Another task, or another line of it, is a new question.
+  assert.equal(press('a'), 'ask');
+  assert.equal(press('b'), 'ask');
+  d.cancel();
+  assert.equal(press('b'), 'ask');
+  d.cancel();
+  // A prompt or a second step closed a moment before: presses that go on are not meant for the task.
+  d.closed();
+  time += 200;
+  assert.equal(press('a'), null);
+  time += 600;
+  assert.equal(press('a', true), null);
+  time += 600;
+  assert.equal(press('a'), null);
+  time += 800;
+  assert.equal(press('a'), 'ask');
+  // From the menu it asks at once, and ⌫ then confirms.
+  d.cancel();
+  d.closed();
+  d.ask('a');
+  assert.equal(press('a'), 'delete');
+});
+
+test('every key but ⌫, a click and a change of the view end the question', () => {
+  const js = readFileSync(new URL('../../web/app.js', import.meta.url), 'utf8');
+  assert.match(js, /if \(deleting\.asked\(\) && id !== 'delete'\) \{\n {4}deleting\.cancel\(\);/);
+  assert.match(js, /if \(deleting\.asked\(\) && !deleting\.asked\(deleteKey\(\)\)\) deleting\.cancel\(\);/);
+});
+
+test('a token is made for the owner that needs it, and the page says what GitHub can not fill in', () => {
+  const js = readFileSync(new URL('../../web/app.js', import.meta.url), 'utf8');
+  assert.match(js, /const readOnlyToken = \(owner\) => .*personal-access-tokens\/new\?name=Trotzdem/);
+  assert.match(js, /&target_name=\$\{encodeURIComponent\(owner\)\}/);
+  assert.match(js, /`Make a token for \$\{owner\}`/);
+  assert.match(js, /choose “All repositories” or the ones you need under Repository access/);
+  assert.match(js, /No account can read \$\{repo\}\. Check the token’s access under GitHub in the settings\./);
+});

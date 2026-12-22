@@ -65,6 +65,21 @@ test('links keep their target: around them, in their label, or a mail task whose
   );
 });
 
+test('editing a title that names its own pull request leaves only the reference as the link', () => {
+  const at = 'https://github.com/acme/web-app/pull/944/files';
+  const page = `- [ ] [\\[one\\] fix by Someone · Pull Request \\#944 · acme/web-app](${at}) #now ➕ 2026-12-17`;
+  assert.equal(taskTitle(page), '[one] fix by Someone · Pull Request #944 · acme/web-app');
+  assert.equal(setTitle(page, '[one] fix acme/web-app#944'), `- [ ] \\[one\\] fix [acme/web-app#944](${at}) #now ➕ 2026-12-17`);
+  assert.equal(setTitle(page, 'acme/web-app#944 fix, then \\#5'), `- [ ] [acme/web-app#944](${at}) fix, then \\#5 #now ➕ 2026-12-17`);
+  assert.equal(setTitle(page, '[one] fix'), `- [ ] [\\[one\\] fix](${at}) #now ➕ 2026-12-17`);
+  assert.equal(setTitle(page, taskTitle(page)), page);
+  // From there on it stays that way.
+  const after = `- [ ] \\[one\\] fix \\#5 [acme/web-app#944](${at}) #now`;
+  assert.equal(taskTitle(after), '[one] fix #5 acme/web-app#944');
+  assert.equal(setTitle(after, '[one] fix #5 again acme/web-app#944'), `- [ ] \\[one\\] fix \\#5 again [acme/web-app#944](${at}) #now`);
+  assert.equal(setTitle(after, '[one] fix #5'), '- [ ] \\[one\\] fix \\#5 #now');
+});
+
 test('the whole line after the checkbox can be read and replaced', () => {
   const line = '  - [ ] Call Anna #now 📅 2026-12-18 ^tro-1';
   assert.equal(taskBody(line), 'Call Anna #now 📅 2026-12-18 ^tro-1');

@@ -51,7 +51,8 @@ it.
 notification says so. The first time, macOS asks whether Trotzdem may control Mail. In Slack (not in the
 App Store edition) it does the same for the message you point at or the thread you have open, with a title a small model writes
 (below); the first time, macOS asks to allow Trotzdem under Accessibility. In Chrome or Safari it takes
-the page in the front tab: its title, linking to it. The first time, macOS asks whether Trotzdem may
+the page in the front tab: its title, linking to it. A pull request, an issue or a discussion on GitHub becomes its
+title and the reference as the link: "Faster product images acme/web-shop#12". The first time, macOS asks whether Trotzdem may
 control the browser.
 
 The Window menu has what other Mac apps have there. `⌘M` (or `⌘W`) minimizes the full view to the
@@ -103,7 +104,8 @@ and `?` for every key (both below). After a key that asks for a second one, it s
 | `.` | pause, so nothing is active; asks where you stopped |
 | `p` | pin on or off; pinned tasks sit above the top 3 |
 | `⇧O` `⇧P` | move a pinned task up or down |
-| `x` / `-` | done / cancel (`⌘Z` undoes) |
+| `x` / `-` | done / cancel: the line stays in the note, ticked or marked as cancelled (`⌘Z` undoes) |
+| `⌫` | delete: the line goes from the note, with where you stopped. It asks first, and `⌫` again does it; any other key keeps the task. Other lines under it stay, one level up; a repeating task goes without a next one (`⌘Z` brings it all back) |
 | `t` | top 3 on or off |
 | `1` `2` `3` | tier `#now`, `#next`, `#later` |
 | `d` then `t` `1`–`9` `w` `m` `e` `⌫` | due today, in n days (`1` is tomorrow; the hints name the days for `1`–`4`), next Monday, the 1st of next month, type a date, clear |
@@ -231,7 +233,7 @@ Pull requests and issues on GitHub are links in a task's text; a click opens the
 
 | In the task | A link when |
 |---|---|
-| `[Faster product images](https://github.com/acme/web-shop/pull/12)`, a plain address, `acme/web-shop#12` | always |
+| `[Faster product images](https://github.com/acme/web-shop/pull/12)`, a plain address, `acme/web-shop#12` | always; when the title itself names the reference, only that part is the link |
 | `web-shop#12`, `web-shop PR 12` | your notes name that repository in full somewhere, for one owner only |
 | `acme/web-shop PR #12` | your notes name a repository of `acme` in full somewhere |
 | `#12`, `PR 12`, `issue 12` | the task also names one pull request or issue with that number in full or by its repository |
@@ -239,7 +241,8 @@ Pull requests and issues on GitHub are links in a task's text; a click opens the
 | `12` or `2026`, as in "mark 12 ready" or "12's branch" | the same, and the words around it speak of a pull request |
 
 Everything else stays text, also a mention Trotzdem can't be sure of. A `#12` stays a tag as well, and the notes
-don't change. `⌘,` opens the settings, where the links can be turned off.
+don't change. Editing a title (`e`) that names its own pull request makes the reference the link and the rest plain text.
+A discussion is a link without a state. `⌘,` opens the settings, where the links can be turned off.
 
 ## Search
 
@@ -264,8 +267,8 @@ long as no other task has the same block id. A link to a task that is done says 
 A task that links to a mail shows an envelope in front of its labels, one that links to Slack a
 speech bubble; a click on it, or `l`, opens the mail in Mail or the message in Slack. Without either,
 `l` opens the task's first web link, or else its first pull request or issue. `⌥⌘]` makes such tasks
-(above). For a mail the link text is the subject, and for a page its title, with brackets and `#12`
-kept as text rather than tags.
+(above). For a mail the link text is the subject, and for a page its title (on GitHub the reference, behind the title),
+with brackets and `#12` kept as text rather than tags.
 
 Slack's app opens a message only from its own `slack://` links, which name the workspace by its id;
 a link like `https://sample-team.slack.com/archives/…` doesn't. Trotzdem learns the ids from Slack's window.
@@ -384,7 +387,7 @@ date; the rest brings it back on the day. Trotzdem never finishes it for you and
 Trotzdem asks GitHub every minute, 5 minutes (the default), 15 minutes or hour, or only when it opens, and
 when you open the full window, at most once a minute. "Check now" asks at once. When GitHub can't be
 reached, the last known state stays, and the tooltip says from when it is. Merged and closed ones are asked for once
-an hour.
+an hour. A link no account can read has a crossed-out eye in front of it; the settings name its repository.
 
 It needs an account: without one it can't ask, and the settings and the top of the list say so. It takes as many as
 you have; for each repository it finds the one that can read it:
@@ -395,10 +398,16 @@ you have; for each repository it finds the one that can read it:
 
 | token | rights | reads |
 |---|---|---|
-| fine-grained | read-only for Pull requests, Issues and Commit statuses | the repositories of one owner, and public ones; GitHub may leave out the checks, and how many approvals a branch asks for |
+| fine-grained | read-only for Pull requests, Issues and Commit statuses | the repositories you choose of one owner, and public ones; GitHub may leave out the checks, and how many approvals a branch asks for |
 | classic | `repo` | all your repositories, in every organisation that allows such tokens; it could also write |
 
-The settings open GitHub's page for either, filled in. An organisation with single sign-on has to approve a classic
+The settings open GitHub's page for either, filled in. For a token that only reads they offer one for each owner in
+your tasks that no account can read yet, with that owner chosen. Two things GitHub leaves to you: under "Repository
+access" choose "All repositories" or the ones you need, and the organisation may have to approve the token; until then
+it reads only public repositories. An organisation that doesn't allow such tokens isn't offered as the owner on
+GitHub's page; a classic token or GitHub CLI may still work there. Right after you add a token, the settings say how
+many of your links it reads and which repositories it can't. A new token takes the place of an older one of the same
+login that reads nothing more; tokens for different owners stay side by side. An organisation with single sign-on has to approve a classic
 token first; the settings say when. Tokens are kept in this Mac's keychain, and `⌫` on an account removes its token.
 
 ## Shortcuts and Spotlight
@@ -493,7 +502,7 @@ emoji fields.
   cache in a running Obsidian (`--all` compares every task).
 - Pins are a note in the vault, `_org/tro-pins.md`: one block link per pinned task, in pin order,
   like `- [[Areas/Home/Tasks#^tro-1a2b3c]]`. Pinning adds a block id (`^tro-…`) to the task line
-  if it has none; unpinning removes ids the app added and keeps your own. Done and cancel unpin.
+  if it has none; unpinning removes ids the app added and keeps your own. Done, cancel and delete unpin.
   The note has `doNotTrackTasks: true`, so Tasks ignores it, and you can reorder or edit it by hand.
 - Top 3 follows the daily ceremony: a task without a due date gets today, and one without a tier
   gets `#now`.

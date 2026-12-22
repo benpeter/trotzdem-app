@@ -85,9 +85,9 @@ test('areas map folders to area names; setting them replaces the whole map', asy
 test('GitHub is off by default; how often, GitHub CLI and the accounts can be set, never a token', async () => {
   const file = join(await mkdtemp(join(tmpdir(), 'tro-settings-')), 'settings.json');
   const s = await openSettings(file);
-  await s.set({ github: { enabled: true, every: 15, accounts: [{ id: 'a1', login: 'priya' }] } });
+  await s.set({ github: { enabled: true, every: 15, accounts: [{ id: 'a1', login: 'priya', kind: 'classic' }] } });
   await s.set({ github: { cli: true, back: { checks: true, done: false } } });
-  assert.deepEqual((await openSettings(file)).get().github, { enabled: true, every: 15, cli: true, accounts: [{ id: 'a1', login: 'priya' }], back: { done: false, approved: true, changes: true, comments: true, commits: false, checks: true, conflicts: false } });
+  assert.deepEqual((await openSettings(file)).get().github, { enabled: true, every: 15, cli: true, accounts: [{ id: 'a1', login: 'priya', kind: 'classic' }], back: { done: false, approved: true, changes: true, comments: true, commits: false, checks: true, conflicts: false } });
   await assert.rejects(s.set({ github: { every: 2 } }), /github.every/);
   await assert.rejects(s.set({ github: { enabled: 'yes' } }), /true or false/);
   await assert.rejects(s.set({ github: { back: { likes: true } } }), /likes/);
