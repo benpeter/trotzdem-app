@@ -184,9 +184,10 @@ Pull requests and issues on GitHub are links in a task's text; a click opens the
 |---|---|
 | `[Faster product images](https://github.com/acme/web-shop/pull/12)`, a plain address, `acme/web-shop#12` | always |
 | `web-shop#12`, `web-shop PR 12` | your notes name that repository in full somewhere, for one owner only |
-| `acme/web-shop PR #12` | your notes name the repository in full, or another one of `acme` |
+| `acme/web-shop PR #12` | your notes name a repository of `acme` in full somewhere |
 | `#12`, `PR 12`, `issue 12` | the task also names one pull request or issue with that number in full or by its repository |
-| `12`, as in "mark 12 ready" or "12's branch" | the same, and the words around it speak of a pull request |
+| `1154` | the same, unless it counts, dates or names something else ("1154 lines", "invoice 1154") |
+| `12` or `2026`, as in "mark 12 ready" or "12's branch" | the same, and the words around it speak of a pull request |
 
 Everything else stays text, also a mention Trotzdem can't be sure of. A `#12` stays a tag as well, and the notes
 don't change. `⌘,` opens the settings, where the links can be turned off.
