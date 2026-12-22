@@ -1,6 +1,7 @@
 // GitHub references (org/repo#123) in task text, as text and link segments any surface can draw.
 // /issues/<n> also reaches a pull request: GitHub redirects it.
-const REF_RE = /(?<![\w./-])([A-Za-z0-9][A-Za-z0-9-]*)\/([\w.-]+)#(\d+)(?!\w)/g;
+export const REF = String.raw`(?<![\w./-])([A-Za-z0-9][A-Za-z0-9-]*)\/([\w.-]+)#(\d+)(?!\w)`;
+const REF_RE = new RegExp(REF, 'g');
 
 export function linkify(text) {
   const out = [];

@@ -120,6 +120,8 @@ final class Gateway {
         if let models = Bundle.main.path(forResource: "models", ofType: nil) { args += ["--models", models] }
         // The helper that harvests Reminders (reminders.swift); macOS asks Trotzdem, which started it.
         if let helper = Bundle.main.path(forAuxiliaryExecutable: "tro-reminders") { args += ["--reminders", helper] }
+        // The helper that keeps GitHub tokens in the keychain (keychain.swift).
+        if let helper = Bundle.main.path(forAuxiliaryExecutable: "tro-keychain") { args += ["--keychain", helper] }
         #if STORE
         args.append("--store")
         #endif
@@ -1214,6 +1216,11 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScr
         case "copy":
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(body["text"] as? String ?? "", forType: .string)
+        // A GitHub token goes from the clipboard to the gateway and into the keychain; the page never has it.
+        case "githubToken":
+            post("api/github/accounts", ["token": NSPasteboard.general.string(forType: .string) ?? ""]) { ok, message, answer in
+                self.js("tro.githubAdded(\(self.quoted(ok ? answer?["added"] as? String ?? "" : message) ?? "''"), \(ok))")
+            }
         case "status": setStatus(body["text"] as? String ?? "")
         case "hotkeys": sendHotKeys()
         case "vault":

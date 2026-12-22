@@ -80,6 +80,7 @@ mv "$licences/$node/bin/node" "$macos/node"
   notice "Third-party notices of onnxruntime" "" licences/onnxruntime-third-party.txt
   notice "multilingual-e5-small" "https://huggingface.co/intfloat/multilingual-e5-small, as converted by https://huggingface.co/Xenova/multilingual-e5-small" licences/multilingual-e5-small.txt
   notice "obsidian-tasks" "Trotzdem reads and changes task lines by its rules: https://github.com/obsidian-tasks-group/obsidian-tasks" licences/obsidian-tasks.txt
+  notice "Octicons 19.44.0" "https://github.com/primer/octicons" licences/octicons.txt
 } > "$res/NOTICES.txt"
 
 cp Info.plist "$app/Contents/Info.plist"
@@ -132,6 +133,7 @@ xcrun appintentsmetadataprocessor --output "$res" --toolchain-dir "$(xcode-selec
 xcrun appintentsnltrainingprocessor --infoplist-path "$app/Contents/Info.plist" --temp-dir-path "$values/ssu" --bundle-id "$id" \
   --product-path "$res" --extracted-metadata-path "$res/Metadata.appintents" --archive-ssu-assets
 "${swift[@]}" reminders.swift -o "$macos/tro-reminders"
+"${swift[@]}" keychain.swift -o "$macos/tro-keychain"
 
 # From the inside out. The hardened runtime, which notarisation wants, needs one team for all, so not ad hoc.
 [ -z "${PROFILE:-}" ] || cp "$PROFILE" "$app/Contents/embedded.provisionprofile"
@@ -150,6 +152,7 @@ main=entitlements/full.plist
 if [ "$edition" = store ]; then
   code entitlements/store-child.plist "$macos/node"
   code entitlements/store-child.plist "$macos/tro-reminders"
+  code entitlements/store-child.plist "$macos/tro-keychain"
   main="$(mktemp)"
   cp entitlements/store.plist "$main"
   if [ -n "${PROFILE:-}" ]; then
@@ -160,6 +163,7 @@ if [ "$edition" = store ]; then
 else
   code entitlements/full-node.plist "$macos/node"
   code entitlements/full.plist "$macos/tro-reminders"
+  code - "$macos/tro-keychain"
 fi
 code "$main" "$app"
 echo "$PWD/$app ($id, port $port, $(du -sh "$app" | cut -f1 | tr -d ' '))"

@@ -10,6 +10,12 @@
   /* Due today; tomorrow and later this week fade from it towards grey. */
   --today: #3d7d4c;
   --link: #35648c;
+  /* GitHub's own colours for its states. */
+  --gh-open: #1a7f37;
+  --gh-done: #8250df;
+  --gh-closed: #cf222e;
+  --gh-running: #9a6700;
+  --gh-grey: #59636e;
   /* Waiting-for text: the text colour, a step towards the background. */
   --faded: color-mix(in srgb, var(--fg) 58%, var(--bg));
   --radius: 12px;
@@ -31,6 +37,11 @@
     --late: #f2896b;
     --today: #a3d39c;
     --link: #9fc2dc;
+    --gh-open: #3fb950;
+    --gh-done: #ab7df8;
+    --gh-closed: #f85149;
+    --gh-running: #d29922;
+    --gh-grey: #9198a1;
   }
 }
 
@@ -279,6 +290,7 @@ html[data-mode="full"] #floater, html[data-mode="floater"] #full { display: none
 
 .help {
   position: fixed;
+  z-index: 4;
   inset: 0;
   display: grid;
   place-items: center;
@@ -325,6 +337,17 @@ html[data-slack] .store-only, html:not([data-slack]) .slack-only { display: none
 
 /* GitHub references in task text: no underline, a quiet colour of their own. */
 a.gh { color: var(--link); text-decoration: none; cursor: pointer; }
+
+/* The state of a pull request or issue in front of its link: the shape says it, the colour too. */
+.state { display: inline-flex; align-items: center; gap: 0.1em; margin-right: 0.3em; vertical-align: -0.12em; }
+.state svg { width: 0.95em; height: 0.95em; fill: currentColor; }
+.state svg.small { width: 0.8em; height: 0.8em; }
+.state .open { color: var(--gh-open); }
+.state .done, .back.merged { color: var(--gh-done); }
+.state .closed, .back.closed { color: var(--gh-closed); }
+.state .running { color: var(--gh-running); }
+.state .grey { color: var(--gh-grey); }
+.meta .back { font-weight: 600; }
 
 /* Floater */
 

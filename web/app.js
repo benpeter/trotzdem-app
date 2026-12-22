@@ -4,6 +4,8 @@ import { foldersText, parseFolders } from '/core/rules.js';
 import { linkify, obsidianUrl, parseTaskUrl, slackLink, taskUrl } from '/core/links.js';
 import { setBody, setTitle, taskBody, taskTitle } from '/core/title.js';
 import { letterKeys, matchNames, movedId } from '/core/views.js';
+import { statusWords } from '/core/github.js';
+import { OCTICONS } from '/octicons.js';
 
 const native = window.webkit?.messageHandlers?.tro ?? null;
 const $ = (s) => document.querySelector(s);
@@ -225,6 +227,7 @@ function dateTitle(today) {
 
 function meta(t, { tier = false, top3 = false, pin = true, wf = true } = {}) {
   const out = [];
+  if (t.back) out.push(`<span class="back ${t.back}">${t.back}</span>`);
   if (t.mail) out.push(`<a class="mail" href="${esc(t.mail)}" title="Open the mail (l)">${ENVELOPE}</a>`);
   else if (t.slack) out.push(`<a class="slack" href="${esc(t.slack)}" title="${state.slack ? 'Open in Slack' : 'Open the link'} (l)">${BUBBLE}</a>`);
   if (pin && t.pinned) out.push('<span class="tag pin">pinned</span>');
@@ -243,10 +246,45 @@ function meta(t, { tier = false, top3 = false, pin = true, wf = true } = {}) {
   return out.join('');
 }
 
-// Task text, with GitHub references as links when that setting is on.
-const textHtml = (text) => (state.prefs.ghLinks
+// Task text, with GitHub references as links when that setting is on, and with the states of its pull requests and
+// issues in front of them. The floater shows only the state itself (brief), without links.
+const linksHtml = (text) => (state.prefs.ghLinks
   ? linkify(text).map((x) => (x.url ? `<a class="gh" href="${esc(x.url)}">${esc(x.text)}</a>` : esc(x.text))).join('')
   : esc(text));
+function textHtml({ text, refs }, { brief = false } = {}) {
+  const plain = brief ? esc : linksHtml;
+  let html = '';
+  let from = 0;
+  for (const r of refs) {
+    html += plain(text.slice(from, r.at)) + stateHtml(r, brief);
+    from = r.at;
+  }
+  return html + plain(text.slice(from));
+}
+
+// GitHub's icons in GitHub's meaning: [icon, colour] for the state, the checks and the review.
+const STATE_ICONS = {
+  pr: { open: ['git-pull-request', 'open'], draft: ['git-pull-request-draft', 'grey'], merged: ['git-merge', 'done'], closed: ['git-pull-request-closed', 'closed'] },
+  issue: { open: ['issue-opened', 'open'], completed: ['issue-closed', 'done'], not_planned: ['skip', 'grey'], duplicate: ['skip', 'grey'] },
+};
+const CHECK_ICONS = { passed: ['check', 'open'], failed: ['x', 'closed'], running: ['dot-fill', 'running'] };
+const REVIEW_ICONS = { approved: ['check-circle-fill', 'open'], changes: ['file-diff', 'closed'] };
+const octicon = (icon, small) => (icon ? `<svg class="${icon[1]}${small ? ' small' : ''}" viewBox="0 0 16 16" aria-hidden="true"><path d="${OCTICONS[icon[0]]}"/></svg>` : '');
+
+function stateHtml(r, brief) {
+  const words = `${r.name}: ${statusWords(r)}`;
+  const since = r.missed && `. Last read ${timeLabel(r.read)}; ${r.missed === 'unreadable' ? 'no account can read it now' : 'it can’t be read right now'}`;
+  const icons = octicon(STATE_ICONS[r.type][r.state]) + (brief ? '' : octicon(CHECK_ICONS[r.checks], true) + octicon(REVIEW_ICONS[r.review], true));
+  const attrs = `title="${esc(words + (since || ''))}" aria-label="${esc(words + (since || ''))}"`;
+  return brief ? `<span class="state" role="img" ${attrs}>${icons}</span>` : `<a class="gh state" href="${esc(r.url)}" ${attrs}>${icons}</a>`;
+}
+
+// 14:05 today, else with its day.
+function timeLabel(iso) {
+  const at = new Date(iso);
+  const day = at.toDateString() === new Date().toDateString() ? {} : { day: 'numeric', month: 'short' };
+  return new Intl.DateTimeFormat('en-GB', { ...day, hour: '2-digit', minute: '2-digit' }).format(at);
+}
 
 // A small calendar in front of a due date; it takes the date's colour.
 const CALENDAR = '<svg class="cal" viewBox="0 0 10 10" aria-hidden="true"><rect x="0.75" y="1.75" width="8.5" height="7.5" rx="1.5"/>'
@@ -277,12 +315,12 @@ function suggestStrip(t, sel) {
 const marked = (t) => (state.marked?.has(t.id) ? ' marked' : '');
 const row = (t, i, sel, opts) => `<div class="row${sel ? ' sel' : ''}${marked(t)}${t.wf ? ' wf' : ''}" data-i="${i}">`
   + `<span class="prio">${PRIORITY_MARK[t.priority] ?? ''}</span>`
-  + `<span class="text">${textHtml(t.text)}</span>`
+  + `<span class="text">${textHtml(t)}</span>`
   + `<span class="meta">${meta(t, opts)}</span>${suggestStrip(t, sel)}</div>`;
 
 const activeCard = (t, sel) => `<div class="active-card${sel ? ' sel' : ''}${marked(t)}" data-i="0">`
   + '<div class="eyebrow">Working on</div>'
-  + `<div class="title">${textHtml(t.text)}</div>`
+  + `<div class="title">${textHtml(t)}</div>`
   + (t.where ? `<div class="where" title="${esc(t.where)}">${esc(t.where)}</div>` : '')
   + `<div class="meta">${meta(t, { top3: true })}</div>${suggestStrip(t, sel)}</div>`;
 
@@ -415,9 +453,9 @@ function renderFloater() {
   const list = state.floaterTop3 ? v.sections.filter((s) => s.id === 'pinned' || s.id === 'top3').flatMap((s) => s.tasks) : [];
   const cls = (t) => [t.pinned && 'pin', t.overdue && 'late'].filter(Boolean).join(' ');
   el.floater.innerHTML = `<div class="f-inner${list.length ? ' with-list' : ''}${a?.where ? ' with-where' : ''}" style="--n: ${list.length}">`
-    + `<div class="f-active${a ? '' : ' empty'}"><span class="dot"></span><span class="txt">${a ? esc(a.text) : 'Nothing in progress'}</span></div>`
+    + `<div class="f-active${a ? '' : ' empty'}"><span class="dot"></span><span class="txt">${a ? textHtml(a, { brief: true }) : 'Nothing in progress'}</span></div>`
     + (a?.where ? `<div class="f-where">${esc(a.where)}</div>` : '')
-    + (list.length ? `<ol class="f-list">${list.map((t) => `<li class="${cls(t)}">${esc(t.text)}</li>`).join('')}</ol>` : '')
+    + (list.length ? `<ol class="f-list">${list.map((t) => `<li class="${cls(t)}">${textHtml(t, { brief: true })}</li>`).join('')}</ol>` : '')
     + '</div>';
 }
 
@@ -1121,11 +1159,16 @@ function openSettings() {
   native?.postMessage({ type: 'collapseDelay' });
   native?.postMessage({ type: 'vault' });
   render();
-  request('/api/settings').then((g) => {
-    if (!state.settings) return;
-    state.settings.gateway = g;
-    render();
-  }, () => {});
+  loadSettings();
+}
+
+function loadSettings() {
+  request('/api/settings').then(showSettings, () => {});
+}
+function showSettings(g) {
+  if (!state.settings) return;
+  state.settings.gateway = g;
+  render();
 }
 
 // The Mac app's global shortcuts: what each does, by the name main.swift keeps it under.
@@ -1136,6 +1179,16 @@ const HOTKEYS = [
 
 // How long the Mac app keeps the full view after Trotzdem loses focus, in seconds.
 const DELAYS = [0, 5, 10, 30, 60, 120, 300];
+// How often GitHub is asked, in minutes; 0 is only when Trotzdem opens (server/settings.js).
+const GITHUB_EVERY = [1, 5, 15, 60, 0];
+const EVERY_LABELS = { 1: 'every minute', 60: 'every hour', 0: 'only when Trotzdem opens' };
+// GitHub's pages for a new token, filled in with the least that works.
+const NEW_TOKEN = {
+  readOnly: 'https://github.com/settings/personal-access-tokens/new?name=Trotzdem&description=Reads+the+state+of+pull+requests+and+issues'
+    + '&expires_in=365&pull_requests=read&issues=read&statuses=read',
+  classic: 'https://github.com/settings/tokens/new?description=Trotzdem&scopes=repo',
+};
+
 const delayLabel = (s) => (s === 0 ? 'right away' : s < 60 ? `after ${s} s` : `after ${s / 60} min`);
 
 function settingRows() {
@@ -1153,6 +1206,21 @@ function settingRows() {
     rows.push({ kind: 'reminders', key: 'enabled', label: 'Move a Reminders list into the inbox' });
     if (g.settings.reminders.enabled && g.reminders.lists) {
       rows.push({ kind: 'reminders', key: 'list', label: 'List' }, { kind: 'reminders', key: 'after', label: 'In Reminders' });
+    }
+  }
+  if (g.github) {
+    const github = (key, label, more = {}) => rows.push({ kind: 'github', key, label, ...more });
+    github('github', 'Show the state of GitHub pull requests and issues');
+    if (g.settings.github.enabled) {
+      github('every', 'Check GitHub');
+      github('check', 'Check now', { act: true });
+      if (g.github.cli) github('cli', 'Use the accounts from GitHub CLI');
+      for (const a of g.github.accounts) github('account', a.login, { account: a, act: true });
+      if (g.github.tokens && native) {
+        github('add', 'Add an account', { act: true });
+        github('readOnly', 'Make a token that only reads', { act: true });
+        github('classic', 'Make a classic token', { act: true });
+      }
     }
   }
   return rows;
@@ -1191,7 +1259,9 @@ function settingsKey(key) {
   const s = state.settings;
   const rows = settingRows();
   const row = rows[s.sel];
+  if (key !== 'Backspace') s.removing = null;
   if (key === 'Escape') state.settings = null;
+  else if (row?.account?.source === 'token' && key === 'Backspace') removeAccount(row.account);
   else if (row?.kind === 'hotkey' && (key === ' ' || key === 'Enter')) {
     s.recording = row.key;
     native.postMessage({ type: 'recordHotkey', on: true });
@@ -1199,6 +1269,8 @@ function settingsKey(key) {
   else if (key === 'j' || key === 'ArrowDown') s.sel = clamp(s.sel + 1, 0, rows.length - 1);
   else if (key === 'k' || key === 'ArrowUp') s.sel = clamp(s.sel - 1, 0, rows.length - 1);
   else if (key === ' ' || key === 'Enter') changeSetting(row, 1);
+  // Arrows change a value; what a row does or opens takes ⏎.
+  else if (row?.act) return;
   else if (key === 'l' || key === 'ArrowRight') changeSetting(row, 1);
   else if (key === 'h' || key === 'ArrowLeft') changeSetting(row, -1);
   render();
@@ -1224,6 +1296,10 @@ function changeSetting(row, step) {
   if (row.kind === 'delay') {
     const i = DELAYS.findIndex((d) => d >= state.settings.collapseDelay);
     native.postMessage({ type: 'setCollapseDelay', seconds: DELAYS[clamp((i < 0 ? DELAYS.length - 1 : i) + step, 0, DELAYS.length - 1)] });
+    return;
+  }
+  if (row.kind === 'github') {
+    changeGithub(row, step);
     return;
   }
   const { settings, models, reminders } = state.settings.gateway;
@@ -1252,6 +1328,64 @@ function changeSetting(row, step) {
     const bar = clamp(Math.round((settings.suggest.bars[row.key] + step * BAR_STEP) * 100) / 100, 0, 1);
     saveSettings({ suggest: { bars: { [row.key]: bar } } });
   }
+}
+
+function changeGithub({ key, account }, step) {
+  const { github } = state.settings.gateway.settings;
+  if (key === 'github') saveSettings({ github: { enabled: !github.enabled } });
+  else if (key === 'cli') saveSettings({ github: { cli: !github.cli } });
+  else if (key === 'every') {
+    const i = clamp(GITHUB_EVERY.indexOf(github.every) + step, 0, GITHUB_EVERY.length - 1);
+    if (GITHUB_EVERY[i] !== github.every) saveSettings({ github: { every: GITHUB_EVERY[i] } });
+  } else if (key === 'check') {
+    state.settings.gateway.github.running = true;
+    request('/api/github/check', {}).then(showSettings, handleError);
+  } else if (key === 'add') {
+    // The Mac app takes the token from the clipboard to the gateway; it never comes here.
+    state.settings.adding = 'asking GitHub…';
+    native.postMessage({ type: 'githubToken' });
+  } else if (account) {
+    // Where a token is renewed or approved for an organisation; GitHub CLI's needs a sign-in with that organisation.
+    openUrl(account.source === 'cli' && account.sso.length ? `https://github.com/orgs/${account.sso[0]}/sso` : 'https://github.com/settings/tokens');
+  } else if (NEW_TOKEN[key]) openUrl(NEW_TOKEN[key]);
+}
+
+// The Mac app is back with the login of the account it added, or with what is wrong.
+function githubAdded(text, ok) {
+  if (ok) toast(`Added ${text}`);
+  if (!state.settings) return;
+  state.settings.adding = null;
+  state.settings.addError = ok ? null : text;
+  loadSettings();
+  render();
+}
+
+// ⌫ twice, because the token is gone with it.
+function removeAccount({ id }) {
+  const s = state.settings;
+  if (s.removing !== id) {
+    s.removing = id;
+    return;
+  }
+  s.removing = null;
+  request('/api/github/remove', { id }).then((g) => {
+    showSettings(g);
+    toast('Removed, and its token is out of the keychain');
+  }, handleError);
+}
+
+const ACCOUNT_STATES = {
+  refused: 'token expired or refused', limited: 'waits, GitHub’s rate limit is used up', unreachable: 'GitHub can’t be reached', locked: 'the keychain is locked',
+};
+function accountHtml(a) {
+  if (state.settings.removing === a.id) return '<span class="warn">⌫ again removes it and its token</span>';
+  const warn = (text) => `<span class="warn">${esc(text)}</span>`;
+  const parts = [
+    a.state === 'works' ? esc(a.owners.length ? `works, reads ${a.owners.join(', ')}` : 'works') : ACCOUNT_STATES[a.state] ? warn(ACCOUNT_STATES[a.state]) : 'not needed so far',
+    a.sso.length && warn(`${a.sso.join(', ')} needs SSO approval`), a.refusedBy.length && warn(`${a.refusedBy.join(', ')} refuses this token`),
+  ].filter(Boolean).join(', ');
+  const more = [a.source === 'cli' && 'GitHub CLI', a.expires && `until ${dateTitle(a.expires).replace(/^\w+,? /, '')} ${a.expires.slice(0, 4)}`].filter(Boolean).join(', ');
+  return `${parts}${more ? ` <span class="size">${esc(more)}</span>` : ''}`;
 }
 
 async function saveSettings(patch) {
@@ -1283,6 +1417,14 @@ function renderSettings() {
       const m = g.models.find((x) => x.key === g.settings.suggest.model);
       return `‹ ${esc(m.label)} › <span class="size">${esc(m.size)}</span>`;
     }
+    if (row.kind === 'github') {
+      const { every } = g.settings.github;
+      const { checked: at, links, read, running } = g.github;
+      if (row.key === 'every') return `‹ ${EVERY_LABELS[every] ?? `every ${every} minutes`} ›`;
+      if (row.key === 'check') return running ? 'checking…' : at ? `last checked ${timeLabel(at)} <span class="size">${read} of ${links} links read</span>` : 'not checked yet';
+      if (row.key === 'account') return accountHtml(row.account);
+      return row.key === 'add' ? esc(state.settings.adding ?? '⏎ takes the token you copied') : 'opens GitHub';
+    }
     if (row.key === 'list') {
       const list = g.reminders.lists.find((l) => l.id === g.settings.reminders.list);
       return `‹ ${list ? esc(list.title) : 'pick one'} ›`;
@@ -1290,12 +1432,14 @@ function renderSettings() {
     if (row.key === 'after') return `‹ ${g.settings.reminders.after === 'delete' ? 'delete them' : 'complete them'} ›`;
     return `‹ ${Math.round(g.settings.suggest.bars[row.key] * 100)}% ›`;
   };
-  const { reminders } = g?.settings ?? {};
-  const checked = (row) => (row.kind === 'toggle' ? state.prefs[row.key] : row.key === 'top3' ? reminders.top3.enabled : reminders.enabled);
+  const { reminders, github } = g?.settings ?? {};
+  const switches = ['enabled', 'top3', 'github', 'cli'];
+  const checked = (row) => (row.kind === 'toggle' ? state.prefs[row.key] : row.key === 'github' ? github.enabled : row.key === 'cli' ? github.cli : row.key === 'top3' ? reminders.top3.enabled : reminders.enabled);
   const before = (row) => {
     if (row.kind === 'hotkey' && row.key === HOTKEYS[0][0]) return '<h3>Shortcuts, from any app</h3>';
     if (row.kind === 'delay') return '<h3>Window</h3>';
     if (row.kind === (state.settings.vault === null ? 'areas' : 'vault')) return '<h3>Notes</h3>';
+    if (row.key === 'github') return '<h3>GitHub</h3>';
     return row.kind === 'model' ? '<h3>Suggestions from similar tasks</h3>' : row.key === 'top3' ? '<h3>Reminders</h3>' : '';
   };
   const after = (row) => {
@@ -1313,15 +1457,26 @@ function renderSettings() {
       if (title && !icloud) return `<p class="note warn">The list “${esc(title)}” is on this Mac only, so it won’t reach your iPhone. For that, turn on Reminders for iCloud in System Settings, then turn this off and on.</p>`;
       return `<p class="note">${title ? `In the list “${esc(title)}”` : 'In a list of its own'}, through your iCloud. Ticked there, a task is done here too.</p>`;
     }
+    if (row.key === 'github') {
+      return '<p class="note">Asks GitHub about the pull requests and issues your open tasks link to. When all of a waiting task’s are merged or closed, the task shows under Today.</p>';
+    }
+    if (row.key === 'cli' && g.github.cliError) return `<p class="note warn">${esc(g.github.cliError)}</p>`;
+    if (row.key === 'add' && state.settings.addError) return `<p class="note warn">${esc(state.settings.addError)}</p>`;
+    if (row.key === 'classic') {
+      return '<p class="note">Tokens are kept in this Mac’s keychain. ⏎ on an account opens its page on GitHub, for a new token or an SSO approval; ⌫ removes it. A token that only reads works for one owner, so several organisations need one each, '
+        + 'and GitHub may not show it all checks. A classic one covers them all, but could also write. Trotzdem only reads.</p>';
+    }
     if (row.kind !== 'reminders' || row.key !== (g?.settings.reminders.enabled && g.reminders.lists ? 'after' : 'enabled')) return '';
     if (g.reminders.error) return `<p class="note warn">${esc(g.reminders.error)}</p>`;
     return '<p class="note">Every minute and when this window opens, the open reminders of the list move to the inbox. Repeating ones stay in Reminders.</p>';
   };
   el.options.innerHTML = settingRows().map((row, i) => before(row)
     + `<div class="option${i === state.settings.sel ? ' sel' : ''}" data-row="${i}">`
-    + (row.kind === 'toggle' || row.key === 'enabled' || row.key === 'top3' ? `<span class="check">${checked(row) ? '✓' : ''}</span>${esc(row.label)}`
-      : `<span class="name${row.kind === 'hotkey' || row.kind === 'delay' ? ' wide' : ''}">${esc(row.label)}</span><span class="value">${value(row)}</span>`)
+    + (row.kind === 'toggle' || switches.includes(row.key) ? `<span class="check">${checked(row) ? '✓' : ''}</span>${esc(row.label)}`
+      : `<span class="name${['hotkey', 'delay', 'github'].includes(row.kind) ? ' wide' : ''}">${esc(row.label)}</span><span class="value">${value(row)}</span>`)
     + `</div>${after(row)}`).join('');
+  const sel = el.options.querySelector('.sel');
+  for (const x of [sel?.nextElementSibling, sel]) if (x?.matches('.note, .sel')) x.scrollIntoView({ block: 'nearest' });
 }
 
 function toggleFloaterTop3() {
@@ -1547,8 +1702,11 @@ function setMode(mode) {
     state.selId = null;
     state.selIndex = 0;
   }
-  // Opening the full view brings in what was added to Reminders since the last harvest.
-  if (mode === 'full' && state.mode !== 'full') request('/api/reminders/harvest', {}).catch(() => {});
+  // Opening the full view brings in what was added to Reminders since the last harvest, and what GitHub says now.
+  if (mode === 'full' && state.mode !== 'full') {
+    request('/api/reminders/harvest', {}).catch(() => {});
+    request('/api/github/check', { opened: true }).catch(() => {});
+  }
   state.mode = mode;
   document.documentElement.dataset.mode = mode;
   load();
@@ -1586,11 +1744,14 @@ const showTextSize = (percent) => toast(`Text ${percent}%`);
 
 window.tro = {
   setMode, capture: captureFrom, settings: openSettings, open: openLink, copy: copyText, hotkeys: showHotkeys,
-  collapseDelay: showCollapseDelay, vault: showVault, textSize: showTextSize,
+  collapseDelay: showCollapseDelay, vault: showVault, textSize: showTextSize, githubAdded,
 };
 
 const events = new EventSource('/api/events');
-events.addEventListener('change', scheduleLoad);
+events.addEventListener('change', () => {
+  scheduleLoad();
+  if (state.settings) loadSettings();
+});
 events.addEventListener('hello', scheduleLoad);
 setInterval(load, 5 * 60_000);
 request('/api/health').then((h) => {

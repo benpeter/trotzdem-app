@@ -65,7 +65,7 @@ export function createApi({
   vault, inbox = '_org/Inbox/_Tasks.md', pinsFile = '_org/tro-pins.md', stateFile = '_org/tro-state.md',
   vaultName = 'vault', today = () => ymd(new Date()),
   newId = () => `tro-${randomUUID().slice(0, 6)}`, suggester = null, settings = null, reminders = null, remindersBridge = null, titler = null,
-  slackWorkspaces = null, models = Object.keys(MODELS), builtin = [], slack = true,
+  github = null, slackWorkspaces = null, models = Object.keys(MODELS), builtin = [], slack = true,
 }) {
   const undoStack = [];
   const pins = () => parsePins(vault.text(pinsFile) ?? '');
@@ -85,7 +85,7 @@ export function createApi({
   };
   const view = (name, filter = {}) => {
     need(!filter.group || GROUPS.includes(filter.group), `group by one of: ${GROUPS.join(', ')}`);
-    const v = groupView(views[viewName(name)](vault.tasks(), today(), { pins: pins(), filter }), filter.group, today());
+    const v = groupView(views[viewName(name)](vault.tasks(), today(), { pins: pins(), filter, github }), filter.group, today());
     if (v.review) return { ...v, review: { ...v.review, last: lastDone(v.review.kind) } };
     if (viewName(name) !== 'focus') return v;
     const last = Object.fromEntries(REVIEWS.map((k) => [k, lastDone(k)]));
@@ -94,7 +94,7 @@ export function createApi({
   // The view plus the task an action changed (null once it is done), so a surface can follow it.
   const itemOf = (id) => {
     const t = vault.tasks().find((x) => x.id === id);
-    return t ? toItem(t, today(), { pinned: resolvePins(pins(), vault.tasks()).includes(t) }) : null;
+    return t ? toItem(t, today(), { pinned: resolvePins(pins(), vault.tasks()).includes(t), github }) : null;
   };
   // touched: the task an action changed, or a list of them for an action on several.
   const viewWith = (touched, name, filter) => ({
@@ -427,8 +427,18 @@ export function createApi({
         key, label: m.label, size: builtin.includes(key) ? 'built in' : m.size,
       })),
       reminders: info,
+      github: github ? await github.info() : null,
       slack,
     };
+  };
+
+  // What a module says is wrong with a request.
+  const refused = async (fn) => {
+    try {
+      return await fn();
+    } catch (e) {
+      throw e instanceof RangeError ? new ApiError(400, e.message) : e;
+    }
   };
 
   const routes = {
@@ -456,6 +466,7 @@ export function createApi({
       suggester?.warm?.().catch(() => {});
       reminders?.harvest().catch(() => {});
       if (body?.reminders?.top3) await top3?.sync();
+      if (body?.github) github?.check({ all: true });
       return settingsBody();
     },
     // The full view opened: both ways with Reminders now, instead of within the minute.
@@ -463,12 +474,30 @@ export function createApi({
       top3?.sync();
       return reminders ? reminders.harvest() : { added: 0, skipped: 0, error: 'harvesting Reminders needs the Mac app' };
     },
+    // GitHub (server/github.js): now, or with { opened } as the full view opening asks for it, at most once a minute.
+    'POST /api/github/check': async ({ body }) => {
+      need(github, 'GitHub is not set up');
+      if (body?.opened) github.opened();
+      else await github.check({ all: true });
+      return settingsBody();
+    },
+    // { token }: another account, by a token the Mac app took from the clipboard; it goes to the keychain.
+    'POST /api/github/accounts': async ({ body }) => {
+      need(github, 'GitHub is not set up');
+      const { login } = await refused(() => github.add(body?.token));
+      return { ...(await settingsBody()), added: login };
+    },
+    'POST /api/github/remove': async ({ body }) => {
+      need(github, 'GitHub is not set up');
+      await refused(() => github.remove(body?.id));
+      return settingsBody();
+    },
     // The task a link points at (core/links.js): the block id in the file, or the only task with it.
     'GET /api/task': ({ query }) => {
       const t = taskByBlock(query?.block, query?.file);
       if (!t) throw new ApiError(404, `No task has the block id ^${query?.block ?? ''} (any more).`);
       const pinned = resolvePins(pins(), vault.tasks()).includes(t);
-      return { item: toItem(t, today(), { pinned }), open: vault.tasks().includes(t), status: t.status };
+      return { item: toItem(t, today(), { pinned, github }), open: vault.tasks().includes(t), status: t.status };
     },
     'GET /api/health': () => ({ ok: true, vaultName, slack, obsidian: vault.obsidian(), tasks: vault.tasks().length, today: today() }),
     // { id, raw, action, value }, or { items: [{ id, raw, value? }], action, value } for several tasks.

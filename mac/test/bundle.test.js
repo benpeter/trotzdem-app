@@ -9,6 +9,7 @@ import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { fakeGithub, merged } from '../../test/server/fake-github.js';
 
 const app = resolve(process.env.APP ?? 'mac/build/full/Trotzdem.app');
 const contents = join(app, 'Contents');
@@ -22,7 +23,7 @@ const entitlements = (f) => spawnSync('codesign', ['-d', '--entitlements', '-', 
 
 test('the bundle holds what it runs, for Apple silicon, signed', () => {
   assert.deepEqual(machO.sort(), [
-    'MacOS/Trotzdem', 'MacOS/node', 'MacOS/tro-reminders',
+    'MacOS/Trotzdem', 'MacOS/node', 'MacOS/tro-keychain', 'MacOS/tro-reminders',
     'Resources/gateway/node_modules/onnxruntime-node/bin/napi-v6/darwin/arm64/libonnxruntime.1.dylib',
     'Resources/gateway/node_modules/onnxruntime-node/bin/napi-v6/darwin/arm64/onnxruntime_binding.node',
   ]);
@@ -33,7 +34,7 @@ test('the bundle holds what it runs, for Apple silicon, signed', () => {
 test('the licences of what ships are in it', () => {
   assert.match(readFileSync(join(contents, 'Resources/LICENSE.txt'), 'utf8'), /GNU GENERAL PUBLIC LICENSE\s+Version 3/);
   const notices = readFileSync(join(contents, 'Resources/NOTICES.txt'), 'utf8');
-  for (const name of ['Node.js', 'onnxruntime', '@huggingface/transformers', 'rrule', 'multilingual-e5-small', 'obsidian-tasks']) {
+  for (const name of ['Node.js', 'onnxruntime', '@huggingface/transformers', 'rrule', 'multilingual-e5-small', 'obsidian-tasks', 'Octicons']) {
     assert.ok(notices.includes(name), name);
   }
 });
@@ -63,7 +64,7 @@ test('the store edition is sandboxed and has nothing from Slack', { skip: !store
   assert.doesNotMatch(main, /tinyspeck/);
   // Without it the sandbox keeps Reminders unreachable: permission granted, and no lists.
   assert.match(main, /mach-lookup\.global-name<\/key>\s*<array>\s*<string>com\.apple\.remindd<\/string>/);
-  for (const f of ['node', 'tro-reminders']) assert.match(entitlements(join(contents, 'MacOS', f)), /com\.apple\.security\.inherit/, f);
+  for (const f of ['node', 'tro-keychain', 'tro-reminders']) assert.match(entitlements(join(contents, 'MacOS', f)), /com\.apple\.security\.inherit/, f);
   const symbols = execFileSync('nm', ['-u', join(contents, 'MacOS/Trotzdem')], { encoding: 'utf8', maxBuffer: 1 << 26 });
   assert.doesNotMatch(symbols, /_AXIsProcessTrusted|_AXUIElement/);
   assert.doesNotMatch(execFileSync('strings', ['-a', join(contents, 'MacOS/Trotzdem')], { encoding: 'utf8', maxBuffer: 1 << 26 }), /slack/i);
@@ -71,11 +72,25 @@ test('the store edition is sandboxed and has nothing from Slack', { skip: !store
 
 const library = store ? join(homedir(), 'Library/Containers', id, 'Data/Library') : join(homedir(), 'Library');
 let vault;
+let github;
+const TOKEN = 'ghp_priya0000000000000000000000000000000';
+const cleanups = [];
+// Whether the login keychain has an item of this build; without its secret, so macOS asks nothing.
+const inKeychain = () => spawnSync('security', ['find-generic-password', '-s', `${id}.github`]).status === 0;
+// A request to the running gateway. The app keeps its secret to itself; the owner of the process can still read it.
+async function call(path, body) {
+  const [, port] = await until('the gateway', () => log().match(/http:\/\/127\.0\.0\.1:(\d+) \(vault /));
+  const [, secret] = execFileSync('ps', ['-Awwwo', 'command', '-E'], { encoding: 'utf8', maxBuffer: 1 << 26 })
+    .split('\n').find((l) => l.includes(join(contents, 'MacOS/node'))).match(/TRO_SECRET=(\w+)/);
+  return fetch(`http://127.0.0.1:${port}${path}`, {
+    headers: { cookie: `tro=${secret}`, 'x-tro': '1', 'content-type': 'application/json' }, ...(body && { method: 'POST', body: JSON.stringify(body) }),
+  });
+}
 // Hidden, and without shortcuts, so it takes nothing from whoever uses this Mac.
 const quiet = ['-privacy', '1', ...['hotkey', 'privacyHotkey', 'captureHotkey', 'mailHotkey'].flatMap((k) => [`-${k}`, 'none'])];
 const start = (...folder) => {
   earlier = wholeLog().length;
-  execFileSync('open', ['-g', '-n', '-a', app, ...folder, '--args', ...quiet]);
+  execFileSync('open', ['-g', '-n', ...(github ? ['--env', `TRO_GITHUB_API=${github.api}`] : []), '-a', app, ...folder, '--args', ...quiet]);
 };
 const quit = async () => {
   spawnSync('osascript', ['-e', `tell application id "${id}" to quit`]);
@@ -100,25 +115,23 @@ before(async () => {
     '- [ ] Ask Mira about the boiler #now #a/home', '- [ ] Pay the boiler invoice #next #a/home', '- [ ] Draft the slides for Leo #now #a/work',
   ].join('\n'));
   await rm(join(library, 'Caches', config.data), { recursive: true, force: true });
+  await rm(join(library, 'Application Support', config.data, 'settings.json'), { force: true });
+  github = await fakeGithub({ after: (f) => cleanups.push(f) }, { nodes: { 'acme/web#1': merged() }, tokens: { [TOKEN]: { login: 'priya', repos: ['acme/web'] } } });
   start(vault);
 });
 after(async () => {
   spawnSync('pkill', ['-f', join(contents, 'MacOS/Trotzdem')]);
   // Once it has run, macOS lists the app's actions in Shortcuts and Spotlight: take this build out again.
   spawnSync('/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister', ['-u', app]);
+  spawnSync('security', ['delete-generic-password', '-s', `${id}.github`]);
+  for (const f of cleanups) f();
   if (vault) await rm(vault, { recursive: true, force: true });
 });
 
 test('it opens a vault it was given, serves it to itself only, and suggests with its own model', { timeout: 180_000 }, async () => {
   const [, port] = await until('the gateway', () => log().match(/http:\/\/127\.0\.0\.1:(\d+) \(vault .*, 3 open TRO tasks\)/));
   assert.equal((await fetch(`http://127.0.0.1:${port}/api/health`)).status, 401);
-  // The app keeps its secret to itself; the owner of the process can still read it, which this needs to write a task.
-  const [, secret] = execFileSync('ps', ['-Awwwo', 'command', '-E'], { encoding: 'utf8', maxBuffer: 1 << 26 })
-    .split('\n').find((l) => l.includes(join(contents, 'MacOS/node'))).match(/TRO_SECRET=(\w+)/);
-  const res = await fetch(`http://127.0.0.1:${port}/api/capture`, {
-    method: 'POST', headers: { cookie: `tro=${secret}`, 'x-tro': '1', 'content-type': 'application/json' }, body: JSON.stringify({ text: 'Call Oskar' }),
-  });
-  assert.equal(res.status, 200);
+  assert.equal((await call('/api/capture', { text: 'Call Oskar' })).status, 200);
   assert.match(readFileSync(join(vault, '_org/Inbox/_Tasks.md'), 'utf8'), /- \[ \] Call Oskar/);
   await until('the page', () => /page: ready/.test(log()));
   await until('the embeddings', () => readdirSync(join(library, 'Caches', config.data)).some((f) => f.startsWith('embeddings-')), 120_000);
@@ -129,5 +142,28 @@ test('it leaves nothing running when it quits, and finds the vault again', { tim
   start();
   await until('the gateway', () => log().includes(`(vault ${vault}, `));
   await until('the page', () => /page: ready/.test(log()));
+  await quit();
+});
+
+test('a GitHub token is kept in the keychain over a restart, reads a waiting task back, and goes with its account', { timeout: 120_000 }, async () => {
+  await writeFile(join(vault, 'b.md'), '- [ ] Header https://github.com/acme/web/pull/1 #wf\n');
+  start();
+  const { github: before } = await (await call('/api/settings', { github: { enabled: true } })).json();
+  assert.deepEqual([before.tokens, before.accounts], [true, []]);
+  if (store) assert.equal(before.cli, false);
+  const added = await call('/api/github/accounts', { token: TOKEN });
+  assert.equal(added.status, 200, await added.clone().text());
+  assert.ok(inKeychain());
+  await quit();
+  github.requests.length = 0;
+  start();
+  await until('the round at the start', async () => github.requests.length);
+  assert.equal(github.requests[0].token, TOKEN);
+  await until('the task to be back', async () => (await (await call('/api/view')).json()).sections.some((s) => s.id === 'today' && s.tasks.some((t) => t.back === 'merged')));
+  const { accounts: [account] } = (await (await call('/api/settings')).json()).github;
+  assert.deepEqual([account.login, account.state], ['priya', 'works']);
+  assert.equal((await call('/api/github/remove', { id: account.id })).status, 200);
+  assert.ok(!inKeychain());
+  assert.ok(!wholeLog().includes(TOKEN));
   await quit();
 });

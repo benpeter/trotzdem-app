@@ -1,8 +1,8 @@
 // This Mac's gateway settings, kept as JSON (main.js: ~/Library/Application Support/TRO): the model
 // that finds similar tasks, the bar each kind of label has to clear, harvesting a Reminders list, the
 // top 3 in a list of their own (server/top3.js keeps its id and its reminders here), the
-// ids of Slack's workspaces by domain as the Mac app learns them from Slack's window, and the areas the
-// vault's folders stand for.
+// ids of Slack's workspaces by domain as the Mac app learns them from Slack's window, GitHub's accounts
+// without their tokens (server/github.js), and the areas the vault's folders stand for.
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { DEFAULT_BARS } from '../core/suggest.js';
@@ -13,8 +13,11 @@ const DEFAULTS = {
   suggest: { model: 'e5-small', bars: { ...DEFAULT_BARS } },
   reminders: { enabled: false, list: null, after: 'complete', top3: { enabled: false, list: null, items: {} } },
   slack: { workspaces: {} },
+  github: { enabled: false, every: 5, cli: false, accounts: [] },
   areas: {},
 };
+// Minutes between two looks at GitHub; 0 looks only when Trotzdem opens.
+export const GITHUB_EVERY = [1, 5, 15, 60, 0];
 const SLACK_DOMAIN_RE = /^[a-z0-9-]+$/;
 const SLACK_TEAM_RE = /^[ET][A-Z0-9]+$/;
 
@@ -39,6 +42,12 @@ function check(patch) {
     if (!SLACK_DOMAIN_RE.test(domain)) throw new RangeError(`not a Slack domain: ${domain}`);
     if (typeof id !== 'string' || !SLACK_TEAM_RE.test(id)) throw new RangeError(`not a Slack workspace id: ${id}`);
   }
+  const { github = {} } = patch ?? {};
+  for (const k of ['enabled', 'cli']) if (github[k] !== undefined && typeof github[k] !== 'boolean') throw new RangeError(`github.${k} must be true or false`);
+  if (github.every !== undefined && !GITHUB_EVERY.includes(github.every)) throw new RangeError(`github.every must be one of ${GITHUB_EVERY.join(', ')} minutes`);
+  // Their tokens are in the keychain (mac/keychain.swift).
+  const isAccount = (a) => typeof a?.id === 'string' && typeof a.login === 'string' && Object.keys(a).length === 2;
+  if (github.accounts !== undefined && !(Array.isArray(github.accounts) && github.accounts.every(isAccount))) throw new RangeError('github.accounts must list ids and logins');
   const { areas = {} } = patch ?? {};
   if (typeof areas !== 'object' || areas === null || Array.isArray(areas)) throw new RangeError('areas must map folders to areas');
   for (const [folder, area] of Object.entries(areas)) {
@@ -58,6 +67,7 @@ const merge = (base, patch) => {
       top3: { ...base.reminders.top3, ...r.top3 },
     },
     slack: { workspaces: { ...base.slack.workspaces, ...patch?.slack?.workspaces } },
+    github: { ...base.github, ...patch?.github },
     areas: patch?.areas ?? base.areas,
   };
 };

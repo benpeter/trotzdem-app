@@ -3,16 +3,20 @@
 // node server/main.js [--vault ~/vault] [--vault-name vault] [--port 47821] [--inbox _org/Inbox/_Tasks.md]
 //   [--data TRO: the folder in ~/Library/Application Support and ~/Library/Caches] [--settings <file>]
 //   [--reminders <the Mac app's tro-reminders helper>]
+//   [--keychain <the Mac app's tro-keychain helper, for GitHub tokens>]
 //   [--models <folder with models that ship with the app>] [--no-suggest]
-//   [--store: the App Store edition, with the shipped model only and nothing from Slack]
+//   [--store: the App Store edition, with the shipped model only, nothing from Slack and no GitHub CLI]
 //   [--with-parent: end when stdin closes, so the gateway never outlives the app that started it]
 // TRO_SECRET is what every request then has to bring in the tro cookie (server/http.js).
-import { basename, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { parseArgs } from 'node:util';
 import { Vault } from './vault.js';
 import { createApi } from './api.js';
 import { createServer } from './http.js';
+import { findGh, ghCli } from './gh.js';
+import { createGithub, GITHUB, openState } from './github.js';
+import { keychainBridge } from './keychain.js';
 import { loadChat, loadTransformers } from './local-model.js';
 import { createHarvester, remindersBridge } from './reminders.js';
 import { openSettings } from './settings.js';
@@ -31,6 +35,7 @@ const { values } = parseArgs({
     data: { type: 'string', default: 'TRO' },
     settings: { type: 'string' },
     reminders: { type: 'string' },
+    keychain: { type: 'string' },
     models: { type: 'string' },
     'no-suggest': { type: 'boolean', default: false },
     store: { type: 'boolean', default: false },
@@ -42,7 +47,8 @@ const secret = process.env.TRO_SECRET || null;
 delete process.env.TRO_SECRET;
 const { store } = values;
 
-const settings = await openSettings(values.settings ?? join(homedir(), 'Library/Application Support', values.data, 'settings.json'));
+const settingsFile = values.settings ?? join(homedir(), 'Library/Application Support', values.data, 'settings.json');
+const settings = await openSettings(settingsFile);
 const root = resolve(values.vault);
 const vault = new Vault(root, { folders: settings.get().areas });
 await vault.load();
@@ -80,10 +86,25 @@ const harvest = () => reminders?.harvest().then(({ added, skipped, error = null 
   if (error && error !== lastError) console.error('reminders:', error);
   lastError = error;
 }, (e) => console.error('reminders:', e.message));
+// GitHub (server/github.js), when the settings turn it on. TRO_GITHUB_API is a stand-in for tests, on this Mac only:
+// tokens go nowhere else.
+const gh = store ? null : findGh();
+const standIn = process.env.TRO_GITHUB_API;
+const github = createGithub({
+  ...(/^http:\/\/127\.0\.0\.1:\d+\//.test(standIn ?? '') ? { api: standIn } : { api: GITHUB }),
+  tasks: () => vault.tasks(),
+  settings: () => settings.get().github,
+  save: (patch) => settings.set({ github: patch }),
+  state: await openState(join(dirname(settingsFile), 'github.json')),
+  keychain: values.keychain ? keychainBridge(values.keychain) : null,
+  cli: gh ? ghCli(gh) : null,
+  log: (line) => console.log(line),
+  onChange: () => vault.emit('change', null),
+});
 // Titles for tasks from Slack, by a chat model in the gateway, kept with the other models.
 const titler = store ? null : createTitler({ load: (spec) => loadChat(spec, where) });
 const api = createApi({
-  vault, vaultName, inbox: values.inbox, suggester, settings, reminders, remindersBridge: bridge, titler,
+  vault, vaultName, inbox: values.inbox, suggester, settings, reminders, remindersBridge: bridge, titler, github,
   slack: !store,
   slackWorkspaces: store ? null : slackWorkspaces,
   ...(values.models ? { builtin: ['e5-small'] } : {}),
@@ -105,9 +126,11 @@ vault.on('change', () => {
 const round = () => {
   harvest();
   syncTop3();
+  github.tick();
 };
 setInterval(round, 60_000).unref();
 round();
+github.opened();
 const server = createServer({ api, vault, secret });
 server.on('listening', () => {
   console.log(`Trotzdem gateway on http://127.0.0.1:${server.address().port} (vault ${root}, ${vault.tasks().length} open TRO tasks)`);
