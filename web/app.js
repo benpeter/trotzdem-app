@@ -1,7 +1,7 @@
 import { dayKeyLabels, dueProximity, relativeLabel, resolveDate } from '/core/dates.js';
 import { hotkeyFromEvent, hotkeyLabel } from '/core/hotkeys.js';
 import { foldersText, parseFolders } from '/core/rules.js';
-import { BY_KEY, GROUPS, GROUP_KEYS, GROUP_LABELS, REPEAT_KEYS, REVIEW_KEYS, command, find, helpHtml, hintOf } from '/commands.js';
+import { BY_KEY, GROUPS, GROUP_KEYS, GROUP_LABELS, REPEAT_KEYS, REVIEW_KEYS, command, find, hintBar, keyList } from '/commands.js';
 import { obsidianUrl, parseTaskUrl, slackLink, taskUrl } from '/core/links.js';
 import { setBody, setTitle, taskBody, taskTitle } from '/core/title.js';
 import { letterKeys, matchNames, movedId } from '/core/views.js';
@@ -20,7 +20,6 @@ const el = {
   hints: $('.hints'),
   floater: $('#floater'),
   toast: $('.toast'),
-  help: $('.help'),
   settings: $('.settings'),
   options: $('.settings .options'),
   commands: $('.commands'),
@@ -69,7 +68,6 @@ const state = {
   shown: [],
   prompt: null,
   chord: null,
-  help: false,
   // The menu of commands (⌘K): { sel, list, focus: what had the keyboard }.
   commands: null,
   hotkeys: null,
@@ -412,21 +410,8 @@ function hints() {
     );
   }
   if (p) return hintLine(k('⏎', 'save'), k('esc', 'cancel'));
-  const c2 = commandContext();
-  const h = (id) => k(command(id).key, hintOf(id, c2));
-  const change = [h('done'), h('cancel'), h('top3'), k('1 2 3', 'now, next, later'), ...['wait', 'priority', 'due', 'start', 'repeat', 'area', 'project', 'tags', 'person', 'pin'].map(h)];
-  if (state.marked) {
-    return hintLine(lead(`${targets().length} tasks`), ...change, h('copy'), k('⇧↑ ⇧↓', 'more or fewer'), k('esc', 'just one'), h('undo'), h('commands'));
-  }
-  // One keymap for every view: the home list, all tasks, the inbox and the reviews.
-  const back = state.query.trim() ? 'clear search' : state.filter ? 'clear filter' : state.group ? 'ungroup' : onScreen() ? 'home' : null;
-  return hintLine(
-    ...(onScreen() ? [lead(SCREENS[state.screen])] : []), ...(inReview() ? [h('finish'), k('j', 'keep')] : []),
-    ...(c2.suggestions.length ? [h('suggestion')] : []), h('activate'), ...change,
-    ...(c2.item?.pinned ? [k('⇧O ⇧P', 'move pin')] : []), h('edit'), ...(c2.link ? [h('link')] : []), h('note'),
-    k('⇧↑ ⇧↓', 'select several'), h('pause'), h('find'), ...(inAll() ? [] : [h('all')]), h('new'), h('inbox'), h('review'),
-    h('filter'), h('group'), ...(back ? [k('esc', back)] : []), h('undo'), h('commands'), h('settings'), h('keys'),
-  );
+  const where = state.marked ? [lead(`${targets().length} tasks`)] : onScreen() ? [lead(SCREENS[state.screen])] : [];
+  return hintLine(...where, ...hintBar(commandContext()).map(({ key, label }) => k(key, label)));
 }
 
 function renderFull() {
@@ -453,7 +438,6 @@ function renderFull() {
   renderList();
   el.list.querySelector('.sel')?.scrollIntoView({ block: 'nearest' });
   el.hints.innerHTML = hints();
-  el.help.hidden = !state.help;
   renderSettings();
   if (state.commands) renderCommands();
 }
@@ -1186,7 +1170,6 @@ async function setScreen(screen, { keepQuery = false } = {}) {
 // switches are kept in this surface, the suggestion settings in the gateway (/api/settings).
 function openSettings() {
   state.settings = { sel: 0, gateway: null, hotkeys: null, recording: null, collapseDelay: null, vault: null };
-  state.help = false;
   state.chord = null;
   native?.postMessage({ type: 'hotkeys' });
   native?.postMessage({ type: 'collapseDelay' });
@@ -1588,10 +1571,7 @@ const RUN = {
   commands: toggleCommands,
   policy: () => openUrl('https://trotzdem.dev/privacy'),
   licences: () => (native ? native.postMessage({ type: 'licences' }) : openUrl('https://github.com/benpeter/trotzdem-app#licence')),
-  keys: () => {
-    state.help = true;
-    render();
-  },
+  keys: () => openCommands({ keys: true }),
   back: () => {
     if (state.marked) {
       state.marked = null;
@@ -1659,14 +1639,8 @@ document.addEventListener('keydown', async (e) => {
     await RUN[id](e);
     return;
   }
-  // Shift on its own is the way to + # ⇧R, not a key: it must not end a chord or close the help.
+  // Shift on its own is the way to + # ⇧R, not a key: it must not end a chord.
   if (e.key === 'Shift' || e.key === 'CapsLock') return;
-  if (state.help) {
-    e.preventDefault();
-    state.help = false;
-    render();
-    return;
-  }
   if (state.chord) {
     e.preventDefault();
     await resolveChord(e.key);
@@ -1679,7 +1653,8 @@ document.addEventListener('keydown', async (e) => {
   else await RUN[id](e);
 });
 
-// The menu of all commands (⌘K). It lies over the window and changes nothing under it until one runs.
+// The menu of all commands (⌘K), and with { keys: true } the list of all keys (?): one card, one way to type and choose.
+// It lies over the window and changes nothing under it until one runs.
 const RECENT = 5;
 const recentCommands = () => JSON.parse(localStorage.getItem('tro.recent') ?? '[]');
 
@@ -1690,13 +1665,15 @@ function commandContext() {
     items, item: selected(), marked: Boolean(state.marked), screen: state.screen, filter: state.filter, group: state.group, active: state.view.active,
     link: linkOf(selected()), undo: state.view.undo, github: state.view.github, slack: state.slack, obsidian: state.obsidian, native: Boolean(native),
     floaterTop3: state.floaterTop3, today: state.view.today, areas: areaKeys(), suggestions: state.marked ? [] : suggested, hotkeys: state.hotkeys, reviewsDue: state.view.reviewsDue ?? [],
+    back: state.query.trim() ? 'clear search' : state.filter ? 'clear filter' : state.group ? 'ungroup' : onScreen() ? 'home' : null,
   };
 }
 
 function toggleCommands() {
   if (state.commands) {
+    const { keys } = state.commands;
     closeCommands();
-    return;
+    if (!keys) return;
   }
   // In the floater the app makes room first, then opens it (tro.commands).
   if (state.mode !== 'full') {
@@ -1706,11 +1683,17 @@ function toggleCommands() {
     }
     setMode('full');
   }
-  if (!state.view || state.settings?.recording) return;
-  state.commands = { sel: 0, list: [], focus: document.activeElement };
+  if (state.view && !state.settings?.recording) openCommands();
+}
+
+function openCommands({ keys = false } = {}) {
+  state.commands = { keys, sel: -1, list: [], focus: document.activeElement };
   native?.postMessage({ type: 'hotkeys' });
   loadFacets();
   el.commandInput.value = '';
+  el.commandInput.placeholder = keys ? 'Find a key' : 'Type a command';
+  el.commands.setAttribute('aria-label', keys ? 'All keys' : 'Commands');
+  el.commands.classList.toggle('keys', keys);
   el.commands.hidden = false;
   renderCommands();
   el.commandInput.focus();
@@ -1726,24 +1709,40 @@ function closeCommands() {
 
 const lit = (name, at) => [...name].map((ch, i) => (at.includes(i) ? `<b>${esc(ch)}</b>` : esc(ch))).join('').replaceAll('</b><b>', '');
 
+// Rows without an id only explain: they are read, not chosen.
+const nextCommand = (from, step) => {
+  const { list } = state.commands;
+  for (let n = 1; n <= list.length; n += 1) {
+    const i = (from + step * n + list.length * 2) % list.length;
+    if (list[i].id) return i;
+  }
+  return -1;
+};
+
 function renderCommands() {
   const c = commandContext();
   const m = state.commands;
+  const typed = el.commandInput.value;
   const before = m.list[m.sel]?.id;
-  m.list = find(el.commandInput.value, c, recentCommands());
-  m.sel = Math.max(0, m.list.findIndex((r) => r.id === before));
-  el.commandTask.textContent = c.items.length > 1 ? `${c.items.length} tasks` : c.item?.text ?? 'No task selected';
+  m.list = m.keys ? keyList(typed, c) : find(typed, c, recentCommands());
+  // The first match is chosen; in the key list only once something is typed, as it is there to be read.
+  m.sel = before ? m.list.findIndex((r) => r.id === before) : -1;
+  if (m.sel < 0 && (typed.trim() || !m.keys)) m.sel = nextCommand(-1, 1);
+  const task = c.items.length > 1 ? `${c.items.length} tasks` : c.item?.text ?? 'No task selected';
+  el.commandTask.textContent = m.keys ? `All keys · ${task}` : task;
   let group = null;
   let html = '';
-  const grouped = !el.commandInput.value.trim();
+  const grouped = !typed.trim();
   m.list.forEach((r, i) => {
     if (grouped && r.group !== group) {
       html += `${group ? '</div>' : ''}<div role="group" aria-label="${GROUPS[r.group]}"><div class="label" aria-hidden="true">${GROUPS[r.group]}</div>`;
       group = r.group;
     }
-    html += `<div role="option" id="command-${i}" data-n="${i}" aria-selected="${i === m.sel}"${i === m.sel ? ' class="sel"' : ''}><span class="name">${lit(r.name, r.at)}</span>${r.key ? `<kbd>${esc(r.key)}</kbd>` : ''}</div>`;
+    const key = r.key ? `<kbd>${esc(r.key)}</kbd>` : '';
+    const name = `<span class="name">${lit(m.keys ? r.text : r.name, r.at)}</span>`;
+    html += `<div role="option" id="command-${i}" data-n="${i}" aria-selected="false"${r.id ? '' : ' aria-disabled="true"'}>${m.keys ? key + name : name + key}</div>`;
   });
-  el.commandList.innerHTML = html ? html + (group ? '</div>' : '') : '<div class="none">No command matches</div>';
+  el.commandList.innerHTML = html ? html + (group ? '</div>' : '') : `<div class="none">${m.keys ? 'No key' : 'No command'} matches</div>`;
   showCommand();
 }
 
@@ -1755,19 +1754,18 @@ function showCommand() {
     x.setAttribute('aria-selected', on);
     if (on) x.scrollIntoView({ block: 'nearest' });
   }
-  if (sel === 0) el.commandList.scrollTop = 0;
-  if (list.length) el.commandInput.setAttribute('aria-activedescendant', `command-${sel}`);
+  if (sel >= 0 && !list.slice(0, sel).some((r) => r.id)) el.commandList.scrollTop = 0;
+  if (sel >= 0) el.commandInput.setAttribute('aria-activedescendant', `command-${sel}`);
   else el.commandInput.removeAttribute('aria-activedescendant');
 }
 
 async function runCommand(r) {
-  if (!r) return;
+  if (!r?.id) return;
   closeCommands();
   localStorage.setItem('tro.recent', JSON.stringify([r.id, ...recentCommands().filter((id) => id !== r.id)].slice(0, RECENT)));
   // What it lay over ends, as with esc.
   if (state.settings) stopRecording();
   state.settings = null;
-  state.help = false;
   state.chord = null;
   if (state.prompt) closePrompt();
   else render();
@@ -1779,21 +1777,29 @@ async function runCommand(r) {
   else await RUN[r.id]({ key: '' });
 }
 
-el.commandInput.addEventListener('input', () => {
+function filterCommands() {
   state.commands.list = [];
+  el.commandList.scrollTop = 0;
   renderCommands();
-});
+}
+
+el.commandInput.addEventListener('input', filterCommands);
 el.commandInput.addEventListener('keydown', async (e) => {
   const m = state.commands;
   if (!m || e.isComposing) return;
   // Nothing typed here reaches the list; ⌘K itself goes on to the page's own handler, which closes the menu.
   if (commandOf(e) !== 'commands') e.stopPropagation();
-  if (e.key === 'Escape') {
+  const empty = !el.commandInput.value;
+  if (e.key === 'Escape' && m.keys && !empty) {
+    e.preventDefault();
+    el.commandInput.value = '';
+    filterCommands();
+  } else if (e.key === 'Escape' || (e.key === '?' && m.keys && empty)) {
     e.preventDefault();
     closeCommands();
   } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
     e.preventDefault();
-    if (m.list.length) m.sel = (m.sel + (e.key === 'ArrowDown' ? 1 : m.list.length - 1)) % m.list.length;
+    m.sel = e.key === 'ArrowDown' ? nextCommand(m.sel, 1) : nextCommand(Math.max(m.sel, 0), -1);
     showCommand();
   } else if (e.key === 'Enter') {
     e.preventDefault();
@@ -1839,11 +1845,6 @@ el.list.addEventListener('dblclick', async (e) => {
 
 el.counts.addEventListener('click', () => setScreen(inInbox() ? 'focus' : 'inbox'));
 
-el.help.addEventListener('click', () => {
-  state.help = false;
-  render();
-});
-
 // GitHub, mail and Slack links open in the browser, Mail or Slack; a click on one does not select its row.
 document.addEventListener('click', (e) => {
   const a = e.target.closest?.('a.gh, a.mail, a.slack, .about a');
@@ -1873,7 +1874,6 @@ function setMode(mode) {
   if (mode !== 'full' && mode !== 'floater') return;
   if (mode === 'floater') {
     state.chord = null;
-    state.help = false;
     stopRecording();
     state.settings = null;
     if (state.commands) closeCommands();
@@ -1944,7 +1944,6 @@ request('/api/health').then((h) => {
   state.vaultName = h.vaultName;
   state.slack = h.slack;
   state.obsidian = h.obsidian;
-  el.help.querySelector('dl').innerHTML = helpHtml(h.slack);
   render();
 }, () => {});
 render();

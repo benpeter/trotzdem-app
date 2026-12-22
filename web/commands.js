@@ -1,7 +1,7 @@
-// Every command of the full window: its key, its name, when it makes sense, and what the help says. The key handler,
-// the hint bar, the help (?) and the menu (⌘K) read it here; web/app.js runs them (RUN) and gives the context:
+// Every command of the full window: its key, its name, when it makes sense, and what the key list says. The key handler,
+// the hint bar, the key list (?) and the menu (⌘K) read it here; web/app.js runs them (RUN) and gives the context:
 // { items: the tasks the keys change, item: the selected one, marked: several, screen, filter, group, active, link, undo,
-//   slack, obsidian, native, github, floaterTop3, today, areas: [[key, name]], suggestions: [{ key, label }], hotkeys, reviewsDue }.
+//   slack, obsidian, native, github, floaterTop3, today, areas: [[key, name]], suggestions: [{ key, label }], hotkeys, reviewsDue, back: what esc does }.
 import { dayKeyLabels } from '../core/dates.js';
 import { hotkeyLabel } from '../core/hotkeys.js';
 
@@ -166,6 +166,16 @@ export function match(typed, name) {
 
 const plainKey = (key) => key.toLowerCase().replace(/\bcmd\b|\bcommand\b/g, '⌘').replace(/\bshift\b/g, '⇧').replace(/\bctrl\b|\bcontrol\b/g, '⌃').replace(/\b(?:alt|opt|option)\b/g, '⌥').replace(/\benter\b|\breturn\b/g, '⏎').replace(/−/g, '-').replace(/\s+/g, '');
 
+// How well a command fits what was typed: by name, by its key, by other words for it. { score, at }, or null.
+function rate(typed, r) {
+  const word = typed.trim().toLowerCase();
+  const hit = match(typed, r.name);
+  const byKey = r.key && plainKey(r.key) === plainKey(typed) ? 110 : 0;
+  const byWord = word.length > 1 && ` ${r.words.toLowerCase()}`.includes(` ${word}`) ? 50 : 0;
+  if (!hit && !byKey && !byWord) return null;
+  return { score: Math.max(byKey, byWord, r.of ? Math.floor(hit?.score ?? 0) - 5 : hit?.score ?? 0), at: hit?.at ?? [] };
+}
+
 // What the menu lists for what was typed, best first, each with `at`: the letters that matched. Without anything typed: the
 // last used that make sense now, then the others in their groups.
 export function find(typed, c, recent = []) {
@@ -176,80 +186,115 @@ export function find(typed, c, recent = []) {
     const groups = Object.keys(GROUPS);
     return [...last.map((r) => ({ ...r, group: 'recent', at: [] })), ...commands.filter((r) => !last.includes(r)).map((r) => ({ ...r, at: [] })).sort((a, b) => groups.indexOf(a.group) - groups.indexOf(b.group))];
   }
-  const key = plainKey(typed);
-  const word = typed.trim().toLowerCase();
-  const out = [];
-  for (const r of [...commands, ...choicesFor(c)]) {
-    const hit = match(typed, r.name);
-    const byKey = r.key && plainKey(r.key) === key ? 110 : 0;
-    const byWord = word.length > 1 && ` ${r.words.toLowerCase()}`.includes(` ${word}`) ? 50 : 0;
-    const score = Math.max(byKey, byWord, r.of ? Math.floor(hit?.score ?? 0) - 5 : hit?.score ?? 0) + (recent.includes(r.id) ? 0.5 : 0);
-    if (hit || byKey || byWord) out.push({ ...r, at: hit?.at ?? [], score });
-  }
-  return out.sort((a, b) => b.score - a.score);
+  return [...commands, ...choicesFor(c)].map((r) => ({ ...r, ...(rate(typed, r) ?? { score: null }) })).filter((r) => r.score !== null)
+    .map((r) => ({ ...r, score: r.score + (recent.includes(r.id) ? 0.5 : 0) })).sort((a, b) => b.score - a.score);
 }
 
-// The key list (?): the commands of a row, or its own keys, and what they do.
+// The key list (?): what a command does, or keys that are none; in the order it is read.
 export const HELP = [
-  { group: 'task' },
-  { ids: ['down', 'up', 'first', 'last'], keys: '↑ ↓ &nbsp;j k', text: 'move' },
-  { keys: '⇧↑ ⇧↓ &nbsp;⇧J ⇧K', text: 'select several tasks (⇧-click too); the keys then change all of them, esc goes back to one' },
-  { ids: ['activate'], text: 'work on this (it becomes the active task)' },
-  { ids: ['pause'], text: 'pause: no active task. After . or ⏎ on another task you can note where you stopped (⏎ saves, esc skips); the line shows when you come back' },
-  { ids: ['pin'], text: 'pin on/off: pinned tasks sit above the top 3' },
-  { ids: ['pinUp', 'pinDown'], text: 'move a pin up, down' },
-  { ids: ['done'], text: 'done' },
-  { ids: ['cancel'], keys: '−', text: 'cancel' },
-  { ids: ['top3'], text: 'top 3 on/off (⌘, can show them in Reminders, on iPhone and Watch too)' },
-  { ids: ['now', 'next', 'later'], text: 'tier: now, next, later' },
-  { ids: ['suggestion'], text: 'take one of the suggestions shown under the task' },
-  { ids: ['due'], text: 'due date: t today, 1–9 days, w next week, m next month, e type it' },
-  { ids: ['start'], text: 'snooze (start date), same keys as due' },
-  { ids: ['repeat'], text: 'repeat: d day, b weekday, w week, m month, y year, e type it' },
-  { ids: ['priority'], text: 'priority: 1 highest to 5 lowest, 0 none' },
-  { ids: ['area'], text: 'area: the letter of one in use' },
-  { ids: ['project'], text: 'project: one in use (#p/…; tab completes)' },
-  { ids: ['tags'], text: 'tags: ones in use (tab completes)' },
-  { ids: ['person'], text: 'person: the tags with #agenda/ typed (tab completes)' },
-  { keys: '⌘N', text: 'in a, +, # or @: a new area, project, tag or person' },
-  { ids: ['wait'], text: 'waiting for on/off; on a task that is back: keep waiting' },
-  { ids: ['edit'], text: 'edit the title; tab: the whole line' },
-  { ids: ['copy'], text: 'copy the text' },
-  { ids: ['copyLink'], text: 'copy a link to the task (tro://…)' },
-  { ids: ['undo'], text: 'undo' },
-  { ids: ['note'], text: 'open the note the task is in, in Obsidian if you use it' },
-  { ids: ['link'], text: (slack) => `open the task's link: its mail (✉ on the row)${slack ? ', Slack message (the bubble)' : ''} or web page, else its first pull request or issue on GitHub` },
-  { keys: 'merged approved 2 comments', text: 'why a waiting task is back under Today: something happened on GitHub (⌘, turns this on and says for what)' },
-  { keys: '⌫', text: 'in d, s, ⇧R, u, a: clear the value' },
-  { group: 'find' },
-  { ids: ['commands'], text: 'all commands: type part of a name, or its first letters, and ⏎ runs it' },
-  { ids: ['new'], text: 'new task (⌘⏎ adds and starts it)' },
-  { ids: ['find'], text: 'search the list you see (⌘⏎ makes what you typed a new task)' },
-  { ids: ['filter'], text: 'filter any view: a area, + project, # tag, @ person (⌘F esc clears)' },
-  { ids: ['group'], text: 'group any view: d due date, a area, + project, # tag, @ person (the same key or g esc ungroups)' },
-  { group: 'views' },
-  { ids: ['inbox'], text: 'inbox: process tasks without a tier' },
-  { ids: ['review'], text: 'review: d daily, w weekly, m monthly' },
-  { ids: ['finish'], text: 'in a review: it is done' },
-  { ids: ['all'], text: 'all tasks, with the search field and the words you typed' },
-  { ids: ['floaterTop3'], text: 'show pins and top 3 in the floater' },
-  { ids: ['back'], text: 'back one step: clear the search, the filter, the grouping, then home, then the floater' },
-  { group: 'app' },
-  { ids: ['settings'], text: 'settings' },
-  { ids: ['keys'], text: 'this list' },
-  { ids: ['larger', 'smaller', 'normal'], text: 'larger text, smaller, back to normal' },
-  { ids: ['reload'], text: 'reload the page' },
-  { ids: ['quit'], text: 'quit Trotzdem' },
-  { keys: '⌥⌘[', text: 'new task from anywhere, filled with the clipboard' },
-  { keys: '⌥⌘]', text: (slack) => `a task from the mail selected in Mail${slack ? ', the page open in Chrome or Safari, or the Slack message or thread you\'re on' : ' or the page open in Chrome or Safari'}, linking to it` },
-  { keys: 'Shortcuts', text: 'Add a Task, What Am I On? and Finish the Current Task, also in Spotlight, without opening the window' },
-  { keys: '⌥⌘P', text: 'privacy, from anywhere: no floater, only “Trotzdem” in the menu bar' },
-  { group: 'window' },
-  { ids: ['minimize'], keys: '⌘M ⌘W', text: 'minimize to the floater' },
-  { ids: ['hide'], text: 'hide Trotzdem' },
-  { ids: ['fill', 'center'], text: 'fill the screen, center' },
-  { ids: ['left', 'right', 'top', 'bottom', 'return'], keys: '⌃🌐← → ↑ ↓', text: 'left, right, top, bottom half (⌃🌐R back); the Window menu has the quarters and Move to another display' },
+  { group: 'task', ids: ['down', 'up', 'first', 'last'], keys: '↑ ↓  j k', text: 'move' },
+  { group: 'task', keys: '⇧↑ ⇧↓  ⇧J ⇧K', text: 'select several tasks (⇧-click too); the keys then change all of them, esc goes back to one' },
+  { group: 'task', id: 'activate', text: 'work on this (it becomes the active task)' },
+  { group: 'task', id: 'pause', text: 'pause: no active task. After . or ⏎ on another task you can note where you stopped (⏎ saves, esc skips); the line shows when you come back' },
+  { group: 'task', id: 'pin', text: 'pin on/off: pinned tasks sit above the top 3' },
+  { group: 'task', id: 'pinUp', text: 'move a pin up' },
+  { group: 'task', id: 'pinDown', text: 'move a pin down' },
+  { group: 'task', id: 'done', text: 'done' },
+  { group: 'task', id: 'cancel', keys: '−', text: 'cancel' },
+  { group: 'task', id: 'top3', text: 'top 3 on/off (⌘, can show them in Reminders, on iPhone and Watch too)' },
+  { group: 'task', id: 'now', text: 'tier: now' },
+  { group: 'task', id: 'next', text: 'tier: next' },
+  { group: 'task', id: 'later', text: 'tier: later' },
+  { group: 'task', id: 'suggestion', text: 'take one of the suggestions shown under the task' },
+  { group: 'task', id: 'due', text: 'due date: t today, 1–9 days, w next week, m next month, e type it' },
+  { group: 'task', id: 'start', text: 'snooze (start date), same keys as due' },
+  { group: 'task', id: 'repeat', text: 'repeat: d day, b weekday, w week, m month, y year, e type it' },
+  { group: 'task', id: 'priority', text: 'priority: 1 highest to 5 lowest, 0 none' },
+  { group: 'task', id: 'area', text: 'area: the letter of one in use' },
+  { group: 'task', id: 'project', text: 'project: one in use (#p/…; tab completes)' },
+  { group: 'task', id: 'tags', text: 'tags: ones in use (tab completes)' },
+  { group: 'task', id: 'person', text: 'person: the tags with #agenda/ typed (tab completes)' },
+  { group: 'task', keys: '⌘N', text: 'in a, +, # or @: a new area, project, tag or person' },
+  { group: 'task', id: 'wait', text: 'waiting for on/off; on a task that is back: keep waiting' },
+  { group: 'task', id: 'edit', text: 'edit the title; tab: the whole line' },
+  { group: 'task', id: 'copy', text: 'copy the text' },
+  { group: 'task', id: 'copyLink', text: 'copy a link to the task (tro://…)' },
+  { group: 'task', id: 'undo', text: 'undo' },
+  { group: 'task', id: 'note', text: 'open the note the task is in, in Obsidian if you use it' },
+  { group: 'task', id: 'link', text: ({ slack }) => `open the task's link: its mail (✉ on the row)${slack ? ', Slack message (the bubble)' : ''} or web page, else its first pull request or issue on GitHub` },
+  { group: 'task', keys: 'merged approved 2 comments', text: 'why a waiting task is back under Today: something happened on GitHub (⌘, turns this on and says for what)' },
+  { group: 'task', keys: '⌫', text: 'in d, s, ⇧R, u, a: clear the value' },
+  { group: 'find', id: 'commands', text: 'all commands: type part of a name, or its first letters, and ⏎ runs it' },
+  { group: 'find', id: 'new', text: 'new task (⌘⏎ adds and starts it)' },
+  { group: 'find', id: 'find', text: 'search the list you see (⌘⏎ makes what you typed a new task)' },
+  { group: 'find', id: 'filter', text: 'filter any view: a area, + project, # tag, @ person (⌘F esc clears)' },
+  { group: 'find', id: 'group', text: 'group any view: d due date, a area, + project, # tag, @ person (the same key or g esc ungroups)' },
+  { group: 'views', id: 'inbox', text: 'inbox: process tasks without a tier' },
+  { group: 'views', id: 'review', text: 'review: d daily, w weekly, m monthly' },
+  { group: 'views', id: 'finish', text: 'in a review: it is done' },
+  { group: 'views', id: 'all', text: 'all tasks, with the search field and the words you typed' },
+  { group: 'views', id: 'floaterTop3', text: 'show pins and top 3 in the floater' },
+  { group: 'views', id: 'back', text: 'back one step: clear the search, the filter, the grouping, then home, then the floater' },
+  { group: 'app', id: 'settings', text: 'settings' },
+  { group: 'app', id: 'keys', text: 'this list' },
+  { group: 'app', id: 'larger', text: 'larger text' },
+  { group: 'app', id: 'smaller', text: 'smaller text' },
+  { group: 'app', id: 'normal', text: 'text back to its normal size' },
+  { group: 'app', id: 'reload', text: 'reload the page' },
+  { group: 'app', id: 'quit', text: 'quit Trotzdem' },
+  { group: 'app', hotkey: 'capture', keys: '⌥⌘[', text: 'new task from anywhere, filled with the clipboard' },
+  { group: 'app', hotkey: 'mail', keys: '⌥⌘]', text: ({ slack }) => `a task from the mail selected in Mail${slack ? ', the page open in Chrome or Safari, or the Slack message or thread you\'re on' : ' or the page open in Chrome or Safari'}, linking to it` },
+  { group: 'app', keys: 'Shortcuts', text: 'Add a Task, What Am I On? and Finish the Current Task, also in Spotlight, without opening the window' },
+  { group: 'app', id: 'privacy', hotkey: 'privacy', keys: '⌥⌘P', text: 'privacy, from anywhere: no floater, only “Trotzdem” in the menu bar' },
+  { group: 'window', id: 'minimize', keys: '⌘M ⌘W', text: 'minimize to the floater' },
+  { group: 'window', id: 'hide', text: 'hide Trotzdem' },
+  { group: 'window', id: 'fill', text: 'fill the screen' },
+  { group: 'window', id: 'center', text: 'center the window' },
+  { group: 'window', id: 'left', text: 'left half of the screen' },
+  { group: 'window', id: 'right', text: 'right half' },
+  { group: 'window', id: 'top', text: 'top half' },
+  { group: 'window', id: 'bottom', text: 'bottom half; the Window menu has the quarters and Move to another display' },
+  { group: 'window', id: 'return', text: 'back to the size before' },
 ];
 
-export const helpHtml = (slack) => HELP.map((r) => (!r.text ? `<dt class="group">${GROUPS[r.group]}</dt><dd></dd>`
-  : `<dt>${r.keys ?? r.ids.map((id) => BY_ID.get(id).key).join(' ')}</dt><dd>${typeof r.text === 'function' ? r.text(slack) : r.text}</dd>`)).join('');
+// The rows of the key list: all in their groups, or those that fit what was typed, best first. id: the command ⏎ runs, null
+// for one that makes no sense now and for a row that only explains.
+export function keyList(typed, c) {
+  const now = new Set(commandsFor(c).map((r) => r.id));
+  const rows = HELP.map((r) => {
+    const x = BY_ID.get(r.id);
+    const set = r.hotkey && c.hotkeys?.[r.hotkey];
+    return {
+      id: now.has(r.id) && r.id !== 'keys' ? r.id : null, group: r.group, key: set ? hotkeyLabel(set.spec) : r.keys ?? x.key, text: text(r.text, c),
+      name: x?.name ? text(x.name, c) : '', words: x?.words ?? '', at: [],
+    };
+  });
+  const word = typed.trim().toLowerCase();
+  if (!word) return rows;
+  return rows.map((r) => {
+    const s = r.text.toLowerCase();
+    const i = [...s.matchAll(/[\p{L}\p{N}]+/gu)].map((m) => m.index).find((n) => s.startsWith(word, n)) ?? -1;
+    const score = Math.max(rate(typed, r)?.score ?? 0, i === 0 ? 90 : i > 0 ? 45 : 0);
+    return { ...r, score, at: i < 0 ? [] : Array.from(word, (_, n) => i + n) };
+  }).filter((r) => r.score > 0).sort((a, b) => b.score - a.score);
+}
+
+// The hint bar: { key, label } of three keys that always stay in their place, three that fit the task and the view, how to
+// get back, the menu and the key list. The others are in those two.
+export function hintBar(c) {
+  const h = (id) => ({ key: BY_ID.get(id).key, label: hintOf(id, c) });
+  const last = [...(c.back ? [{ key: 'esc', label: c.back }] : []), h('commands'), h('keys')];
+  if (c.marked) return [...['done', 'due', 'start', 'wait', 'area'].map(h), { key: 'esc', label: 'just one' }, h('commands'), h('keys')];
+  const t = c.item;
+  const fits = [
+    ...(inReview(c) ? [h('finish'), { key: 'j', label: 'keep' }] : []),
+    ...(t?.news ? [h('wait')] : []),
+    ...(t?.active ? [h('pause')] : []),
+    ...(t && !t.tier && !t.wf ? [{ key: '1 2 3', label: 'now, next, later' }, h('area')] : []),
+    ...(t?.overdue ? [h('due'), h('start')] : []),
+    ...(c.link ? [h('link')] : []),
+    ...(t ? [h('due'), h('start'), h('wait'), h('top3')] : ['inbox', 'all', 'find'].filter((id) => id !== c.screen).map(h)),
+  ].filter((x, i, list) => list.findIndex((y) => y.key === x.key) === i);
+  const review = c.reviewsDue.length && !inReview(c) ? [h('review')] : [];
+  return [h('activate'), h('done'), h('new'), ...fits.slice(0, 3 - review.length), ...review, ...last];
+}
