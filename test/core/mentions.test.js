@@ -83,6 +83,24 @@ test('a short mention of what the task links to in full is a link to it, without
   assert.deepEqual(links(`${PR(82, 'Cart')} ${PR(83, 'Checkout')}: rebase PRs 82 and 83`).slice(2).map((l) => l[0]), ['PRs 82', '83']);
 });
 
+test('three digits or more need no words around them, unless they look like a year; fewer do', () => {
+  for (const [text, ...shown] of [
+    ['asks him to look at 113 again', '113'], ['merges right after 1154, since Leo waits', '1154'],
+    ['the `getLimiter` that 1154 removes', '1154'], ['(57 has to be released before 1154 merges)', '57', '1154'], ['57 must be merged', '57'], ['57 needs to be reviewed first', '57'],
+    ['57 muss erst gemergt werden', '57'], ['113 blockiert Leo', '113'], ['schau dir 113 nochmal an', '113'], ['Mira fragt nach 1154', '1154'], ['what 113 and 1154 change', '113', '1154'],
+    ['1154 am Montag mergen', '1154'], ['57, 1154', '1154'], ['once 2026 is merged', '2026'], ['mark 2026 ready', '2026'], ['ask about 2026', null], ['look at 57 again', null], ['113er', null], ['57 people must be invited', null],
+  ]) {
+    const all = [57, 113, 1154, 2026].map((n) => PR(n, `T${n}`)).join(' ');
+    assert.deepEqual(links(`${all} ${text}`).slice(4).map((l) => l[0]), shown.filter(Boolean), text);
+  }
+});
+
+test('an owner the notes know is enough where it is given', () => {
+  assert.deepEqual(links('suggestion on acme/tool PR #3'), [['acme/tool PR #3', 'acme/tool/issues/3']]);
+  assert.deepEqual(links('suggestion on acme/tool PR 3, then 3 again'), [['acme/tool PR 3', 'acme/tool/issues/3']]);
+  assert.deepEqual([links('suggestion on other/tool PR #3'), links('and/or PR 3')], [[], []]);
+});
+
 test('a number two links share, or none has, stays plain', () => {
   assert.deepEqual(links('acme/web#12 and acme/api#12: merge PR 12, mark #12 ready').map((l) => l[0]), ['acme/web#12', 'acme/api#12']);
   assert.deepEqual(links('acme/web#12: see #13 and PR 14').map((l) => l[0]), ['acme/web#12']);
@@ -101,7 +119,7 @@ const ORDINARY = {
     'um 12 anrufen', 'um 12 mergen wir', 'um 12 schließen wir', 'um 12 Uhr', 'gegen 12', 'bis 12 fertig', 'ab 12', 'am 12.', 'am 12. Dezember', 'am 12.12.', '12 Uhr', '12 Gäste einladen', 'für 12 Personen', '12 Euro', '12,50 €', 'KW 12', 'Seite 12', 'Punkt 12', 'Hausnummer 12', 'Bahnhofstraße 12', 'Nr. 12', 'Raum 12', 'Klasse 12', 'die 12 ist fertig', 'nach 12 Tagen', 'zwischen 10 und 12', '12 Stück bestellen', 'alle 12 prüfen', 'mit 12 Leuten', 'vor 12 Jahren',
   ],
   1154: [
-    'invoice 1154', 'Rechnung 1154', 'pay 1154 €', 'pay 1154 francs', 'about 1154 lines', '1154 lines', '1154 Zeilen', 'port 1154', 'error 1154', 'at 1154 m', 'Total: 1154', 'Total 1154', 'house 1154', 'Bahnhofstrasse 1154, Bern', 'PLZ 1154', '1,154', '1.154', '1154.50', '1 1154', 'line 1154', 'order 1154.', 'ticket 1154', 'since 1154', 'from 1154 to 1200', '1154 people', 'after 1154 days', 'mark 1154 rows', '0x1154', 'ab1154', '1154ab', 'für 1154 Franken', 'nach 1154 Metern', 'Ticket 1154, dann heim', 'Konto 1154', '1154/2', '1154-1160', '41 1154 22', 'over 1154', '1154 kWh',
+    'invoice 1154', 'Rechnung 1154', 'pay 1154 €', 'pay 1154 francs', 'about 1154 lines', '1154 lines', '1154 Zeilen', 'port 1154', 'error 1154', 'at 1154 m', 'Total: 1154', 'Total 1154', 'house 1154', 'Bahnhofstrasse 1154, Bern', 'PLZ 1154', '1,154', '1.154', '1154.50', '1 1154', 'line 1154', 'order 1154.', 'ticket 1154', 'from 1154 to 1200', '1154 people', 'after 1154 days', 'mark 1154 rows', '0x1154', 'ab1154', '1154ab', 'für 1154 Franken', 'nach 1154 Metern', 'Ticket 1154, dann heim', 'Konto 1154', '1154/2', '1154-1160', '41 1154 22', 'um 1154', 'gegen 1154 los', 'meet at 1154', 'at 1154 Uhr', 'ca. 1154', 'nur 1154', 'fast 1154', 'Bahnhofweg 1154', 'src/1154/a', '1154/src', '1154-fix', 'fix-1154', 'v1154', 'other-repo 1154', 'Jira 1154', 'Tel. 1154', '1154 tests fail', '1154 files', '1154 Dateien', '1154 Euro', 'CHF 1154', 'EUR 1154', '1154 KB', '1154 px', 'PIN 1154', 'room 1154', 'commit 1154', '1154 mal', '1154 times', '1154 of 2000', '1154, 1155 and 1156 rows',  'over 1154', '1154 kWh',
   ],
   2026: ['by 2026', 'in 2026', 'after 2026', 'after 2026, maybe', 'and 2026', 'mit 2026', 'Budget 2026', '2026 is a good year', 'until 2026', 'before 2026.', 'plan 2025 and 2026', 'nach 2026'],
   1: ['#1 priority', 'the 1 thing', '1 is enough', 'plan #1', 'idea #1', 'Punkt #1', 'part 1', 'Q1', '1. call Leo', 'day 1', 'team 1', '1 PR', '1 issue', '1 of 2', 'one PR, 1 day', 'top #1'],
