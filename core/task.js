@@ -203,7 +203,8 @@ export function displayText(task) {
     .replace(HASHTAGS_RE, ' ')
     .replace(/\[\[([^\]|]+)\|([^\]]+)\]\]/g, '$2')
     .replace(/\[\[([^\]]+)\]\]/g, '$1')
-    .replace(/\[((?:\\.|[^\]\\])+)\]\([^)]*\)/g, (_, label) => label.replace(/\\([[\]#])/g, '$1'))
+    .replace(/(?<!\\)\[((?:\\.|[^\]\\])+)\]\([^)]*\)/g, '$1')
+    .replace(/\\([[\]#])/g, '$1')
     .replace(/\s+/g, ' ')
     .trim();
 }

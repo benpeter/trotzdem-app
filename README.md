@@ -51,7 +51,8 @@ it.
 notification says so. The first time, macOS asks whether Trotzdem may control Mail. In Slack (not in the
 App Store edition) it does the same for the message you point at or the thread you have open, with a title a small model writes
 (below); the first time, macOS asks to allow Trotzdem under Accessibility. In Chrome or Safari it takes
-the page in the front tab: its title, linking to it. The first time, macOS asks whether Trotzdem may
+the page in the front tab: its title, linking to it. A pull request, an issue or a discussion on GitHub becomes its
+title and the reference as the link: "Faster product images acme/web-shop#12". The first time, macOS asks whether Trotzdem may
 control the browser.
 
 The Window menu has what other Mac apps have there. `⌘M` (or `⌘W`) minimizes the full view to the
@@ -192,7 +193,7 @@ Pull requests and issues on GitHub are links in a task's text; a click opens the
 
 | In the task | A link when |
 |---|---|
-| `[Faster product images](https://github.com/acme/web-shop/pull/12)`, a plain address, `acme/web-shop#12` | always |
+| `[Faster product images](https://github.com/acme/web-shop/pull/12)`, a plain address, `acme/web-shop#12` | always; when the title itself names the reference, only that part is the link |
 | `web-shop#12`, `web-shop PR 12` | your notes name that repository in full somewhere, for one owner only |
 | `acme/web-shop PR #12` | your notes name a repository of `acme` in full somewhere |
 | `#12`, `PR 12`, `issue 12` | the task also names one pull request or issue with that number in full or by its repository |
@@ -200,7 +201,8 @@ Pull requests and issues on GitHub are links in a task's text; a click opens the
 | `12` or `2026`, as in "mark 12 ready" or "12's branch" | the same, and the words around it speak of a pull request |
 
 Everything else stays text, also a mention Trotzdem can't be sure of. A `#12` stays a tag as well, and the notes
-don't change. `⌘,` opens the settings, where the links can be turned off.
+don't change. Editing a title (`e`) that names its own pull request makes the reference the link and the rest plain text.
+A discussion is a link without a state. `⌘,` opens the settings, where the links can be turned off.
 
 ## Search
 
@@ -225,8 +227,8 @@ long as no other task has the same block id. A link to a task that is done says 
 A task that links to a mail shows an envelope in front of its labels, one that links to Slack a
 speech bubble; a click on it, or `l`, opens the mail in Mail or the message in Slack. Without either,
 `l` opens the task's first web link, or else its first pull request or issue. `⌥⌘]` makes such tasks
-(above). For a mail the link text is the subject, and for a page its title, with brackets and `#12`
-kept as text rather than tags.
+(above). For a mail the link text is the subject, and for a page its title (on GitHub the reference, behind the title),
+with brackets and `#12` kept as text rather than tags.
 
 Slack's app opens a message only from its own `slack://` links, which name the workspace by its id;
 a link like `https://sample-team.slack.com/archives/…` doesn't. Trotzdem learns the ids from Slack's window.

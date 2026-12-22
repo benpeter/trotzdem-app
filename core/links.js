@@ -1,3 +1,5 @@
+import { githubPage } from './mentions.js';
+
 // Links in task text: to tasks, mails, Slack and web pages.
 // A link to a task: tro://task/<block id>?file=<path>. The block id (^id at the end of the line,
 // what Obsidian links to as well) names the task; the file is a hint, so a link still finds a task
@@ -55,12 +57,34 @@ export function mailTaskText({ subject = '', messageId }) {
   return `[${escapeLabel(label)}](message://%3C${encodeId(messageId)}%3E)`;
 }
 
+// What GitHub writes behind the title of a pull request, an issue or a discussion, in either order, also as a browser
+// translates it.
+const REPO = String.raw` · [\w.-]+\/[\w.-]+`;
+const added = (number) => new RegExp(String.raw`^(.*?)(?:${REPO})? · (Pull[ -]Request|Pull-Anfrage|Issue|Problem|Discussion|Diskussion) (?:#|Nr\. ?)${number}(?:${REPO})?(?: · GitHub)?$`, 'i');
+const AUTHOR_RE = / (?:by|von) [\w-]+(?:\[bot\])?$/;
+
+// In plain text brackets matter to Markdown only where a link could begin.
+const escapeText = (s) => (/[[\]]/.test(s.replace(/\[[^[\]^][^[\]]*\](?!\()/g, '')) ? escapeLabel(s) : s.replace(/(^|\s)#/g, '$1\\#'));
+
+// Its title, and the reference as the link: Fix the header [acme/web#12](https://github.com/acme/web/pull/12).
+function githubTaskText(title, url, { owner, name, kind, number }) {
+  const all = title.replace(/\s+/g, ' ').trim();
+  const m = all.match(added(number));
+  const own = m ? (kind === 'pull' ? m[1].replace(AUTHOR_RE, '') : m[1]) : all;
+  const at = new URL(url);
+  at.searchParams.delete('notification_referrer_id');
+  const link = `[${owner}/${name}#${number}](${encodeParens(at.href.replace(/\/$/, ''))})`;
+  return `${escapeText(own.trim())} ${link}`.trim();
+}
+
 // A task text for a web page (the Mac app's shortcut in a browser): its title linking to it, else its
 // address without the scheme. Only web pages count, not a browser's own pages or files.
 const PAGE_RE = /^https?:\/\/\S+$/i;
 
 export function pageTaskText({ title = '', url }) {
   if (typeof url !== 'string' || !PAGE_RE.test(url)) return null;
+  const page = githubPage(url);
+  if (page) return githubTaskText(title, url, page);
   const label = title.replace(/\s+/g, ' ').trim() || url.replace(/^https?:\/\//i, '');
   return `[${escapeLabel(label)}](${encodeParens(url)})`;
 }
