@@ -1,7 +1,8 @@
 // Tasks of one markdown file, with what the TRO filter needs: line, heading, frontmatter flag, and the
-// area its folder stands for (folders, core/rules.js).
+// area its folder stands for (folders, core/rules.js), and where you stopped (core/where.js).
 import { areaFromPath } from './rules.js';
 import { parseTaskLine } from './task.js';
+import { columns, listItem, parseWhere } from './where.js';
 
 const FENCE_RE = /^ {0,3}(`{3,}|~{3,})/;
 // Obsidian only flags a list item as a task when text follows the checkbox (unlike the plugin regex).
@@ -27,6 +28,8 @@ export function parseFile(path, text, folders = {}) {
   const tasks = [];
   let fence = null;
   let header = null;
+  // The list items the line is under, outermost first: { width, task }.
+  let above = [];
   for (let i = end; i < lines.length; i += 1) {
     const line = lines[i];
     const f = line.match(FENCE_RE);
@@ -41,10 +44,19 @@ export function parseFile(path, text, folders = {}) {
     const h = line.match(HEADING_RE);
     if (h) {
       header = h[2];
+      above = [];
       continue;
     }
     const t = TASK_ITEM_RE.test(line) && parseTaskLine(line);
-    if (t) tasks.push(Object.assign(t, { path, line: i, raw: line, header, id: `${path}:${i}`, fileDoNotTrack: doNotTrackTasks, folderArea }));
+    if (t) tasks.push(Object.assign(t, { path, line: i, raw: line, header, id: `${path}:${i}`, fileDoNotTrack: doNotTrackTasks, folderArea, where: null }));
+    const item = listItem(line);
+    if (!item) continue;
+    const width = columns(item.indent);
+    above = above.filter((x) => x.width < width);
+    const parent = above.at(-1)?.task;
+    const where = parent && !parent.where && parseWhere(line);
+    if (where) parent.where = { line: i, raw: line, text: where.text };
+    above.push({ width, task: t || null });
   }
   return { path, doNotTrackTasks, tasks };
 }

@@ -77,6 +77,13 @@ test('it needs text, and a task that is still there', async () => {
   assert.equal(await file('a.md'), '- [ ] A #now');
 });
 
+test('a task that moved while you typed is found by its line', async () => {
+  const { act, post, file } = await setup({ 'a.md': '- [ ] A #now\n- [ ] B #now\n- [ ] C #now' });
+  await act('A', 'where', 'x');
+  assert.equal((await post('/api/act', { id: 'a.md:1', raw: '- [ ] B #now', action: 'where', value: 'y' })).body.touched.text, 'B');
+  assert.equal(await file('a.md'), '- [ ] A #now\n\t- ⏸️ x\n- [ ] B #now\n\t- ⏸️ y\n- [ ] C #now');
+});
+
 test('it is an undo step of its own: the first undo takes the line out, the second goes back to the task', async () => {
   const start = '- [ ] A #now #doing\n- [ ] B #now\n';
   const { act, post, file } = await setup({ 'a.md': start });

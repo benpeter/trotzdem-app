@@ -92,8 +92,8 @@ days, monthly after 30). The hint bar lists every key.
 | --- | --- |
 | `↑` `↓` or `j` `k` | move |
 | `⇧↑` `⇧↓` or `⇧J` `⇧K` | select several tasks (`⇧`-click too); the keys below then change all of them in one step, one `⌘Z` undoes it, `esc` goes back to one. `w`, `t` and `p` turn on for all unless all have it, then off; `#` and `@` start from the tags they share and add or take out only those. `⏎`, `e`, `o`, `l` and the suggestions are for one task |
-| `⏎` | work on the selected task |
-| `.` | pause, so nothing is active |
+| `⏎` | work on the selected task; leaving another one asks where you stopped on it (below) |
+| `.` | pause, so nothing is active; asks where you stopped |
 | `p` | pin on or off; pinned tasks sit above the top 3 |
 | `⇧O` `⇧P` | move a pinned task up or down |
 | `x` / `-` | done / cancel (`⌘Z` undoes) |
@@ -147,6 +147,18 @@ What you type in a picker matches anywhere in a name: `mira` finds `#agenda/mira
 A repeat (`🔁`) is the Tasks plugin's rule, and done on a repeating task writes the next one the way
 the plugin would, whether Obsidian runs or not. Give the task a due or start date too: the next date
 counts from it, and a task without one comes back the day it is done.
+
+### Where was I
+
+When you pause (`.`) or start another task while one is active (`⏎`, or `⌘⏎` on a new one), the prompt
+line asks where you stopped on the task you left. `⏎` saves the line; `esc` or an empty line skips it,
+and the switch stands either way. While you work on that task again, the line shows under its title in
+the floater and in the full view. A task has one such line: next time the prompt starts with it, selected,
+and what you save takes its place. `⌘,` turns the question off.
+
+It is a bullet under the task in your note, `- ⏸️ page 4, the table`, indented like the bullets
+around it. It has no checkbox, so it is no task, and you can write, change or delete it by hand. It is an
+undo step of its own. The next occurrence of a repeating task starts without it.
 
 `⌘F` narrows the full view to one area (`a` then the area's letter), project (`+`), tag (`#`) or
 person (`@`, the `#agenda/…` tags), with tab completing from what is in use. Nested projects and tags count (`+kitchen` shows
@@ -335,6 +347,8 @@ emoji fields.
   scheduled date dropped). `scripts/recurrence-parity.mjs` compares it with the plugin in a running
   Obsidian: on 2026-12-16 all 153 lines matched, the 22 repeating tasks of the vault and made-up
   rules and dates. A rule the plugin can't read is refused, and the line stays as it is.
+- Where you stopped is a bullet with `⏸️` under the task (`core/where.js`); the first one directly
+  under a task counts, and a subtask has its own.
 - An edit rewrites one line and leaves the rest of the file byte for byte. It first checks that the
   line is still what the app showed, and finds it again if it moved.
 

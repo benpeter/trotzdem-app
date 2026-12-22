@@ -3,7 +3,7 @@ import { hotkeyFromEvent, hotkeyLabel } from '/core/hotkeys.js';
 import { foldersText, parseFolders } from '/core/rules.js';
 import { linkify, obsidianUrl, parseTaskUrl, slackLink, taskUrl } from '/core/links.js';
 import { setBody, setTitle, taskBody, taskTitle } from '/core/title.js';
-import { letterKeys, matchNames } from '/core/views.js';
+import { letterKeys, matchNames, movedId } from '/core/views.js';
 
 const native = window.webkit?.messageHandlers?.tro ?? null;
 const $ = (s) => document.querySelector(s);
@@ -38,6 +38,7 @@ const FREE_CHORDS = ['review', 'filter', 'filterArea', 'group'];
 const OPTIONS = [
   ['ghLinks', 'Link GitHub references like acme/web-shop#123', true],
   ['suggest', 'Suggest an area, project, tags and waiting for from similar tasks', true],
+  ['where', 'Ask where you stopped when you pause or switch tasks', true],
 ];
 // The gateway's suggestion settings: the bar each kind of label has to clear, changed in 5% steps.
 const BARS = [['area', 'Area'], ['project', 'Project'], ['tag', 'Tags'], ['wf', 'Waiting for']];
@@ -60,6 +61,8 @@ const state = {
   marked: null,
   anchorId: null,
   picked: null,
+  // The rows last shown, to follow a task whose line moved.
+  shown: [],
   prompt: null,
   chord: null,
   help: false,
@@ -142,14 +145,21 @@ function rows() {
   if (!v) return [];
   if (onScreen()) return v.sections.flatMap((s) => s.tasks.map((t) => ({ item: t, section: s.id })));
   const list = v.active ? [{ item: v.active, section: 'active' }] : [];
-  const listed = new Set([v.active?.id, ...v.sections.flatMap((s) => s.tasks.map((t) => t.id))]);
-  if (state.picked && !listed.has(state.picked.id)) list.push({ item: state.picked, section: 'picked' });
+  // Listed already, maybe on another line by now.
+  const isPicked = (t) => t && (t.id === state.picked.id || (t.path === state.picked.path && t.raw === state.picked.raw));
+  if (state.picked && ![v.active, ...v.sections.flatMap((s) => s.tasks)].some(isPicked)) list.push({ item: state.picked, section: 'picked' });
   for (const s of v.sections) for (const t of s.tasks) list.push({ item: t, section: s.id });
   return list;
 }
 
 function syncSelection() {
   const list = rows();
+  const items = list.map((r) => r.item);
+  const follow = (id) => movedId(id, state.shown, items);
+  state.selId = follow(state.selId);
+  state.anchorId = follow(state.anchorId);
+  if (state.marked) state.marked = new Set([...state.marked].map(follow));
+  state.shown = items;
   if (state.selId === null) state.marked = null;
   // A task grouped under two tags is listed twice: stay on the row you are on.
   let i = list[state.selIndex]?.item.id === state.selId ? state.selIndex : list.findIndex((r) => r.item.id === state.selId);
@@ -273,6 +283,7 @@ const row = (t, i, sel, opts) => `<div class="row${sel ? ' sel' : ''}${marked(t)
 const activeCard = (t, sel) => `<div class="active-card${sel ? ' sel' : ''}${marked(t)}" data-i="0">`
   + '<div class="eyebrow">Working on</div>'
   + `<div class="title">${textHtml(t.text)}</div>`
+  + (t.where ? `<div class="where" title="${esc(t.where)}">${esc(t.where)}</div>` : '')
   + `<div class="meta">${meta(t, { top3: true })}</div>${suggestStrip(t, sel)}</div>`;
 
 function sectionTitle(id) {
@@ -335,6 +346,7 @@ function hints() {
   if (p?.kind === 'find') {
     return hintLine(k('↓ ⏎', 'to the list'), ...(inAll() ? [] : [k('⌘/', 'all tasks')]), k('⌘⏎', 'new task from what you typed'), k('esc', 'close'));
   }
+  if (p?.kind === 'where') return hintLine(k('⏎', 'save'), k('esc', 'skip'));
   if (p?.kind === 'area') return hintLine(k('⏎', 'create'), k('esc', 'cancel'));
   if (p?.kind === 'capture') return hintLine(k('⏎', 'add to inbox'), k('⌘⏎', 'add and work on it'), k('esc', 'cancel'));
   if (p?.kind === 'title') return hintLine(k('⏎', 'save'), k('tab', 'whole line'), k('esc', 'cancel'));
@@ -402,8 +414,9 @@ function renderFloater() {
   const a = v.active;
   const list = state.floaterTop3 ? v.sections.filter((s) => s.id === 'pinned' || s.id === 'top3').flatMap((s) => s.tasks) : [];
   const cls = (t) => [t.pinned && 'pin', t.overdue && 'late'].filter(Boolean).join(' ');
-  el.floater.innerHTML = `<div class="f-inner${list.length ? ' with-list' : ''}" style="--n: ${list.length}">`
+  el.floater.innerHTML = `<div class="f-inner${list.length ? ' with-list' : ''}${a?.where ? ' with-where' : ''}" style="--n: ${list.length}">`
     + `<div class="f-active${a ? '' : ' empty'}"><span class="dot"></span><span class="txt">${a ? esc(a.text) : 'Nothing in progress'}</span></div>`
+    + (a?.where ? `<div class="f-where">${esc(a.where)}</div>` : '')
     + (list.length ? `<ol class="f-list">${list.map((t) => `<li class="${cls(t)}">${esc(t.text)}</li>`).join('')}</ol>` : '')
     + '</div>';
 }
@@ -489,6 +502,7 @@ async function act(item, action, value, extra = {}) {
     render();
     if (DONE_TOAST[action]) toast(`${DONE_TOAST[action]} · ⌘Z undoes`);
     if (action === 'pin') toast(v.touched?.pinned ? 'Pinned · ⇧O ⇧P move it' : 'Unpinned');
+    askWhere(v.left);
     return v;
   } catch (e) {
     handleError(e);
@@ -627,6 +641,14 @@ function closePrompt() {
   render();
 }
 
+// After a pause or a switch: where you stopped on the task you left. The switch has happened; esc or
+// an empty line leaves it at that.
+function askWhere(left) {
+  if (!left || !state.prefs.where || state.mode !== 'full') return;
+  openPrompt('where', { label: `Where was I · ${left.text}`, value: left.where ?? '', placeholder: 'where you stopped, in one line', item: left });
+  el.input.select();
+}
+
 // The areas, projects and tags the open tasks use: the only ones the pickers offer.
 async function loadFacets() {
   try {
@@ -735,6 +757,7 @@ async function capture(text, start) {
     pick(v.touched);
     render();
     toast(start ? 'Added. Working on it' : 'Added to the inbox');
+    askWhere(v.left);
   } catch (e) {
     handleError(e);
   }
@@ -760,6 +783,11 @@ async function submitPrompt(p, value, withMeta, withNew = false) {
   }
   if (p.kind === 'capture') {
     await capture(value, withMeta);
+    return;
+  }
+  // The line stays in the field until it is written.
+  if (p.kind === 'where') {
+    if (!value.trim() || await act(p.item, 'where', value)) closePrompt();
     return;
   }
   if (p.kind === 'area') {

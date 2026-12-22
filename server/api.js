@@ -14,6 +14,7 @@ import {
 } from '../core/task.js';
 import { completeRepeating } from '../core/recurrence.js';
 import { areaFromPath } from '../core/rules.js';
+import { whereLine } from '../core/where.js';
 import {
   ACTIVE_TAG, GROUPS, REVIEWS, TIERS, TOP3_TAG, WF_TAG, allView, facets, focusView, groupView, inboxView, isFreeTag, isInbox,
   reviewView, reviewsDue, toItem,
@@ -185,15 +186,42 @@ export function createApi({
       return [await vault.edit(id, raw, (l) => complete(setTag(l, ACTIVE_TAG, false), today()))];
     }
     // A repeat rule or 🏁: the lines the Tasks plugin would write, the next one without #top3.
-    return [await vault.edit(id, raw, (l) => {
-      let lines;
-      try {
-        lines = completeRepeating(setTag(l, ACTIVE_TAG, false), today(), vault.recurrence);
-      } catch (e) {
-        throw new ApiError(400, `${e.message}; ⇧R changes it`);
-      }
-      return lines.map((x) => (parseTaskLine(x)?.status === ' ' ? setTag(x, TOP3_TAG, false) : x));
-    })];
+    let lines;
+    try {
+      lines = completeRepeating(setTag(raw, ACTIVE_TAG, false), today(), vault.recurrence);
+    } catch (e) {
+      throw new ApiError(400, `${e.message}; ⇧R changes it`);
+    }
+    lines = lines.map((x) => (parseTaskLine(x)?.status === ' ' ? setTag(x, TOP3_TAG, false) : x));
+    // Where you stopped stays with the done line: it moves up to it when the next one is written below,
+    // and goes when 🏁 deletes the task.
+    const { where, line } = taskAt(id, raw);
+    if (!where || parseTaskLine(lines.at(-1) ?? '')?.status === 'x') return [await vault.edit(id, raw, () => lines)];
+    const block = linesOf(pathOf(id)).slice(line, where.line + 1);
+    const [first, ...rest] = lines;
+    const kept = first && parseTaskLine(first).status === 'x' ? [first, where.raw, ...rest] : lines;
+    return [await vault.replace(pathOf(id), line, block, [...kept, ...block.slice(1, -1)])];
+  }
+
+  const linesOf = (path) => (vault.text(path) ?? '').split('\n').map((l) => l.replace(/\r$/, ''));
+  // The task on this line, or where it moved to in its note; a conflict when the line reads differently by now.
+  function taskAt(id, raw) {
+    const same = vault.allTasks().filter((x) => x.path === pathOf(id) && x.raw === raw);
+    const t = same.find((x) => x.id === id) ?? (same.length === 1 ? same[0] : null);
+    if (!t) throw new ApiError(409, 'The task changed since it was shown; refreshed.');
+    return t;
+  }
+
+  // Where you stopped (core/where.js): one line under the task, in place of the one it has.
+  // Returns the patches and the task's id.
+  async function where(id, raw, value) {
+    const text = typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : '';
+    need(text, 'where you stopped must not be empty');
+    const t = taskAt(id, raw);
+    if (t.where?.text === text) return { patches: [], touched: t.id };
+    const line = whereLine(linesOf(t.path), t.line, text);
+    const patch = t.where ? await vault.replace(t.path, t.where.line, [t.where.raw], [line]) : await vault.edit(t.id, raw, (l) => [l, line]);
+    return { patches: [patch], touched: t.id };
   }
 
   // Pin lines that point at the task on this line, last first so earlier line numbers hold.
@@ -284,6 +312,7 @@ export function createApi({
     if (action === 'pin') return { patches: await pin(id, raw), touched: id };
     // A block id for a link to the task (core/links.js).
     if (action === 'link') return { patches: (await ensureBlockId(id, raw)).patches, touched: id };
+    if (action === 'where') return where(id, raw, value);
     if (action === 'pinUp' || action === 'pinDown') {
       return { patches: await movePin(id, raw, action === 'pinUp' ? -1 : 1), touched: id };
     }
@@ -331,6 +360,14 @@ export function createApi({
     const patch = await vault.append(inbox, line);
     return [patch, ...(start ? await clearActive(`${inbox}:${patch.line}`) : [])];
   }
+
+  // The active task, and after a pause or a switch the same one again as the task you left (null when
+  // it is still active). Taking #doing off moves no lines, so it is where it was.
+  const activeTask = () => vault.tasks().find((t) => t.tags.includes(ACTIVE_TAG)) ?? null;
+  const leftNow = (before) => {
+    const item = before && itemOf(before.id);
+    return item && !item.active ? item : null;
+  };
 
   function remember(patches) {
     if (!patches.length) return;
@@ -391,15 +428,17 @@ export function createApi({
     // { id, raw, action, value }, or { items: [{ id, raw, value? }], action, value } for several tasks.
     'POST /api/act': async ({ body }) => {
       viewName(body?.view);
+      const before = ['pause', 'activate'].includes(body?.action) ? activeTask() : null;
       const { patches, touched } = body?.items !== undefined ? await actAll(body) : await act(body ?? {});
       remember(patches);
-      return viewWith(touched, body?.view, filterOf(body?.filter));
+      return { ...viewWith(touched, body?.view, filterOf(body?.filter)), left: leftNow(before) };
     },
     'POST /api/capture': async ({ body }) => {
       viewName(body?.view);
+      const before = activeTask();
       const patches = await capture(body ?? {});
       remember(patches);
-      return viewWith(`${patches[0].path}:${patches[0].line}`, body?.view, filterOf(body?.filter));
+      return { ...viewWith(`${patches[0].path}:${patches[0].line}`, body?.view, filterOf(body?.filter)), left: leftNow(before) };
     },
     // A task from a mail (the Mac app's mail shortcut): { subject, messageId } from Mail.
     'POST /api/capture/mail': async ({ body }) => {

@@ -98,11 +98,20 @@ export function toItem(t, today, { pinned = false } = {}) {
     recurring: Boolean(t.recurrence),
     recurrence: t.recurrence,
     pinned,
+    where: t.where?.text || null,
     blockId: t.blockId,
     mail: mailLink(t.description),
     slack: slackLink(t.description),
     link: firstLink(t.description),
   };
+}
+
+// Ids are lines, so a line that comes or goes moves the tasks below it: the id a row has now, found by
+// its line text. before, after: the rows of the last view and of this one.
+export function movedId(id, before, after) {
+  const was = before.find((t) => t.id === id);
+  if (!was || after.some((t) => t.id === id && t.raw === was.raw)) return id;
+  return after.find((t) => t.path === was.path && t.raw === was.raw)?.id ?? id;
 }
 
 export function focusView(all, today, { pins = [], filter = {} } = {}) {

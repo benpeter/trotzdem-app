@@ -190,7 +190,7 @@ export class Vault extends EventEmitter {
       const out = await fn(raw, { path });
       const after = Array.isArray(out) ? out : [out];
       const eol = eolOf(pieces[i], '');
-      const lineEol = eolOf(pieces[i], '\n');
+      const lineEol = eolOf(pieces[i], eolOf(pieces[0], '\n'));
       pieces.splice(i, 1, ...after.map((l, k) => l + (k === after.length - 1 ? eol : lineEol)));
       await this.write(path, pieces);
       return { path, line: i, before: [raw], after };
@@ -203,7 +203,7 @@ export class Vault extends EventEmitter {
       const pieces = splitLines(await this.read(path));
       const i = locate(pieces, line, before);
       const eol = eolOf(pieces[i + before.length - 1], '');
-      const lineEol = eolOf(pieces[i], '\n');
+      const lineEol = eolOf(pieces[i], eolOf(pieces[0], '\n'));
       pieces.splice(i, before.length, ...after.map((l, k) => l + (k === after.length - 1 ? eol : lineEol)));
       await this.write(path, pieces);
       return { path, line: i, before, after };

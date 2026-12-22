@@ -83,7 +83,7 @@ html[data-mode="full"] #floater, html[data-mode="floater"] #full { display: none
 }
 
 .prompt[hidden] { display: none; }
-.prompt label { color: var(--accent); font-size: 12px; font-weight: 600; white-space: nowrap; }
+.prompt label { max-width: 50%; overflow: hidden; text-overflow: ellipsis; color: var(--accent); font-size: 12px; font-weight: 600; white-space: nowrap; }
 
 .prompt input {
   flex: 1;
@@ -158,6 +158,9 @@ html[data-mode="full"] #floater, html[data-mode="floater"] #full { display: none
   text-wrap: pretty;
   overflow-wrap: anywhere;
 }
+
+/* Where you stopped. */
+.active-card .where { margin: -2px 0 5px; overflow: hidden; color: var(--muted); font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
 
 .active-card.empty { box-shadow: inset 3px 0 0 var(--faint); }
 .active-card.empty .eyebrow { color: var(--muted); }
@@ -345,7 +348,9 @@ a.gh { color: var(--link); text-decoration: none; cursor: pointer; }
   transition: background 0.15s;
 }
 
+.f-inner.with-where { --hf: 22cqh; }
 .f-inner.with-list { --hf: calc(100cqh / (5.75 + 0.85 * var(--n))); }
+.f-inner.with-where.with-list { --hf: calc(100cqh / (6.85 + 0.85 * var(--n))); }
 #floater:hover .f-inner,
 html[data-hover] .f-inner { background: color-mix(in srgb, var(--bg) 94%, transparent); }
 /* In the app the window is clear, so the floater lets what is behind it show through. */
@@ -356,6 +361,7 @@ html[data-native][data-hover] .f-inner { background: color-mix(in srgb, var(--bg
   display: flex;
   align-items: baseline;
   gap: 0.45em;
+  flex: none;
   font-weight: 600;
   line-height: 1.25;
 }
@@ -380,17 +386,34 @@ html[data-native][data-hover] .f-inner { background: color-mix(in srgb, var(--bg
 .f-active.empty { font-weight: 400; color: var(--muted); }
 .f-active.empty .dot { background: var(--faint); }
 
+.f-where {
+  flex: none;
+  margin-top: -0.35em;
+  padding-left: 1.4em;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 0.66em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@container (max-height: 44px) { .f-where { display: none; } }
+
+/* Rows that don't fit wrap into a column out of sight, so none is cut in half. */
 .f-list {
   list-style: none;
   margin: 0;
   padding: 0;
-  display: grid;
+  display: flex;
+  flex-flow: column wrap;
+  min-height: 0;
+  overflow: hidden;
   gap: 0.12em;
   font-size: 0.66em;
   color: var(--muted);
 }
 
-.f-list li { position: relative; padding-left: 0.93em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.f-list li { flex: none; box-sizing: border-box; width: 100%; position: relative; padding-left: 0.93em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .f-list .late { color: var(--late); }
 .f-list .pin { color: var(--fg); }
 .f-list .pin::before { content: '◦'; position: absolute; left: 0.05em; color: var(--accent); }

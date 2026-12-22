@@ -20,7 +20,7 @@ test('it is no task, not even with a checkbox in its text', () => {
 
 test('a task has the one under it, among its other bullets too; a subtask keeps its own', () => {
   assert.deepEqual(where('- [ ] A\n\t- a note\n\t- ⏸️ here\n- [ ] B'), ['here', null]);
-  assert.deepEqual(where('- [ ] A\n  - [ ] sub\n    - ⏸️ in the subtask\n- [ ] B'), [null, 'in the subtask']);
+  assert.deepEqual(where('- [ ] A\n  - [ ] sub\n    - ⏸️ in the subtask\n- [ ] B'), [null, 'in the subtask', null]);
   assert.deepEqual(where('- [ ] A\n  - a note\n    - ⏸️ under the note'), [null]);
   assert.deepEqual(where('- [ ] A\n\t- ⏸️ first\n\t- ⏸️ second'), ['first']);
   assert.deepEqual(where('- [ ] A\n\n# Next\n\t- ⏸️ loose'), [null]);
