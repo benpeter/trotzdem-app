@@ -47,6 +47,7 @@ test('the store edition is sandboxed and has nothing from Slack', { skip: !store
   for (const f of ['node', 'tro-reminders']) assert.match(entitlements(join(contents, 'MacOS', f)), /com\.apple\.security\.inherit/, f);
   const symbols = execFileSync('nm', ['-u', join(contents, 'MacOS/Trotzdem')], { encoding: 'utf8', maxBuffer: 1 << 26 });
   assert.doesNotMatch(symbols, /_AXIsProcessTrusted|_AXUIElement/);
+  assert.doesNotMatch(execFileSync('strings', ['-a', join(contents, 'MacOS/Trotzdem')], { encoding: 'utf8', maxBuffer: 1 << 26 }), /slack/i);
 });
 
 const library = store ? join(homedir(), 'Library/Containers', id, 'Data/Library') : join(homedir(), 'Library');
