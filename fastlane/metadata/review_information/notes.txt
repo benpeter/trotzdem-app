@@ -4,6 +4,10 @@ No account is needed. On first start, click "Choose the folder…" and make a ne
 WHAT RUNS INSIDE
 The window shows a web page that a local server in the app bundle serves on 127.0.0.1, to this app only (each start makes a new secret). The server runs in the bundled Node.js, the official build for macOS (nodejs.org, version 24.22.1) signed again with our certificate. It runs only the JavaScript in the bundle. The app downloads no code and no models; the model for suggestions (multilingual-e5-small) is in the bundle.
 
+NETWORK SERVER ENTITLEMENT (com.apple.security.network.server)
+The app needs it to work at all. The bundled Node.js process, a child that inherits the app's sandbox, opens an HTTP server on 127.0.0.1 (port 47823, or a free one if that is taken) and listens for connections. The app's own web view connects to it: the page in the window, the list of tasks, every change and the live updates go through this server. It listens on the loopback address only, so other devices cannot reach it, and it refuses requests without the secret the app makes at each start. Without the entitlement the sandbox blocks listening and the app cannot show any tasks. To see it once a folder is chosen: lsof -nP -iTCP:47823 -sTCP:LISTEN
+com.apple.security.network.client is needed for the other end: the web view connecting to that local server.
+
 TEMPORARY EXCEPTION FOR APPLE EVENTS (com.apple.mail, com.apple.Safari, com.google.Chrome)
 When the user presses Option-Command-] in one of these apps, Trotzdem reads the subject and id of the selected message, or the address and title of the front tab, and makes a task that links to it. It reads nothing else, sends no other commands, and only on that keystroke. No scripting access group covers this: Mail has one only for composing messages, Safari and Chrome have none for tabs. To try it: select a message in Mail, press Option-Command-], and allow the request of macOS; a notification confirms the new task.
 
