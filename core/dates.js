@@ -66,6 +66,12 @@ export function resolveDate(input, today) {
 export const dayKeyLabels = (today) => [1, 2, 3, 4]
   .map((n) => (n === 1 ? 'tmrw' : WEEKDAYS[toDate(addDays(today, n)).getDay()].toLowerCase()));
 
+// Fri 18 Dec
+export const dayLabel = (date) => {
+  const d = toDate(date);
+  return `${WEEKDAYS[d.getDay()]} ${d.getDate()} ${MONTHS[d.getMonth()]}`;
+};
+
 export function relativeLabel(date, today) {
   const n = dayDiff(date, today);
   if (n === 0) return 'today';

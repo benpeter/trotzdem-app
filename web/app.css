@@ -93,7 +93,7 @@ html[data-mode="full"] #floater, html[data-mode="floater"] #full { display: none
   flex: none;
 }
 
-.prompt[hidden] { display: none; }
+.prompt[hidden], .offers[hidden], .understood[hidden] { display: none; }
 .prompt label { max-width: 50%; overflow: hidden; text-overflow: ellipsis; color: var(--accent); font-size: 12px; font-weight: 600; white-space: nowrap; }
 
 .prompt input {
@@ -109,6 +109,18 @@ html[data-mode="full"] #floater, html[data-mode="floater"] #full { display: none
 }
 
 .prompt input::placeholder { color: var(--muted); }
+
+/* What a field offers while you type, and what a new task's text was understood as. */
+.prompt { position: relative; }
+.offers { position: absolute; z-index: 3; top: calc(100% + 3px); left: 0; right: 0; max-height: 190px; overflow: auto; box-sizing: border-box; padding: 4px; border-radius: 9px; background: var(--surface); box-shadow: 0 6px 24px rgba(0, 0, 0, 0.22); }
+.offers [role=option] { display: flex; align-items: baseline; gap: 10px; padding: 4px 8px; border-radius: 6px; font-size: 13px; }
+.offers .sel { background: var(--sel); box-shadow: inset 2px 0 0 var(--accent); }
+.offers .name b { color: var(--accent); font-weight: 700; }
+.offers .is { color: var(--muted); }
+.offers kbd { margin-left: auto; color: var(--muted); font: inherit; font-size: 11.5px; }
+.understood { display: flex; flex-wrap: wrap; gap: 2px 12px; min-height: 17px; margin: -3px 22px 7px; color: var(--muted); font-size: 12px; }
+.understood .is { color: var(--accent); font-weight: 600; }
+.understood b { color: var(--fg); font-weight: 600; }
 
 .scroll {
   flex: 1;

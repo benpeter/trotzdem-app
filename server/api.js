@@ -404,10 +404,26 @@ export function createApi({
     return { patches, touched };
   }
 
-  async function capture({ text, activate: start = false } = {}) {
+  // What the page understood of a new task typed in one go (core/quick.js), set as the keys do.
+  function typed(line, set) {
+    need(Array.isArray(set), 'set must be a list');
+    let out = line;
+    for (const { kind, value, create = false } of set) {
+      const [action, x] = {
+        due: ['due', value], priority: ['priority', value], project: ['project', value],
+        person: ['tags', [...parseTaskLine(out).tags.filter(isFreeTag), `#agenda/${value}`]],
+      }[kind] ?? [];
+      need(action, `unknown: ${kind}`);
+      out = actions[action](out, x, { create });
+    }
+    return out;
+  }
+
+  async function capture({ text, activate: start = false, set = [] } = {}) {
     need(typeof text === 'string' && text.trim(), 'text must not be empty');
     // A task is one line, also from a shortcut that hands over several.
     let line = newTaskLine(text.trim().split(/\s*[\r\n]+\s*/).join(' '), today());
+    line = typed(line, set);
     if (start) line = setTag(line, ACTIVE_TAG, true);
     const patch = await vault.append(inbox, line);
     return [patch, ...(start ? await clearActive(`${inbox}:${patch.line}`) : [])];

@@ -1,10 +1,12 @@
 import { dayKeyLabels, dueProximity, relativeLabel, resolveDate } from '/core/dates.js';
 import { hotkeyFromEvent, hotkeyLabel } from '/core/hotkeys.js';
 import { foldersText, parseFolders } from '/core/rules.js';
-import { BY_KEY, GROUPS, GROUP_KEYS, GROUP_LABELS, REPEAT_KEYS, REVIEW_KEYS, command, find, hintBar, keyList } from '/commands.js';
+import { BY_KEY, GROUPS, GROUP_KEYS, GROUP_LABELS, REPEAT_KEYS, REVIEW_KEYS, command, find, hintBar, keyList, ranked } from '/commands.js';
 import { obsidianUrl, parseTaskUrl, slackLink, taskUrl } from '/core/links.js';
+import { quick, tokenAt } from '/core/quick.js';
+import { setPriority, setProject, setTag } from '/core/task.js';
 import { setBody, setTitle, taskBody, taskTitle } from '/core/title.js';
-import { letterKeys, matchNames, movedId } from '/core/views.js';
+import { letterKeys, movedId } from '/core/views.js';
 import { statusWords } from '/core/github.js';
 import { OCTICONS } from '/octicons.js';
 
@@ -14,6 +16,8 @@ const el = {
   date: $('.bar .date'),
   counts: $('.bar .counts'),
   prompt: $('.prompt'),
+  offers: $('.offers'),
+  understood: $('.understood'),
   label: $('.prompt label'),
   input: $('.prompt input'),
   list: $('.list'),
@@ -404,15 +408,12 @@ function hints() {
   }
   if (p?.kind === 'where') return hintLine(k('⏎', 'save'), k('esc', 'skip'));
   if (p?.kind === 'area') return hintLine(k('⏎', 'create'), k('esc', 'cancel'));
-  if (p?.kind === 'capture') return hintLine(k('⏎', 'add to inbox'), k('⌘⏎', 'add and work on it'), k('esc', 'cancel'));
-  if (p?.kind === 'title') return hintLine(k('⏎', 'save'), k('tab', 'whole line'), k('esc', 'cancel'));
-  if (p?.kind === 'line') return hintLine(k('⏎', 'save'), k('tab', 'title only'), k('esc', 'cancel'));
+  const open = !el.offers.hidden;
+  const choose = open ? [k('tab', 'takes it'), k('↑ ↓', 'choose')] : [];
+  if (p?.kind === 'capture') return hintLine(...choose, k('⏎', open && p.pick >= 0 ? 'takes it' : 'add to inbox'), k('⌘⏎', 'add and work on it'), k('esc', open ? 'no list' : 'cancel'));
+  if (p?.kind === 'title' || p?.kind === 'line') return hintLine(...choose, k('⏎', open && p.pick >= 0 ? 'takes it' : 'save'), ...(open ? [] : [k('tab', p.kind === 'title' ? 'whole line' : 'title only')]), k('esc', open ? 'no list' : 'cancel'));
   if (COMPLETING.includes(p?.kind)) {
-    const [first, ...more] = suggestions(p);
-    return hintLine(
-      ...(first ? [k('tab', first), ...more.map((x) => `<span class="more">${esc(x)}</span>`)] : []),
-      k('⏎', PROMPT_ENTER[p.kind] ?? 'save'), ...(NEW_KEY[p.kind] ? [k('⌘N', NEW_KEY[p.kind])] : []), k('esc', 'cancel'),
-    );
+    return hintLine(...choose, k('⏎', open && p.pick >= 0 ? 'takes it' : PROMPT_ENTER[p.kind] ?? 'save'), ...(NEW_KEY[p.kind] ? [k('⌘N', NEW_KEY[p.kind])] : []), k('esc', 'cancel'));
   }
   if (p) return hintLine(k('⏎', 'save'), k('esc', 'cancel'));
   const where = state.marked ? [lead(`${targets().length} tasks`)] : onScreen() ? [lead(SCREENS[state.screen])] : [];
@@ -442,6 +443,7 @@ function renderFull() {
   }
   renderList();
   el.list.querySelector('.sel')?.scrollIntoView({ block: 'nearest' });
+  renderPrompt();
   el.hints.innerHTML = hints();
   renderSettings();
   if (state.commands) renderCommands();
@@ -703,7 +705,8 @@ function collapse() {
 // Prompt line: find, new task, edit text, exact dates
 
 function openPrompt(kind, { label, value = '', placeholder = '', item = null, items = item ? [item] : [] }) {
-  state.prompt = { kind, item, items, results: [], sel: 0, query: '' };
+  state.prompt = { kind, item, items, given: value.trim(), pick: -1, closed: false, plain: [], taken: [], fresh: [] };
+  if (QUICK.includes(kind) || kind === 'line') loadFacets();
   state.chord = null;
   el.label.textContent = label;
   el.input.value = value;
@@ -752,37 +755,87 @@ const COMPLETING = ['tags', 'project', 'repeat', 'filterProject', 'filterTag', '
 const PROMPT_ENTER = { project: 'set', filterProject: 'pick', filterTag: 'pick', filterPerson: 'pick' };
 const NEW_KEY = { project: 'new project', tags: 'save with new tags' };
 
-function suggestions(p) {
-  const value = el.input.value;
-  if (p.kind === 'repeat') {
-    const typed = value.trim().toLowerCase();
-    return matchNames([...Object.values(REPEAT_KEYS), 'every 2 weeks', 'every week when done', 'every month on the 1st'], typed)
-      .filter((x) => x !== typed).slice(0, 6);
-  }
-  if (p.kind === 'project' || p.kind === 'filterProject') {
-    return matchNames(names(state.facets.projects), projectOf(value)).filter((x) => x !== projectOf(value)).slice(0, 6);
-  }
-  if (p.kind === 'filterTag') return matchNames(names(state.facets.tags), tagOf(value)).filter((x) => x !== tagOf(value)).slice(0, 6);
-  if (p.kind === 'filterPerson') return matchNames(people(), personOf(value)).filter((x) => x !== personOf(value)).slice(0, 6);
-  const words = value.split(/\s+/);
-  const typed = tagOf(words.at(-1));
-  if (typed === '#') return [];
-  const have = new Set(words.slice(0, -1).map(tagOf));
-  return matchNames(names(state.facets.tags), typed).filter((x) => !have.has(x)).slice(0, 6);
+// Fields that understand @person, +project and #tag in the text, and in a new task the day at its end (core/quick.js).
+const QUICK = ['capture', 'title'];
+
+// What the field offers now, and which part of its text that replaces: { from, to, list: [{ name, at, label? }] }.
+function offers(p) {
+  const { value } = el.input;
+  const { projects, areas, tags } = state.facets;
+  const whole = (list, typed) => ({ from: 0, to: value.length, list: ranked(list, typed) });
+  const some = () => {
+    if (p.kind === 'repeat') return whole([...Object.values(REPEAT_KEYS), 'every 2 weeks', 'every week when done', 'every month on the 1st'], value.trim().toLowerCase());
+    if (p.kind === 'project' || p.kind === 'filterProject') return whole(names(projects), projectOf(value));
+    if (p.kind === 'filterTag') return whole(names(tags), tagOf(value));
+    if (p.kind === 'filterPerson') return whole(people(), personOf(value));
+    if (p.kind === 'tags') {
+      const words = value.split(/\s+/);
+      const typed = words.at(-1);
+      const have = new Set(words.slice(0, -1).map(tagOf));
+      return { from: value.length - typed.length, to: value.length, list: typed ? ranked(names(tags).filter((x) => !have.has(x)), tagOf(typed)) : [] };
+    }
+    if (!QUICK.includes(p.kind) && p.kind !== 'line') return { list: [] };
+    const token = tokenAt(value, el.input.selectionStart);
+    if (token && (token.sign === '#' || p.kind !== 'line')) {
+      const list = { '@': () => people().map((x) => `@${x}`), '+': () => names(projects).map((x) => `+${x}`), '#': () => ['#now', '#next', '#later', ...names(areas).map((x) => `#a/${x}`), ...names(tags)] }[token.sign]();
+      return { ...token, list: ranked(list, token.typed).filter((x) => x.name !== token.sign + token.typed) };
+    }
+    const { offer } = p.kind === 'capture' ? understood(p) : {};
+    return { list: offer ? [{ name: offer.src, at: [], label: offer.label, day: true }] : [] };
+  };
+  const o = some();
+  return { ...o, list: p.closed ? [] : o.list.slice(0, 6) };
 }
+
+// What the text says, for a new task or a title. What was there before the person typed stays text.
+function understood(p) {
+  const known = { today: state.view.today, day: p.kind === 'capture', people: people(), projects: names(state.facets.projects), areas: names(state.facets.areas), tags: names(state.facets.tags) };
+  const value = el.input.value;
+  let { plain } = p;
+  if (p.given && value.includes(p.given)) {
+    const before = quick(p.given, known);
+    plain = [...plain, ...before.found.map((f) => f.src), ...[before.offer, before.unknown].filter(Boolean).map((x) => x.src)];
+  }
+  return quick(value, { ...known, plain, taken: p.taken, fresh: p.fresh });
+}
+const given = (q) => q.found.filter((f) => f.kind !== 'tag');
 
 // What ⏎ picks in a picker: the name typed if it is known, else the first that matches.
 function pickOne(list, typed) {
   if (list.includes(typed)) return typed;
-  return matchNames(list, typed)[0] ?? null;
+  return ranked(list, typed)[0]?.name ?? null;
 }
 
-function complete(p) {
-  const [first] = suggestions(p);
-  if (!first) return;
-  if (p.kind === 'tags') el.input.value = `${el.input.value.replace(/\S*$/, '')}${first} `;
-  else el.input.value = first;
-  render();
+// Takes an offer into the text; in a field for one name that is the answer.
+async function take(p, o, x) {
+  if (x.day) p.taken.push(x.name);
+  const text = x.day ? el.input.value.trimEnd() : el.input.value.slice(0, o.from) + x.name;
+  const rest = x.day ? '' : el.input.value.slice(o.to).trimStart();
+  const one = !QUICK.includes(p.kind) && p.kind !== 'line' && p.kind !== 'tags';
+  el.input.value = one ? x.name : `${text} ${rest}`;
+  if (!one) el.input.setSelectionRange(text.length + 1, text.length + 1);
+  p.pick = -1;
+  if (one && p.kind !== 'repeat') await submitPrompt(p, x.name, false);
+  else render();
+}
+
+function renderPrompt() {
+  const p = state.prompt;
+  const o = p ? offers(p) : { list: [] };
+  if (p) p.pick = Math.min(p.pick, o.list.length - 1);
+  el.offers.hidden = !o.list.length;
+  el.offers.innerHTML = o.list.map((x, i) => `<div role="option" id="offer-${i}" data-n="${i}" aria-selected="${i === p.pick}"${i === p.pick ? ' class="sel"' : ''}><span class="name">${lit(x.name, x.at)}</span>${x.label ? `<span class="is">${esc(x.label)}</span>` : ''}${i === Math.max(p.pick, 0) ? '<kbd>tab</kbd>' : ''}</div>`).join('');
+  el.offers.querySelector('.sel')?.scrollIntoView({ block: 'nearest' });
+  el.input.setAttribute('aria-expanded', o.list.length > 0);
+  if (p?.pick >= 0) el.input.setAttribute('aria-activedescendant', `offer-${p.pick}`);
+  else el.input.removeAttribute('aria-activedescendant');
+  const q = QUICK.includes(p?.kind) ? understood(p) : null;
+  el.understood.hidden = !q;
+  el.understood.innerHTML = !q ? '' : [
+    ...q.found.map((f) => `<span class="is">${esc(f.label)}</span>`),
+    ...(given(q).length ? [`<span>${k('⇧tab', 'last one as text')}</span>`] : []),
+    ...(q.unknown && !o.list.length ? [`<span>${esc(q.unknown.src)} is new: ${k('⌘N', 'adds it')}</span>`] : []),
+  ].join('');
 }
 
 function openProjectPrompt(items) {
@@ -825,13 +878,13 @@ function newArea(items) {
 }
 
 // A new inbox task from the prompt text; it ends up selected, so ⏎ starts it.
-async function capture(text, start) {
+async function capture(text, start, set = []) {
   if (!text.trim()) {
     closePrompt();
     return;
   }
   try {
-    const v = await request('/api/capture', { text, activate: start, view: state.screen, filter: filterParams() });
+    const v = await request('/api/capture', { text, activate: start, set, view: state.screen, filter: filterParams() });
     state.view = v;
     closePrompt();
     pick(v.touched);
@@ -862,7 +915,8 @@ async function submitPrompt(p, value, withMeta, withNew = false) {
     return;
   }
   if (p.kind === 'capture') {
-    await capture(value, withMeta);
+    const q = understood(p);
+    await capture(q.text, withMeta, given(q).map(({ kind, value: x, create }) => ({ kind, value: x, create })));
     return;
   }
   // The line stays in the field until it is written.
@@ -935,11 +989,14 @@ async function submitPrompt(p, value, withMeta, withNew = false) {
     return;
   }
   if (p.kind === 'title' || p.kind === 'line') {
+    const q = p.kind === 'title' ? understood(p) : { text: value, found: [] };
+    const more = given(q);
     closePrompt();
     if (!value.trim()) return;
-    const line = p.kind === 'title' ? setTitle(p.line, value) : setBody(p.line, value);
+    let line = p.kind === 'title' ? setTitle(p.line, q.text) : setBody(p.line, value);
+    for (const f of more) line = f.kind === 'person' ? setTag(line, `#agenda/${f.value}`, true) : f.kind === 'project' ? setProject(line, f.value) : setPriority(line, f.value);
     if (line === p.item.raw) return;
-    if (p.kind === 'title' && p.line === p.item.raw) await act(p.item, 'title', value.trim());
+    if (p.kind === 'title' && p.line === p.item.raw && !more.length) await act(p.item, 'title', value.trim());
     else await act(p.item, 'line', taskBody(line));
     return;
   }
@@ -1012,7 +1069,19 @@ el.input.addEventListener('input', () => {
   if (state.prompt?.kind === 'find') {
     state.query = el.input.value;
     scheduleLoad();
-  } else if (state.prompt) render();
+  } else if (state.prompt) {
+    Object.assign(state.prompt, { pick: -1, closed: false });
+    render();
+  }
+});
+// The cursor may have come to another word.
+el.input.addEventListener('click', () => state.prompt && render());
+el.offers.addEventListener('mousedown', (e) => e.preventDefault());
+el.offers.addEventListener('click', async (e) => {
+  const option = e.target.closest('[data-n]');
+  if (!option) return;
+  const o = offers(state.prompt);
+  await take(state.prompt, o, o.list[Number(option.dataset.n)]);
 });
 
 // From the search field to the list, which the words keep narrowed.
@@ -1025,14 +1094,48 @@ function toList() {
 el.input.addEventListener('keydown', async (e) => {
   const p = state.prompt;
   if (!p) return;
+  if (e.isComposing) return;
+  const o = offers(p);
+  const free = QUICK.includes(p.kind) || p.kind === 'line';
   if (e.key === 'Escape') {
     e.preventDefault();
-    closePrompt();
+    // In running text it closes only the list.
+    if (free && o.list.length) {
+      p.closed = true;
+      render();
+    } else closePrompt();
     return;
   }
-  if (COMPLETING.includes(p.kind) && e.key === 'Tab') {
+  if (o.list.length && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
     e.preventDefault();
-    complete(p);
+    p.pick = e.key === 'ArrowDown' ? (p.pick + 1) % o.list.length : (Math.max(p.pick, 0) + o.list.length - 1) % o.list.length;
+    render();
+    return;
+  }
+  if (QUICK.includes(p.kind) && e.key === 'Tab' && e.shiftKey) {
+    e.preventDefault();
+    const last = given(understood(p)).at(-1);
+    if (last) {
+      for (const key of ['taken', 'fresh']) p[key] = p[key].filter((x) => x !== last.src);
+      if (!last.create) p.plain.push(last.src);
+    }
+    render();
+    return;
+  }
+  if (o.list.length && ((e.key === 'Tab' && !e.shiftKey) || (e.key === 'Enter' && p.pick >= 0 && !e.metaKey && !e.ctrlKey))) {
+    e.preventDefault();
+    await take(p, o, o.list[Math.max(p.pick, 0)]);
+    return;
+  }
+  if (e.key === 'Tab' && (p.kind === 'capture' || COMPLETING.includes(p.kind))) {
+    e.preventDefault();
+    return;
+  }
+  if (QUICK.includes(p.kind) && e.metaKey && e.key.toLowerCase() === 'n') {
+    e.preventDefault();
+    const { unknown } = understood(p);
+    if (unknown) p.fresh.push(unknown.src);
+    render();
     return;
   }
   if ((p.kind === 'title' || p.kind === 'line') && e.key === 'Tab') {
@@ -1592,7 +1695,7 @@ const RUN = {
   person: () => openTagsPrompt(targets(), { person: true }),
   wait: waitOn,
   edit: () => selected() && editTask(selected()),
-  new: () => openPrompt('capture', { label: 'New', placeholder: 'Task text; #now #a/home and dates work too' }),
+  new: () => openPrompt('capture', { label: 'New', placeholder: 'Buy bread fri @mira +kitchen #a/home' }),
   find: openFind,
   note: () => selected() && openNote(selected()),
   link: () => (linkOf(selected()) ? openUrl(linkOf(selected())) : toast('No link in this task')),
@@ -1944,7 +2047,7 @@ function setMode(mode) {
 function captureFrom(text) {
   if (state.prompt) closePrompt();
   state.chord = null;
-  openPrompt('capture', { label: 'New', value: text, placeholder: 'Task text; #now #a/home and dates work too' });
+  openPrompt('capture', { label: 'New', value: text, placeholder: 'Buy bread fri @mira +kitchen #a/home' });
   el.input.select();
 }
 

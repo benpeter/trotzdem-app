@@ -16,8 +16,10 @@
   </header>
   <form class="prompt" hidden>
     <label></label>
-    <input autocomplete="off" spellcheck="false">
+    <input role="combobox" aria-autocomplete="list" aria-controls="offers" aria-expanded="false" autocomplete="off" spellcheck="false">
+    <div class="offers" id="offers" role="listbox" aria-label="Suggestions" hidden></div>
   </form>
+  <div class="understood" role="status" hidden></div>
   <div class="scroll"><div class="list"></div></div>
   <footer class="hints"></footer>
 </main>

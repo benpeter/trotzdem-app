@@ -168,6 +168,14 @@ export function match(typed, name) {
   return together > 0 && q.length > 1 ? { score: 40 - s.length / 100, at: run(together) } : null;
 }
 
+// Names that hold what was typed, best first, with the letters that matched; without anything typed the most used.
+export function ranked(list, typed) {
+  const q = typed.trim().replace(/^#/, '');
+  if (!q) return list.map((name) => ({ name, at: [] }));
+  return list.map((name) => ({ name, hit: match(q, name) })).filter((x) => x.hit && x.name.replace(/^#/, '') !== q).sort((a, b) => b.hit.score - a.hit.score)
+    .map(({ name, hit }) => ({ name, at: hit.at }));
+}
+
 const plainKey = (key) => key.toLowerCase().replace(/\bcmd\b|\bcommand\b/g, '⌘').replace(/\bshift\b/g, '⇧').replace(/\bctrl\b|\bcontrol\b/g, '⌃').replace(/\b(?:alt|opt|option)\b/g, '⌥').replace(/\benter\b|\breturn\b/g, '⏎').replace(/−/g, '-').replace(/\s+/g, '');
 
 // How well a command fits what was typed: by name, by its key, by other words for it. { score, at }, or null.
@@ -215,9 +223,9 @@ export const HELP = [
   { group: 'task', id: 'repeat', text: 'repeat: d day, b weekday, w week, m month, y year, e type it' },
   { group: 'task', id: 'priority', text: 'priority: 1 highest to 5 lowest, 0 none' },
   { group: 'task', id: 'area', text: 'area: the letter of one in use' },
-  { group: 'task', id: 'project', text: 'project: one in use (#p/…; tab completes)' },
-  { group: 'task', id: 'tags', text: 'tags: ones in use (tab completes)' },
-  { group: 'task', id: 'person', text: 'person: the tags with #agenda/ typed (tab completes)' },
+  { group: 'task', id: 'project', text: 'project: one in use (#p/…)' },
+  { group: 'task', id: 'tags', text: 'tags: ones in use' },
+  { group: 'task', id: 'person', text: 'person: the tags with #agenda/ typed' },
   { group: 'task', keys: '⌘N', text: 'in a, +, # or @: a new area, project, tag or person' },
   { group: 'task', id: 'wait', text: 'waiting for on/off, then until when, if you like: 1–9 days, m next month, e type it. The task is gone until then and asks again under Today. On a task that is back: keep waiting' },
   { group: 'task', id: 'edit', text: 'edit the title; tab: the whole line' },
@@ -229,7 +237,7 @@ export const HELP = [
   { group: 'task', keys: 'merged approved 2 comments', text: 'why a waiting task is back under Today: something happened on GitHub (⌘, turns this on and says for what)' },
   { group: 'task', keys: '⌫', text: 'in d, s, ⇧R, u, a: clear the value' },
   { group: 'find', id: 'commands', text: 'all commands: type part of a name, or its first letters, and ⏎ runs it' },
-  { group: 'find', id: 'new', text: 'new task (⌘⏎ adds and starts it)' },
+  { group: 'find', id: 'new', text: 'new task (⌘⏎ adds and starts it), in one go if you like: Buy bread fri @mira +kitchen #a/home !1. tab takes a suggestion, ⇧tab turns the last thing understood back into text' },
   { group: 'find', id: 'find', text: 'search the list you see (⌘⏎ makes what you typed a new task)' },
   { group: 'find', id: 'filter', text: 'filter any view: a area, + project, # tag, @ person (⌘F esc clears)' },
   { group: 'find', id: 'group', text: 'group any view: d due date, a area, + project, # tag, @ person (the same key or g esc ungroups)' },

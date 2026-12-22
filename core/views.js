@@ -53,13 +53,6 @@ export function letterKeys(names) {
     return [key, name];
   });
 }
-// Names holding what was typed, the # aside: those starting with it first, then those with a part starting with it.
-export function matchNames(names, typed) {
-  const bare = (x) => x.toLowerCase().replace(/^#/, '');
-  const t = bare(typed.trim());
-  const rank = (x) => (bare(x).startsWith(t) ? 0 : bare(x).split(/[/\s-]/).some((part) => part.startsWith(t)) ? 1 : 2);
-  return names.filter((x) => bare(x).includes(t)).sort((a, b) => rank(a) - rank(b));
-}
 
 // A waiting task with a start date asks again when it comes, until that date goes or it waits no longer. since: only dates
 // from that day on, so tasks snoozed before Trotzdem asked stay where they are. One that repeats by its start date alone
