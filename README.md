@@ -90,7 +90,10 @@ in front and a colour for how close it is: red when overdue, green today, a pale
 two days, a hint of it within the week, grey after that.
 
 The counters top right say in red which reviews are due (daily if not done today, weekly after 7
-days, monthly after 30). The hint bar lists every key, and `⌘K` every command (below).
+days, monthly after 30). The hint bar at the bottom has `⏎`, `x` and
+`n` always in the same place, then three keys that fit the selected task (tier and area in the inbox, `d` and `s` on an
+overdue one, `l` on one with a link; `r` while a review is due), `esc` where there is a way back, `⌘K` for every command
+and `?` for every key (both below). After a key that asks for a second one, it shows those in full.
 
 | Key | Does |
 | --- | --- |
@@ -137,7 +140,7 @@ days, monthly after 30). The hint bar lists every key, and `⌘K` every command 
 | `⌥⌘]` | in Mail, Slack, Chrome or Safari: a task from the selected mail, the Slack message or thread, or the page, linking to it (see above) |
 | `l` | open the task's link: its mail, Slack message or first web link (below) |
 | `⌥⌘P` | privacy, from anywhere (see above) |
-| `?` | all keys |
+| `?` | all keys, with a field to find one (below) |
 
 Exact dates take `fri`, `3`, `2w`, `24.12.` or `2027-01-05`.
 
@@ -185,6 +188,10 @@ Type part of a name or its first letters ("kw" finds Keep waiting), the key itse
 "font"); `↑` `↓` choose, `⏎` runs, `esc` or `⌘K` closes and leaves everything as it was. Second steps are found directly: "due
 tomorrow", "weekly review", "group by project". What makes no sense right now isn't listed, and the last five you
 used are on top. From the floater, `⌘K` opens the full view first, if Trotzdem has the keyboard.
+
+`?` is the same card with the list of all keys, to read up on what each does. It narrows as you type ("repeat" finds
+`⇧R`), `↑` `↓` and `⏎` run one on the selected task, `esc` clears what you typed and then closes. Lines that only
+explain, and keys that do nothing right now, are there to read.
 
 ## Links to GitHub
 

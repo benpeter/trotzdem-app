@@ -83,7 +83,7 @@ settings. Being behind the API, suggestions reach every surface, a relayed one t
 models stay on the Mac.
 
 `web/commands.js` has every command of the full window once: its key, its name, when it makes sense, other words for it
-and what the help says. The key handler, the hint bar, the help and the menu of `⌘K` read it; `RUN` in `web/app.js` does
+and what the key list says. The key handler, the hint bar, the key list (`?`) and the menu of `⌘K` read it; the last two are one card in the page; `RUN` in `web/app.js` does
 the work, and `Controller.command` in `mac/main.swift` what only the app can. A test fails when a key has no entry.
 
 `server/github.js` asks GitHub about the references in open tasks (`core/mentions.js` finds them; a short mention of one the task names in full is only a link), once the settings
