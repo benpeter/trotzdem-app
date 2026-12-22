@@ -90,7 +90,7 @@ in front and a colour for how close it is: red when overdue, green today, a pale
 two days, a hint of it within the week, grey after that.
 
 The counters top right say in red which reviews are due (daily if not done today, weekly after 7
-days, monthly after 30). The hint bar lists every key.
+days, monthly after 30). The hint bar lists every key, and `⌘K` every command (below).
 
 | Key | Does |
 | --- | --- |
@@ -126,6 +126,7 @@ days, monthly after 30). The hint bar lists every key.
 | `⌘C` | copy the task's text |
 | `⇧⌘C` | copy a link to the task (below) |
 | `⌘Z` | undo |
+| `⌘K` | all commands (below) |
 | `⌘,` | settings |
 | `⌘+` `⌘−` `⌘0` | larger text, smaller, back to normal (below) |
 | `⌘M` `⌘W` | minimize to the floater |
@@ -175,6 +176,15 @@ has been closed for more than 30 seconds. The floater always shows everything.
 later, none), area (`a`), project (`+`), tag (`#`) or person (`@`). Tasks keep the view's order
 inside a group, waiting-for tasks at the bottom; one with two tags or people is listed under each.
 The grouping works with a filter and a search, stays on across views and goes like the filter.
+
+## All commands
+
+`⌘K` opens a menu of everything Trotzdem can do, each with its key: also what has none, like "Check GitHub now",
+"Choose the notes folder…" or "Privacy policy". It says at the top which task the commands act on, or how many.
+Type part of a name or its first letters ("kw" finds Keep waiting), the key itself, or another word for it ("defer",
+"font"); `↑` `↓` choose, `⏎` runs, `esc` or `⌘K` closes and leaves everything as it was. Second steps are found directly: "due
+tomorrow", "weekly review", "group by project". What makes no sense right now isn't listed, and the last five you
+used are on top. From the floater, `⌘K` opens the full view first, if Trotzdem has the keyboard.
 
 ## Links to GitHub
 
@@ -463,7 +473,7 @@ emoji fields.
 - `core/`: parsing, the TRO filter, views and line edits. No I/O, so it runs in Node, browsers and
   Workers.
 - `server/`: the gateway. It owns the vault on this Mac: file index and watcher, the API, HTTP.
-- `web/`: the UI, served by the gateway.
+- `web/`: the UI, served by the gateway. `commands.js` is the table of commands with their keys and names.
 - `mac/`: the native window around the UI, and the helpers for Reminders and the keychain.
 
 [docs/architecture.md](docs/architecture.md) explains how Slack and iOS fit in later.

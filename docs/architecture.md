@@ -82,6 +82,10 @@ that says how far it is. It takes one question at a time and remembers answers p
 settings. Being behind the API, suggestions reach every surface, a relayed one too, while the
 models stay on the Mac.
 
+`web/commands.js` has every command of the full window once: its key, its name, when it makes sense, other words for it
+and what the help says. The key handler, the hint bar, the help and the menu of `⌘K` read it; `RUN` in `web/app.js` does
+the work, and `Controller.command` in `mac/main.swift` what only the app can. A test fails when a key has no entry.
+
 `server/github.js` asks GitHub about the references in open tasks (`core/mentions.js` finds them; a short mention of one the task names in full is only a link), once the settings
 turn it on: one GraphQL query per account and round. Which account read a repository is remembered; the others are
 asked when it can't any more. A round GitHub gives up on is asked in halves. `core/news.js` compares each answer with
