@@ -327,7 +327,7 @@ test('a row that moved because lines came or went above it is found by its line;
 });
 
 // What server/github.js answers for a task: the links it has with their states, and the word when it is back.
-const github = (back, refs = {}) => ({ back: (t) => back[t.description[0]] ?? null, refs: (t) => refs[t.description[0]] ?? [] });
+const github = (back, refs = {}) => ({ back: (t) => back[t.description[0]] ?? null, refs: (t) => refs[t.description[0]] ?? [], news: () => null });
 
 test('a waiting task that is back sits under Today, at its bottom, sorted like the others; deferred ones come too', () => {
   const tasks = parseFile('a.md', [

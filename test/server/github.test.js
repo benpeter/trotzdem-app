@@ -7,7 +7,7 @@ import { Vault } from '../../server/vault.js';
 import { createApi } from '../../server/api.js';
 import { createGithub, openState } from '../../server/github.js';
 import { openSettings } from '../../server/settings.js';
-import { fakeGithub, issue, merged, pr } from './fake-github.js';
+import { comment, fakeGithub, issue, merged, pr } from './fake-github.js';
 
 const PRIYA = 'ghp_priya0000000000000000000000000000000';
 const OSKAR = 'github_pat_oskar000000000000000000000000';
@@ -26,7 +26,7 @@ function fakeKeychain() {
   return k;
 }
 
-async function setup(t, note, { nodes, tokens, on = true, add = Object.keys(tokens), cli = null, dir = null, keychain = fakeKeychain(), gh = null } = {}) {
+async function setup(t, note, { nodes, tokens, on = true, add = Object.keys(tokens), cli = null, dir = null, behind = 0, keychain = fakeKeychain(), gh = null } = {}) {
   const fake = gh ?? await fakeGithub(t, { nodes, tokens });
   const root = dir ?? await mkdtemp(join(tmpdir(), 'tro-github-'));
   if (!dir) await writeFile(join(root, 'a.md'), note);
@@ -34,6 +34,7 @@ async function setup(t, note, { nodes, tokens, on = true, add = Object.keys(toke
   await vault.load();
   const settings = await openSettings(join(root, '.settings.json'));
   const clock = { now: Date.parse('2026-12-15T09:00:00Z') };
+  fake.now = () => clock.now - behind;
   const said = [];
   const github = createGithub({
     api: fake.api, tasks: () => vault.tasks(), settings: () => settings.get().github, save: (patch) => settings.set({ github: patch }),
@@ -341,4 +342,155 @@ test('the accounts of GitHub CLI: all of them, tokens read when needed, only whe
   await s.github.idle();
   assert.deepEqual((await s.accounts()).map((a) => [a.login, a.source]), [['priya', 'token'], ['oskar', 'cli']]);
   assert.ok(!(await readFile(join(s.dir, '.settings.json'), 'utf8')).includes('gh:'));
+});
+
+const one = () => ({ nodes: { 'acme/web#1': pr() }, tokens: { [PRIYA]: reads('acme/web') } });
+const waiting = `- [ ] Header ${link('acme/web#1')} #wf\n`;
+const minute = (n) => new Date(Date.parse('2026-12-15T09:00:00Z') + n * 60_000).toISOString();
+const set = (s, more) => { s.nodes['acme/web#1'] = { ...s.nodes['acme/web#1'], ...more }; };
+
+test('approved, change requests and comments bring a waiting task back, with who and when; commits, checks and conflicts are off', async (t) => {
+  const s = await setup(t, waiting, one());
+  assert.deepEqual(await s.sections(), { waiting: ['Header'] });
+  set(s, { mergeable: 'CONFLICTING', statusCheckRollup: { state: 'FAILURE' }, news: [comment('a', 'leo', minute(3)), comment('b', 'priya', minute(3)), comment('c', 'mira', minute(4))] });
+  await s.later(5);
+  assert.deepEqual(await s.sections(), { today: ['Header'] });
+  const x = await s.find('Header');
+  assert.deepEqual([x.back, x.news.kind, x.news.url], ['2 comments', 'comments', 'https://github.com/x#a']);
+  assert.deepEqual(x.news.reasons.map((r) => [r.name, r.text, r.at]), [['acme/web#1', '2 comments by leo and mira', minute(4)]]);
+  assert.deepEqual(x.refs[0].news, { comments: '2', url: 'https://github.com/x#a' });
+  set(s, { reviewDecision: 'APPROVED', latestOpinionatedReviews: { nodes: [{ id: 'r', state: 'APPROVED', submittedAt: minute(8), url: 'https://github.com/x#r', author: { login: 'leo' } }] } });
+  await s.later(5);
+  assert.deepEqual((await s.find('Header')).news.reasons.map((r) => r.text), ['approved by leo', '2 comments by leo and mira']);
+  assert.equal((await s.find('Header')).back, 'approved');
+  assert.equal(await readFile(join(s.dir, 'a.md'), 'utf8'), waiting);
+});
+
+test('comments of all the user\'s accounts are theirs, whichever reads the pull request, also GitHub CLI\'s', async (t) => {
+  const cli = { logins: async () => ['priya-home'], token: async () => OSKAR };
+  const s = await setup(t, waiting, { ...one(), cli, tokens: { ...one().tokens, [OSKAR]: { login: 'priya-home', repos: [] } }, add: [PRIYA] });
+  await s.settings.set({ github: { cli: true } });
+  await s.later(5);
+  set(s, { news: [comment('a', 'Priya-Home', minute(7))] });
+  await s.later(5);
+  assert.deepEqual(await s.sections(), { waiting: ['Header'] });
+});
+
+test('keep waiting: the task goes back to waiting unchanged, the next event brings it back, and undo does too', async (t) => {
+  const s = await setup(t, `${waiting}- [ ] Footer ${link('acme/web#1')} #wf\n- [ ] Plain #wf\n`, one());
+  set(s, { news: [comment('a', 'leo', minute(3))] });
+  await s.later(5);
+  const keep = async (...names) => {
+    const items = [];
+    for (const n of names) { const x = await s.find(n); items.push({ id: x.id, raw: x.raw, value: x.news?.at }); }
+    return s.post('/api/act', { items, action: 'keep' });
+  };
+  assert.deepEqual(await s.sections(), { today: ['Header', 'Footer'], waiting: ['Plain'] });
+  assert.equal((await keep('Header', 'Footer', 'Plain')).status, 200);
+  assert.deepEqual(await s.sections(), { waiting: ['Header', 'Footer', 'Plain'] });
+  assert.equal(await readFile(join(s.dir, 'a.md'), 'utf8'), `${waiting}- [ ] Footer ${link('acme/web#1')} #wf\n- [ ] Plain #wf\n`);
+  await s.later(5);
+  assert.deepEqual(await s.sections(), { waiting: ['Header', 'Footer', 'Plain'] });
+  await s.post('/api/undo');
+  assert.deepEqual(await s.sections(), { today: ['Header', 'Footer'], waiting: ['Plain'] });
+  await keep('Header');
+  const again = await setup(t, null, { dir: s.dir, gh: s.fake, keychain: s.keychain, tokens: s.tokens });
+  again.clock.now = s.clock.now;
+  assert.deepEqual(await again.sections(), { today: ['Footer'], waiting: ['Header', 'Plain'] });
+  set(again, { news: [comment('a', 'leo', minute(3)), comment('b', 'mira', minute(12))] });
+  await again.later(5);
+  assert.deepEqual([(await again.find('Header')).back, (await again.find('Footer')).back], ['1 comment', '2 comments']);
+  assert.equal((await s.post('/api/act', { id: 'a.md:0', raw: 'not the line', action: 'keep' })).status, 409);
+});
+
+test('keep waiting takes only what was on the screen: what a round found since then still brings the task back', async (t) => {
+  const s = await setup(t, waiting, one());
+  set(s, { news: [comment('a', 'leo', minute(3))] });
+  await s.later(5);
+  const old = await s.find('Header');
+  set(s, { news: [comment('a', 'leo', minute(3)), comment('b', 'mira', minute(7))] });
+  await s.later(5);
+  await s.post('/api/act', { id: old.id, raw: old.raw, action: 'keep', value: old.news.at });
+  assert.deepEqual((await s.find('Header')).news.reasons.map((r) => r.text), ['1 comment by mira']);
+});
+
+test('after keep waiting on a merged one it stays; w then ends the waiting, as on any other', async (t) => {
+  const s = await setup(t, waiting, { ...one(), nodes: { 'acme/web#1': merged() } });
+  await s.act('Header', 'keep');
+  await s.later(61);
+  assert.deepEqual(await s.sections(), { waiting: ['Header'] });
+  await s.act('Header', 'wf');
+  assert.equal((await s.find('Header')) ?? null, null);
+});
+
+test('the switches: off, only the symbols are left; on again or later, a review, a merge or conflicts that are there count, old comments do not', async (t) => {
+  const s = await setup(t, `${waiting}- [ ] Footer ${link('acme/web#2')} #wf\n`, { nodes: { 'acme/web#1': pr({ reviewDecision: 'APPROVED', mergeable: 'CONFLICTING' }), 'acme/web#2': pr() }, tokens: one().tokens });
+  const back = async (patch) => { await s.post('/api/settings', { github: { back: patch } }); await s.github.idle(); return Promise.all(['Header', 'Footer'].map(async (n) => (await s.find(n)).back)); };
+  assert.deepEqual(await back({ done: false, approved: false, changes: false, comments: false }), [null, null]);
+  assert.deepEqual((await s.states()), ['acme/web#1 open', 'acme/web#2 open']);
+  s.nodes['acme/web#2'].news = [comment('a', 'leo', minute(3))];
+  await s.later(5);
+  assert.deepEqual(await back({ conflicts: true }), ['conflicts', null]);
+  assert.deepEqual(await back({ approved: true, comments: true, checks: true, commits: true }), ['approved', null]);
+  s.nodes['acme/web#2'].news.push(comment('b', 'leo', minute(8)));
+  await s.later(5);
+  assert.deepEqual(await back({}), ['approved', '1 comment']);
+  // What was sent back to waiting is not brought back by switching.
+  await s.act('Header', 'keep');
+  assert.deepEqual(await back({ approved: false, conflicts: false }), [null, '1 comment']);
+  assert.deepEqual(await back({ approved: true, conflicts: true }), [null, '1 comment']);
+});
+
+test('commits are asked for only while their switch is on', async (t) => {
+  const s = await setup(t, waiting, one());
+  await s.later(5);
+  assert.doesNotMatch(s.requests[0].query, /commits\(/);
+  await s.settings.set({ github: { back: { commits: true } } });
+  await s.later(5);
+  assert.match(s.requests[0].query, /commits\(/);
+  set(s, { headRefOid: 'c2', commits: { nodes: [{ commit: { oid: 'c1', author: { name: 'x', user: null } } }, { commit: { oid: 'c2', author: { name: 'Leo', user: { login: 'leo' } } } }] } });
+  await s.later(5);
+  const x = await s.find('Header');
+  assert.deepEqual([x.back, x.news.reasons[0].text, x.refs[0].news], ['new commits', 'new commits by leo', { commits: true }]);
+});
+
+test('states kept by the first builds of 1.2: an approval that was there brings the task back, a merge that was dealt with does not', async (t) => {
+  const s = await setup(t, `${waiting}- [ ] Footer ${link('acme/web#2')} #wf\n- [ ] Third ${link('acme/web#2')} #wf\n`, { on: false, nodes: { 'acme/web#1': pr({ reviewDecision: 'APPROVED' }), 'acme/web#2': merged() }, tokens: one().tokens });
+  const read = minute(-60);
+  const old = { checks: null, conflicts: false, closedAt: null, read };
+  await writeFile(join(s.dir, '.github.json'), JSON.stringify({
+    refs: { 'acme/web#1': { type: 'pr', state: 'open', review: 'approved', ...old }, 'acme/web#2': { type: 'pr', state: 'merged', review: null, ...old, closedAt: '2026-12-14T10:00:00Z' } },
+    repos: {}, back: { [`- [ ] Third ${link('acme/web#2')} #wf`]: read }, checked: read,
+  }));
+  await s.settings.set({ github: { enabled: true, accounts: [{ id: 'a1', login: 'priya' }] } });
+  s.keychain.items.set('a1', PRIYA);
+  const next = await setup(t, null, { dir: s.dir, gh: s.fake, keychain: s.keychain, tokens: s.tokens });
+  assert.deepEqual(await next.sections(), { today: ['Third'], waiting: ['Header', 'Footer'] });
+  await next.later(5);
+  assert.deepEqual(await next.sections(), { today: ['Header', 'Third'], waiting: ['Footer'] });
+});
+
+test('a comment made while a round is under way, or while this Mac\'s clock is off, is not lost', async (t) => {
+  // GitHub is ten minutes behind this Mac.
+  const s = await setup(t, waiting, { ...one(), behind: 10 * 60_000 });
+  await s.later(5);
+  set(s, { news: [comment('a', 'leo', new Date(s.fake.now() + 30_000).toISOString())] });
+  await s.later(5);
+  assert.equal((await s.find('Header')).back, '1 comment');
+});
+
+test('a round too big for GitHub is asked in halves; when it answers nothing at all, only a few times', async (t) => {
+  const all = Array.from({ length: 30 }, (_, i) => `acme/web#${i + 1}`);
+  const s = await setup(t, all.map((k) => `- [ ] T ${link(k)} #now\n`).join(''), { ...one(), nodes: Object.fromEntries(all.map((k) => [k, pr()])), on: false });
+  s.fake.most = 16;
+  await s.settings.set({ github: { enabled: true, accounts: [{ id: 'a1', login: 'priya' }] } });
+  s.keychain.items.set('a1', PRIYA);
+  await s.github.check({ all: true });
+  assert.deepEqual(s.requests.map((r) => r.asked.length), [30, 15, 15]);
+  assert.deepEqual([(await s.github.info()).read, (await s.github.info()).accounts[0].state], [30, 'works']);
+  s.fake.most = -1;
+  s.requests.length = 0;
+  await s.later(5);
+  assert.deepEqual(s.requests.map((r) => r.asked.length), [30, 15, 8]);
+  assert.equal((await s.github.info()).accounts[0].state, 'unreachable');
 });

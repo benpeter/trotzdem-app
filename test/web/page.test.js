@@ -31,7 +31,7 @@ test('the App Store edition and the page say nothing of GitHub CLI unless the ga
 test('every state GitHub can give has an icon', async () => {
   const js = readFileSync(new URL('../../web/app.js', import.meta.url), 'utf8');
   const { OCTICONS } = await import('../../web/octicons.js');
-  const used = [...js.matchAll(/\['([a-z-]+)', '(?:open|grey|done|closed|running)'\]/g)].map((m) => m[1]);
+  const used = [...js.matchAll(/\['([a-z-]+)', '(?:open|grey|done|closed|running|news)'\]/g)].map((m) => m[1]);
   assert.deepEqual([...new Set(used)].sort(), Object.keys(OCTICONS).sort());
 });
 
