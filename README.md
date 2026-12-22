@@ -409,7 +409,8 @@ The model runs in the gateway, with transformers.js. multilingual-e5-small is in
 from Hugging Face into `~/Library/Caches/TRO/models` when you pick it; until it is there, the line under
 the task says how far the download is.
 
-`⌘,` holds the settings: suggestions on or off, the model, and the bar of each kind (`←` `→` in 5%
+`⌘,` holds the settings. What is on or off has a box, ticked when it is on: space, `⏎` or a click switches it; `‹ ›` marks a choice for
+`←` `→`. For the suggestions there are: on or off, the model, and the bar of each kind (`←` `→` in 5%
 steps; lower offers more, and more wrong ones). The model and the bars are kept in
 `~/Library/Application Support/TRO/settings.json`. On the 150 newest tasks, each with only the
 tasks made before it as examples (2026-12-16, every bar at 50%):
