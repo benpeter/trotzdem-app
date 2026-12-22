@@ -348,6 +348,13 @@ export function createApi({
     // A block id for a link to the task (core/links.js).
     if (action === 'link') return { patches: (await ensureBlockId(id, raw)).patches, touched: id };
     if (action === 'where') return where(id, raw, value);
+    // A task that is back from waiting waits on, until the next news (server/github.js). The note stays as it is.
+    if (action === 'keep') {
+      const t = vault.tasks().find((x) => x.id === id && x.raw === raw);
+      if (!t) throw new ApiError(409, 'The task changed since it was shown; refreshed.');
+      const undo = await github?.keep(t, value);
+      return { patches: undo ? [{ undo }] : [], touched: id };
+    }
     if (action === 'pinUp' || action === 'pinDown') {
       return { patches: await movePin(id, raw, action === 'pinUp' ? -1 : 1), touched: id };
     }
@@ -383,7 +390,7 @@ export function createApi({
         touched.push(r.touched);
       }
     } catch (e) {
-      await vault.undo(patches);
+      await takeBack(patches);
       throw e;
     }
     return { patches, touched };
@@ -405,6 +412,12 @@ export function createApi({
     const item = before && itemOf(before.id);
     return item && !item.active ? item : null;
   };
+
+  // Takes back what an action did: its changes to notes, and what it changed elsewhere (undo).
+  async function takeBack(patches) {
+    await vault.undo(patches.filter((p) => !p.undo));
+    for (const p of patches.filter((x) => x.undo)) await p.undo();
+  }
 
   function remember(patches) {
     if (!patches.length) return;
@@ -466,7 +479,9 @@ export function createApi({
       suggester?.warm?.().catch(() => {});
       reminders?.harvest().catch(() => {});
       if (body?.reminders?.top3) await top3?.sync();
-      if (body?.github) github?.check({ all: true });
+      // Which news brings tasks back is decided here; the rest asks GitHub again.
+      if (body?.github?.back) await github?.switched();
+      if (Object.keys(body?.github ?? {}).some((k) => k !== 'back')) github?.check({ all: true });
       return settingsBody();
     },
     // The full view opened: both ways with Reminders now, instead of within the minute.
@@ -586,7 +601,7 @@ export function createApi({
       viewName(body?.view);
       const patches = undoStack.pop();
       if (!patches) throw new ApiError(409, 'Nothing to undo.');
-      await vault.undo(patches);
+      await takeBack(patches);
       return view(body?.view, filterOf(body?.filter));
     },
   };

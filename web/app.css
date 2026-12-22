@@ -344,10 +344,15 @@ a.gh { color: var(--link); text-decoration: none; cursor: pointer; }
 .state svg.small { width: 0.8em; height: 0.8em; }
 .state .open { color: var(--gh-open); }
 .state .done, .back.merged { color: var(--gh-done); }
-.state .closed, .back.closed { color: var(--gh-closed); }
-.state .running { color: var(--gh-running); }
+.state .closed, .back.closed, .back.changes, .back.checks-failed { color: var(--gh-closed); }
+.state .running, .back.conflicts { color: var(--gh-running); }
+.back.approved, .back.checks-passed { color: var(--gh-open); }
+.state .news, .state .n, .back.comments, .back.commits { color: var(--link); }
+.state .n { font-size: 0.75em; font-weight: 600; }
 .state .grey { color: var(--gh-grey); }
 .meta .back { font-weight: 600; }
+/* The word and the fainter title say it too; the title needs the room. */
+@media (max-width: 600px) { .meta .back ~ .waiting { display: none; } }
 
 /* Floater */
 

@@ -56,7 +56,8 @@ export function statusOf(node) {
     state: node.isDraft ? 'draft' : 'open',
     checks: CHECKS[node.statusCheckRollup?.state] ?? null,
     review: REVIEWS[node.reviewDecision] ?? null,
-    conflicts: node.mergeable === 'CONFLICTING',
+    // GitHub works this out when asked; until then it is not known.
+    conflicts: node.mergeable === 'UNKNOWN' ? null : node.mergeable === 'CONFLICTING',
     closedAt: null,
   };
 }

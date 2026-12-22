@@ -1,10 +1,12 @@
 // What GitHub says about the pull requests and issues in the open tasks, once the settings turn it on, and the
-// waiting tasks that are back because theirs are all merged or closed. It only reads: one GraphQL query per
-// account and round, for all the references that account can read. The notes stay as they are.
+// waiting tasks that are back because of it: theirs are all merged or closed, one was approved, has new comments…
+// (core/news.js). It only reads: one GraphQL query per account and round, for all the references that account can
+// read. The notes stay as they are.
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
-import { backWord, finished, githubRefs, statusOf } from '../core/github.js';
+import { finished, githubRefs } from '../core/github.js';
+import { KINDS, STANDING, learn, reasons } from '../core/news.js';
 import { WF_TAG } from '../core/views.js';
 
 export const GITHUB = 'https://api.github.com/graphql';
@@ -14,7 +16,11 @@ const SLACK = 5000;
 // Finished pull requests and issues are asked for this often, in case one is reopened.
 const FINISHED_EVERY = 60 * MINUTE;
 const FORGET_AFTER = 90 * 24 * 60 * MINUTE;
-const BATCH = 100;
+// GitHub gives up on a query after 10 s; 35 pull requests take 3 to 6. One it gave up on is asked again in halves.
+const BATCH = 50;
+const SMALLEST = 10;
+// How far before the last answer comments are asked for again, so none falls in between; known ones count once.
+const OVERLAP = 2 * MINUTE;
 // Leaves the rest of an hour's points to the user's other tools.
 const SPARE_POINTS = 50;
 // What GitHub's tokens look like; also keeps anything else on the clipboard from being sent.
@@ -22,18 +28,34 @@ const TOKEN_RE = /^(gh[a-z]_|github_pat_)[A-Za-z0-9_]{20,}$/;
 
 const FIELDS = `fragment s on IssueOrPullRequest {
   __typename
-  ... on PullRequest { state isDraft closedAt reviewDecision mergeable statusCheckRollup { state } }
+  ... on PullRequest {
+    state isDraft closedAt reviewDecision mergeable headRefOid statusCheckRollup { state }
+    latestOpinionatedReviews(last: 10) { nodes { state submittedAt url author { login } } }
+    reviews(last: 10, states: [COMMENTED]) { nodes { id comments(first: 1) { totalCount nodes { url } } } }
+  }
   ... on Issue { state stateReason closedAt }
-}`;
+}
+fragment c on IssueComment { __typename id createdAt url author { __typename login } }
+fragment v on PullRequestReview { __typename id state submittedAt url author { __typename login } }`;
+// Comments and reviews since a time: of a busy one only what is new travels.
+const newsOf = (since) => {
+  const list = (types, fragments) => `timelineItems(last: 100, since: ${JSON.stringify(since)}, itemTypes: [${types}]) { pageInfo { hasPreviousPage } nodes { ${fragments} } }`;
+  return `... on PullRequest { ${list('ISSUE_COMMENT, PULL_REQUEST_REVIEW', '...c ...v')} } ... on Issue { ${list('ISSUE_COMMENT', '...c')} }`;
+};
+// Takes GitHub a second for 35, so only when new commits bring tasks back.
+const COMMITS = '... on PullRequest { commits(last: 10) { nodes { commit { oid author { name user { login } } } } } }';
 
-// The states read last, which account reads which repository and the tasks that are back, kept in a file.
+// What was read last (refs), which account reads which repository, and per waiting task since when each kind of news
+// brings it back (back), kept in a file. on: the kinds that were switched on in the last round.
 export async function openState(file) {
-  const state = { refs: {}, repos: {}, back: {}, checked: null };
+  const state = { refs: {}, repos: {}, back: {}, on: ['done'], checked: null };
   try {
     Object.assign(state, JSON.parse(await readFile(file, 'utf8')));
   } catch {
     // none yet, or not readable: GitHub is asked again
   }
+  // The first builds of 1.2 knew merged and closed only.
+  for (const [line, x] of Object.entries(state.back)) if (typeof x === 'string') state.back[line] = { done: x };
   state.save = async () => {
     await mkdir(dirname(file), { recursive: true });
     await writeFile(`${file}.new`, JSON.stringify(state));
@@ -59,6 +81,8 @@ export function createGithub({ api = GITHUB, tasks, settings, save, state, keych
   let tried = -Infinity;
   let running = null;
   let said = null;
+  // The logins the accounts say they are, on top of their names here.
+  const own = [];
 
   const about = (id) => {
     if (!known.has(id)) known.set(id, { state: null, sso: [], refusedBy: [], expires: null, fails: 0, until: 0, limited: false });
@@ -86,6 +110,7 @@ export function createGithub({ api = GITHUB, tasks, settings, save, state, keych
   async function ask(token, query) {
     let res;
     let body;
+    const start = performance.now();
     try {
       res = await fetch(api, {
         method: 'POST',
@@ -108,9 +133,13 @@ export function createGithub({ api = GITHUB, tasks, settings, save, state, keych
       throw { state: 'limited', until: wait ? now() + wait : left === 0 && reset > now() ? reset : now() + MINUTE };
     }
     if (res.status === 403) throw { state: 'refused' };
-    if (!res.ok || !body?.data) throw { state: 'unreachable' };
-    return { data: body.data, errors: body.errors ?? [], expires: header('github-authentication-token-expiration'), until: left < SPARE_POINTS ? reset : 0 };
+    if (!res.ok || !body?.data) throw { state: 'unreachable', big: res.ok || res.status >= 500 };
+    // The time on GitHub's clock when it was asked.
+    const server = new Date((Date.parse(header('date')) || now()) - (performance.now() - start) - 1000).toISOString();
+    return { data: body.data, server, errors: body.errors ?? [], expires: header('github-authentication-token-expiration'), until: left < SPARE_POINTS ? reset : 0 };
   }
+
+  const sinceOf = (key) => new Date((Date.parse(state.refs[key]?.cursor) || now()) - OVERLAP).toISOString();
 
   // Asks one account for references. Returns the ones it could not read, by why.
   async function read(a, token, keys, found) {
@@ -118,15 +147,16 @@ export function createGithub({ api = GITHUB, tasks, settings, save, state, keych
     const query = `query { viewer { login } ${repos.map((repo, i) => {
       const [owner, name] = repo.split('/');
       const numbers = keys.filter((k) => repoOf(k) === repo).map((k) => k.slice(k.indexOf('#') + 1));
-      return `r${i}: repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(name)}) { ${numbers.map((n) => `n${n}: issueOrPullRequest(number: ${n}) { ...s }`).join(' ')} }`;
+      return `r${i}: repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(name)}) { ${numbers.map((n) => `n${n}: issueOrPullRequest(number: ${n}) { ...s ${newsOf(sinceOf(`${repo}#${n}`))}${settings().back.commits ? ` ${COMMITS}` : ''} }`).join(' ')} }`;
     }).join(' ')} } ${FIELDS}`;
-    const { data, errors, expires, until } = await ask(token, query);
+    const { data, server, errors, expires, until } = await ask(token, query);
+    if (data.viewer?.login && !own.includes(data.viewer.login)) own.push(data.viewer.login);
     const notRead = new Map();
     for (const key of keys) {
       const [r, n] = [`r${repos.indexOf(repoOf(key))}`, `n${key.slice(key.indexOf('#') + 1)}`];
       const node = data[r]?.[n];
       if (node) {
-        found.set(key, { node, by: a.id });
+        found.set(key, { node, by: a.id, server });
         continue;
       }
       const error = errors.find((e) => e.path?.[0] === r && (e.path.length < 2 || e.path[1] === n));
@@ -164,8 +194,19 @@ export function createGithub({ api = GITHUB, tasks, settings, save, state, keych
           throw { state: a.source === 'cli' ? 'refused' : 'locked' };
         }
         if (!token) throw { state: 'refused' };
-        for (let i = 0; i < keys.length; i += BATCH) {
-          const r = await read(a, token, keys.slice(i, i + BATCH), found);
+        const batches = [];
+        for (let i = 0; i < keys.length; i += BATCH) batches.push(keys.slice(i, i + BATCH));
+        while (batches.length) {
+          const batch = batches.shift();
+          let r;
+          try {
+            r = await read(a, token, batch, found);
+          } catch (e) {
+            if (!e.big || batch.length < SMALLEST) throw e;
+            const half = Math.ceil(batch.length / 2);
+            batches.unshift(batch.slice(0, half), batch.slice(half));
+            continue;
+          }
           for (const [key, reason] of r.notRead) {
             why.set(key, [...(why.get(key) ?? []), reason]);
             if (reason === 'sso' || reason === 'refused') notes.set(`${a.id} ${key}`, { k, key, reason });
@@ -185,12 +226,13 @@ export function createGithub({ api = GITHUB, tasks, settings, save, state, keych
         for (const key of keys) if (found.has(key)) left.delete(key);
       }
     }
-    const fresh = new Set();
+    const fresh = new Map();
     const time = new Date(now()).toISOString();
-    for (const [key, { node, by }] of found) {
-      const status = statusOf(node);
-      if (finished(status) && (!finished(state.refs[key]) || state.refs[key].closedAt !== status.closedAt)) fresh.add(key);
-      state.refs[key] = { ...status, read: time };
+    const mine = [...own, ...list.map((a) => a.login)];
+    for (const [key, { node, by, server }] of found) {
+      const r = learn(state.refs[key], node, { time, server, mine });
+      state.refs[key] = r.known;
+      fresh.set(key, r.fresh);
       state.repos[repoOf(key)] = by;
       missed.delete(key);
     }
@@ -203,11 +245,13 @@ export function createGithub({ api = GITHUB, tasks, settings, save, state, keych
       const owners = reason === 'sso' ? k.sso : k.refusedBy;
       if (left.has(key) && !owners.includes(ownerOf(key))) owners.push(ownerOf(key));
     }
-    // A task comes back once per merge or close: when all its links are finished and one of them is new.
-    for (const t of tasks().filter((x) => x.tags.includes(WF_TAG))) {
-      const keys = githubRefs(t).map((r) => r.key);
-      if (keys.some((key) => fresh.has(key)) && keys.every((key) => finished(state.refs[key]))) state.back[lineOf(t)] = time;
+    // From here on these count for a waiting task. Merged or closed takes all of its links.
+    for (const { line, keys } of waiting()) {
+      for (const kind of kindsOn()) {
+        if (keys.some((key) => fresh.get(key)?.has(kind)) && (kind !== 'done' || keys.every((key) => finished(state.refs[key])))) (state.back[line] ??= {})[kind] ??= time;
+      }
     }
+    switched();
     if (answered) state.checked = time;
     forget(new Set(wanted));
     await state.save();
@@ -216,12 +260,36 @@ export function createGithub({ api = GITHUB, tasks, settings, save, state, keych
     said = line;
   }
 
+  const kindsOn = () => KINDS.filter((k) => settings().back[k]);
+  const waiting = () => tasks().filter((t) => t.tags.includes(WF_TAG)).map((t) => ({ line: lineOf(t), keys: githubRefs(t).map((r) => r.key) })).filter((x) => x.keys.length);
+
+  // A kind that was switched on: how things are counts at once, unless the task was sent back to waiting with it.
+  // Comments, checks and commits count from the next one.
+  function switched() {
+    const on = kindsOn();
+    const added = on.filter((k) => STANDING.includes(k) && !state.on.includes(k));
+    for (const { line, keys } of added.length ? waiting() : []) {
+      const always = Object.fromEntries(added.map((k) => [k, '']));
+      for (const r of reasons(always, keys.map((key) => ({ ref: { key }, known: state.refs[key] ?? null })), settings().back)) {
+        if (r.found > (state.back[line]?.kept ?? '')) (state.back[line] ??= {})[r.kind] ??= r.found;
+      }
+    }
+    state.on = on;
+  }
+
+  // Why a waiting task is back, or an empty list.
+  function newsFor(t) {
+    const entry = on() && t.tags.includes(WF_TAG) && state.back[lineOf(t)];
+    if (!entry) return [];
+    return reasons(entry, githubRefs(t).map((ref) => ({ ref, known: state.refs[ref.key] ?? null })), settings().back);
+  }
+
   // What no open task has had for a while. Kept that long for undo, and for a task that moves between notes.
   function forget(wanted) {
     const old = (at) => now() - Date.parse(at) > FORGET_AFTER;
     for (const [key, s] of Object.entries(state.refs)) if (!wanted.has(key) && old(s.read)) delete state.refs[key];
     const lines = new Set(tasks().map(lineOf));
-    for (const [line, at] of Object.entries(state.back)) if (!lines.has(line) && old(at)) delete state.back[line];
+    for (const [line, entry] of Object.entries(state.back)) if (!lines.has(line) && old(Object.values(entry).sort().at(-1))) delete state.back[line];
   }
 
   // One round at a time; asked for by hand while one runs, another follows.
@@ -253,16 +321,46 @@ export function createGithub({ api = GITHUB, tasks, settings, save, state, keych
     // The references of a task whose state is known, for the views.
     refs(t) {
       if (!on()) return [];
+      const news = newsFor(t);
       return githubRefs(t).filter((r) => state.refs[r.key]).map((r) => {
-        const { closedAt, ...status } = state.refs[r.key];
-        return { ...r, ...status, missed: missed.get(r.key) ?? null };
+        const { type, state: is, checks, review, conflicts, read } = state.refs[r.key];
+        const comments = news.find((x) => x.key === r.key && x.kind === 'comments');
+        const commits = news.some((x) => x.key === r.key && x.kind === 'commits');
+        return {
+          ...r, type, state: is, checks, review, conflicts, read, missed: missed.get(r.key) ?? null,
+          news: comments || commits ? { ...(comments && { comments: comments.count, url: comments.url }), ...(commits && { commits }) } : null,
+        };
       });
     },
-    // merged or closed for a waiting task that is back, else null.
-    back(t) {
-      if (!on() || !t.tags.includes(WF_TAG) || !state.back[lineOf(t)]) return null;
-      const statuses = githubRefs(t).map((r) => state.refs[r.key]);
-      return statuses.length && statuses.every(finished) ? backWord(statuses) : null;
+    // The word for a waiting task that is back, else null.
+    back: (t) => newsFor(t)[0]?.word ?? null,
+    // Why it is back: { kind, url, at: the last of it Trotzdem learned of, reasons: [{ name, text, at }] }, or null.
+    news(t) {
+      const list = newsFor(t);
+      return list.length ? { kind: list[0].kind, url: list[0].url, at: list.map((r) => r.found).sort().at(-1), reasons: list.map(({ name, text, at }) => ({ name, text, at })) } : null;
+    },
+    // Sends a task that is back to waiting again, with all that was found up to a time (news.at, what the user saw).
+    // Resolves with what undoes it, or null when it is not back.
+    async keep(t, at = new Date(now()).toISOString()) {
+      if (!newsFor(t).length) return null;
+      const line = lineOf(t);
+      const before = state.back[line];
+      const later = new Date(Date.parse(at) + 1).toISOString();
+      const rest = Object.fromEntries(Object.keys(before).filter((k) => KINDS.includes(k)).map((k) => [k, before[k] > later ? before[k] : later]));
+      state.back[line] = rest;
+      const left = newsFor(t).map((r) => r.kind);
+      state.back[line] = { ...Object.fromEntries(Object.entries(rest).filter(([k]) => left.includes(k))), kept: at };
+      await state.save();
+      return async () => {
+        state.back[line] = before;
+        await state.save();
+      };
+    },
+    // Another set of switches: no need to ask GitHub.
+    async switched() {
+      if (!on()) return;
+      switched();
+      await state.save();
     },
 
     // A token of the user's, kept in the keychain. Errors say what to do and never have the token.

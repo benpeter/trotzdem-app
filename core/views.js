@@ -106,6 +106,7 @@ export function toItem(t, today, { pinned = false, github = null } = {}) {
     link: firstLink(t.description),
     refs: github?.refs(t) ?? [],
     back: github?.back(t) ?? null,
+    news: github?.news(t) ?? null,
   };
 }
 

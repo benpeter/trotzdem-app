@@ -13,7 +13,7 @@ const DEFAULTS = {
   suggest: { model: 'e5-small', bars: { ...DEFAULT_BARS } },
   reminders: { enabled: false, list: null, after: 'complete', top3: { enabled: false, list: null, items: {} } },
   slack: { workspaces: {} },
-  github: { enabled: false, every: 5, cli: false, accounts: [] },
+  github: { enabled: false, every: 5, cli: false, accounts: [], back: { done: true, approved: true, changes: true, comments: true, commits: false, checks: false, conflicts: false } },
   areas: {},
 };
 // Minutes between two looks at GitHub; 0 looks only when Trotzdem opens.
@@ -45,6 +45,11 @@ function check(patch) {
   const { github = {} } = patch ?? {};
   for (const k of ['enabled', 'cli']) if (github[k] !== undefined && typeof github[k] !== 'boolean') throw new RangeError(`github.${k} must be true or false`);
   if (github.every !== undefined && !GITHUB_EVERY.includes(github.every)) throw new RangeError(`github.every must be one of ${GITHUB_EVERY.join(', ')} minutes`);
+  // What brings a waiting task back (core/news.js).
+  for (const [k, v] of Object.entries(github.back ?? {})) {
+    if (!(k in DEFAULTS.github.back)) throw new RangeError(`github.back has no ${k}`);
+    if (typeof v !== 'boolean') throw new RangeError(`github.back.${k} must be true or false`);
+  }
   // Their tokens are in the keychain (mac/keychain.swift).
   const isAccount = (a) => typeof a?.id === 'string' && typeof a.login === 'string' && Object.keys(a).length === 2;
   if (github.accounts !== undefined && !(Array.isArray(github.accounts) && github.accounts.every(isAccount))) throw new RangeError('github.accounts must list ids and logins');
@@ -67,7 +72,7 @@ const merge = (base, patch) => {
       top3: { ...base.reminders.top3, ...r.top3 },
     },
     slack: { workspaces: { ...base.slack.workspaces, ...patch?.slack?.workspaces } },
-    github: { ...base.github, ...patch?.github },
+    github: { ...base.github, ...patch?.github, back: { ...base.github.back, ...patch?.github?.back } },
     areas: patch?.areas ?? base.areas,
   };
 };

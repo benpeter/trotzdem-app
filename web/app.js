@@ -225,14 +225,17 @@ function dateTitle(today) {
   return new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }).format(new Date(y, m - 1, d));
 }
 
+// Why a task is back, one reason a line, with who and when.
+const newsText = (t) => t.news.reasons.map((r) => `${r.name}: ${r.text}${r.at ? `, ${timeLabel(r.at)}` : ''}`).join('\n');
+
 function meta(t, { tier = false, top3 = false, pin = true, wf = true } = {}) {
   const out = [];
-  if (t.back) out.push(`<span class="back ${t.back}">${t.back}</span>`);
+  if (t.back) out.push(`<span class="back ${t.back.replaceAll(' ', '-')} ${t.news.kind}" title="${esc(newsText(t))}">${esc(t.back)}</span>`);
   if (t.mail) out.push(`<a class="mail" href="${esc(t.mail)}" title="Open the mail (l)">${ENVELOPE}</a>`);
   else if (t.slack) out.push(`<a class="slack" href="${esc(t.slack)}" title="${state.slack ? 'Open in Slack' : 'Open the link'} (l)">${BUBBLE}</a>`);
   if (pin && t.pinned) out.push('<span class="tag pin">pinned</span>');
   if (top3 && t.top3) out.push('<span class="tag">top 3</span>');
-  if (wf && t.wf) out.push('<span class="tag">waiting</span>');
+  if (wf && t.wf) out.push('<span class="tag waiting">waiting</span>');
   for (const a of t.agenda) out.push(`<span class="tag">@${esc(a)}</span>`);
   for (const x of t.labels.filter((l) => !l.startsWith('#agenda/'))) out.push(`<span class="tag">${esc(x)}</span>`);
   if (t.project) out.push(`<span class="tag">+${esc(t.project)}</span>`);
@@ -269,14 +272,19 @@ const STATE_ICONS = {
 };
 const CHECK_ICONS = { passed: ['check', 'open'], failed: ['x', 'closed'], running: ['dot-fill', 'running'] };
 const REVIEW_ICONS = { approved: ['check-circle-fill', 'open'], changes: ['file-diff', 'closed'] };
+const CONFLICT_ICON = ['alert', 'running'];
+const COMMENT_ICON = ['comment', 'news'];
+const COMMIT_ICON = ['git-commit', 'news'];
 const octicon = (icon, small) => (icon ? `<svg class="${icon[1]}${small ? ' small' : ''}" viewBox="0 0 16 16" aria-hidden="true"><path d="${OCTICONS[icon[0]]}"/></svg>` : '');
 
 function stateHtml(r, brief) {
-  const words = `${r.name}: ${statusWords(r)}`;
+  const { comments, url, commits } = r.news ?? {};
+  const words = [`${r.name}: ${statusWords(r)}`, comments && `${comments} new ${comments === '1' ? 'comment' : 'comments'}`, commits && 'new commits'].filter(Boolean).join(', ');
   const since = r.missed && `. Last read ${timeLabel(r.read)}; ${r.missed === 'unreadable' ? 'no account can read it now' : 'it can’t be read right now'}`;
-  const icons = octicon(STATE_ICONS[r.type][r.state]) + (brief ? '' : octicon(CHECK_ICONS[r.checks], true) + octicon(REVIEW_ICONS[r.review], true));
+  const icons = octicon(STATE_ICONS[r.type][r.state]) + (brief ? '' : octicon(CHECK_ICONS[r.checks], true) + octicon(REVIEW_ICONS[r.review], true)
+    + octicon(r.conflicts && CONFLICT_ICON, true) + octicon(commits && COMMIT_ICON, true) + (comments ? `${octicon(COMMENT_ICON, true)}<span class="n">${comments}</span>` : ''));
   const attrs = `title="${esc(words + (since || ''))}" aria-label="${esc(words + (since || ''))}"`;
-  return brief ? `<span class="state" role="img" ${attrs}>${icons}</span>` : `<a class="gh state" href="${esc(r.url)}" ${attrs}>${icons}</a>`;
+  return brief ? `<span class="state" role="img" ${attrs}>${icons}</span>` : `<a class="gh state" href="${esc(url ?? r.url)}" ${attrs}>${icons}</a>`;
 }
 
 // 14:05 today, else with its day.
@@ -299,7 +307,8 @@ const BUBBLE = '<svg viewBox="0 0 12 10" aria-hidden="true"><path d="M2 0.6h8a1.
   + 'A1.4 1.4 0 0 1 0.6 6.2V2A1.4 1.4 0 0 1 2 0.6z"/></svg>';
 
 // What l opens: the task's mail, Slack or web link, else its first GitHub reference when those are links.
-const linkOf = (t) => t?.link ?? (state.prefs.ghLinks ? linkify(t?.text ?? '').find((x) => x.url)?.url : null) ?? null;
+// A task that is back opens where its news is.
+const linkOf = (t) => (t?.news && t.news.kind !== 'done' ? t.news.url : t?.link) ?? (state.prefs.ghLinks ? linkify(t?.text ?? '').find((x) => x.url)?.url : null) ?? null;
 
 // The suggestions for a task, under it: placed over the next row, so nothing moves when they come.
 function suggestStrip(t, sel) {
@@ -397,9 +406,10 @@ function hints() {
     );
   }
   if (p) return hintLine(k('⏎', 'save'), k('esc', 'cancel'));
+  const wait = k('w', targets().some((t) => t.news) ? 'keep waiting' : 'waiting');
   if (state.marked) {
     return hintLine(
-      lead(`${targets().length} tasks`), k('x', 'done'), k('-', 'cancel'), k('t', 'top 3'), k('1 2 3', 'now, next, later'), k('w', 'waiting'),
+      lead(`${targets().length} tasks`), k('x', 'done'), k('-', 'cancel'), k('t', 'top 3'), k('1 2 3', 'now, next, later'), wait,
       k('u', 'priority'), k('d', 'due'), k('s', 'snooze'), k('⇧R', 'repeat'), k('a', 'area'), k('+', 'project'), k('#', 'tags'), k('@', 'person'),
       k('p', 'pin'), k('⌘C', 'copy'), k('⇧↑ ⇧↓', 'more or fewer'), k('esc', 'just one'), k('⌘Z', 'undo'),
     );
@@ -412,7 +422,7 @@ function hints() {
   return hintLine(
     ...(onScreen() ? [lead(SCREENS[state.screen])] : []), ...(inReview() ? [k('⌘⏎', 'review done'), k('j', 'keep')] : []),
     ...(suggested ? [k('4–0', 'take a suggestion')] : []),
-    k('⏎', 'work on'), k('x', 'done'), k('-', 'cancel'), k('t', 'top 3'), k('1 2 3', 'now, next, later'), k('w', 'waiting'),
+    k('⏎', 'work on'), k('x', 'done'), k('-', 'cancel'), k('t', 'top 3'), k('1 2 3', 'now, next, later'), wait,
     k('u', 'priority'), k('d', 'due'), k('s', 'snooze'), k('⇧R', 'repeat'), k('a', 'area'), k('+', 'project'), k('#', 'tags'), k('@', 'person'),
     k('p', pinned ? 'unpin' : 'pin'), ...(pinned ? [k('⇧O ⇧P', 'move pin')] : []), k('e', 'edit'), ...(linkOf(selected()) ? [k('l', 'link')] : []), k('o', state.obsidian ? 'Obsidian' : 'note'),
     k('⇧↑ ⇧↓', 'select several'), k('.', 'pause'), k('/', 'search'), ...(inAll() ? [] : [k('⌘/', 'all tasks')]), k('n', 'new'), k('i', inInbox() ? 'home' : 'inbox'), k('r', review),
@@ -537,7 +547,7 @@ async function takeSuggestion(key) {
 
 // Actions
 
-const DONE_TOAST = { done: 'Done', cancel: 'Cancelled' };
+const DONE_TOAST = { done: 'Done', cancel: 'Cancelled', keep: 'Waiting on, until something new' };
 
 async function act(item, action, value, extra = {}) {
   if (!item) return null;
@@ -581,6 +591,13 @@ function toggleAll(action, has) {
   const items = targets();
   const on = !items.every(has);
   return actOn(items.filter((t) => has(t) !== on), action);
+}
+
+// w on tasks that are back from waiting: they wait on, until something new. Others selected with them stay as they are.
+function waitOn() {
+  const back = targets().filter((t) => t.news);
+  if (!back.length) return toggleAll('wf', (t) => t.wf);
+  return actOn(back, 'keep', undefined, { valueFor: (t) => t.news.at });
 }
 
 function movePin(item, action) {
@@ -1182,6 +1199,11 @@ const DELAYS = [0, 5, 10, 30, 60, 120, 300];
 // How often GitHub is asked, in minutes; 0 is only when Trotzdem opens (server/settings.js).
 const GITHUB_EVERY = [1, 5, 15, 60, 0];
 const EVERY_LABELS = { 1: 'every minute', 60: 'every hour', 0: 'only when Trotzdem opens' };
+// What brings a waiting task back (core/news.js).
+const BACK = [
+  ['done', 'everything it links to is merged or closed'], ['approved', 'a pull request is approved'], ['changes', 'changes are requested'], ['comments', 'someone comments'],
+  ['commits', 'someone pushes commits'], ['checks', 'the checks finish'], ['conflicts', 'there are conflicts'],
+];
 // GitHub's pages for a new token, filled in with the least that works.
 const NEW_TOKEN = {
   readOnly: 'https://github.com/settings/personal-access-tokens/new?name=Trotzdem&description=Reads+the+state+of+pull+requests+and+issues'
@@ -1214,6 +1236,7 @@ function settingRows() {
     if (g.settings.github.enabled) {
       github('every', 'Check GitHub');
       github('check', 'Check now', { act: true });
+      for (const [key, label] of BACK) github('back', label, { news: key });
       if (g.github.cli) github('cli', 'Use the accounts from GitHub CLI');
       for (const a of g.github.accounts) github('account', a.login, { account: a, act: true });
       if (g.github.tokens && native) {
@@ -1330,9 +1353,10 @@ function changeSetting(row, step) {
   }
 }
 
-function changeGithub({ key, account }, step) {
+function changeGithub({ key, account, news }, step) {
   const { github } = state.settings.gateway.settings;
   if (key === 'github') saveSettings({ github: { enabled: !github.enabled } });
+  else if (key === 'back') saveSettings({ github: { back: { [news]: !github.back[news] } } });
   else if (key === 'cli') saveSettings({ github: { cli: !github.cli } });
   else if (key === 'every') {
     const i = clamp(GITHUB_EVERY.indexOf(github.every) + step, 0, GITHUB_EVERY.length - 1);
@@ -1395,6 +1419,7 @@ async function saveSettings(patch) {
     // Ask again with the new settings.
     state.suggest = null;
     render();
+    if (patch.github) load();
   } catch (e) {
     handleError(e);
   }
@@ -1433,13 +1458,15 @@ function renderSettings() {
     return `‹ ${Math.round(g.settings.suggest.bars[row.key] * 100)}% ›`;
   };
   const { reminders, github } = g?.settings ?? {};
-  const switches = ['enabled', 'top3', 'github', 'cli'];
-  const checked = (row) => (row.kind === 'toggle' ? state.prefs[row.key] : row.key === 'github' ? github.enabled : row.key === 'cli' ? github.cli : row.key === 'top3' ? reminders.top3.enabled : reminders.enabled);
+  const switches = ['enabled', 'top3', 'github', 'cli', 'back'];
+  const checked = (row) => (row.kind === 'toggle' ? state.prefs[row.key] : row.key === 'github' ? github.enabled : row.key === 'cli' ? github.cli : row.key === 'back' ? github.back[row.news] : row.key === 'top3' ? reminders.top3.enabled : reminders.enabled);
   const before = (row) => {
     if (row.kind === 'hotkey' && row.key === HOTKEYS[0][0]) return '<h3>Shortcuts, from any app</h3>';
     if (row.kind === 'delay') return '<h3>Window</h3>';
     if (row.kind === (state.settings.vault === null ? 'areas' : 'vault')) return '<h3>Notes</h3>';
     if (row.key === 'github') return '<h3>GitHub</h3>';
+    if (row.news === BACK[0][0]) return '<h3>Bring a waiting task back when</h3>';
+    if (row.kind === 'github' && row === firstAccountRow) return '<h3>GitHub accounts</h3>';
     return row.kind === 'model' ? '<h3>Suggestions from similar tasks</h3>' : row.key === 'top3' ? '<h3>Reminders</h3>' : '';
   };
   const after = (row) => {
@@ -1458,8 +1485,9 @@ function renderSettings() {
       return `<p class="note">${title ? `In the list “${esc(title)}”` : 'In a list of its own'}, through your iCloud. Ticked there, a task is done here too.</p>`;
     }
     if (row.key === 'github') {
-      return '<p class="note">Asks GitHub about the pull requests and issues your open tasks link to. When all of a waiting task’s are merged or closed, the task shows under Today.</p>';
+      return '<p class="note">Asks GitHub about the pull requests and issues your open tasks link to.</p>';
     }
+    if (row.news === BACK.at(-1)[0]) return '<p class="note">It then shows under Today and says why. w sends it back to waiting, until something new. Your own comments and commits don’t count, nor do those of bots.</p>';
     if (row.key === 'cli' && g.github.cliError) return `<p class="note warn">${esc(g.github.cliError)}</p>`;
     if (row.key === 'add' && state.settings.addError) return `<p class="note warn">${esc(state.settings.addError)}</p>`;
     if (row.key === 'classic') {
@@ -1470,7 +1498,9 @@ function renderSettings() {
     if (g.reminders.error) return `<p class="note warn">${esc(g.reminders.error)}</p>`;
     return '<p class="note">Every minute and when this window opens, the open reminders of the list move to the inbox. Repeating ones stay in Reminders.</p>';
   };
-  el.options.innerHTML = settingRows().map((row, i) => before(row)
+  const all = settingRows();
+  const firstAccountRow = all.find((r) => ['cli', 'account', 'add'].includes(r.key));
+  el.options.innerHTML = all.map((row, i) => before(row)
     + `<div class="option${i === state.settings.sel ? ' sel' : ''}" data-row="${i}">`
     + (row.kind === 'toggle' || switches.includes(row.key) ? `<span class="check">${checked(row) ? '✓' : ''}</span>${esc(row.label)}`
       : `<span class="name${['hotkey', 'delay', 'github'].includes(row.kind) ? ' wide' : ''}">${esc(row.label)}</span><span class="value">${value(row)}</span>`)
@@ -1586,7 +1616,7 @@ document.addEventListener('keydown', async (e) => {
     '@': () => openTagsPrompt(items, { person: true }),
     g: () => chord('group'),
     a: () => chord('area'),
-    w: () => toggleAll('wf', (t) => t.wf),
+    w: waitOn,
     e: one(() => item && editTask(item)),
     n: () => openPrompt('capture', { label: 'New', placeholder: 'Task text; #now #a/home and dates work too' }),
     '/': () => openFind(),
