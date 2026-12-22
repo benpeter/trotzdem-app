@@ -38,7 +38,7 @@ async function setup(t, note, { nodes, tokens, on = true, add = Object.keys(toke
   const said = [];
   let s = null;
   const github = createGithub({
-    api: fake.api, tasks: () => vault.tasks(), settings: () => settings.get().github, save: (patch) => settings.set({ github: patch }),
+    api: fake.api, tasks: () => vault.tasks(), repos: () => vault.repos(), settings: () => settings.get().github, save: (patch) => settings.set({ github: patch }),
     state: await openState(join(root, '.github.json')), keychain, cli, now: () => clock.now, log: (x) => said.push(x),
   });
   const api = createApi({ vault, settings, github, today: () => s?.today ?? '2026-12-15', inbox: 'Inbox.md', pinsFile: 'pins.md' });
@@ -73,6 +73,25 @@ async function setup(t, note, { nodes, tokens, on = true, add = Object.keys(toke
   return s;
 }
 const reads = (...repos) => ({ login: 'priya', repos });
+
+test('a pull request named without its owner counts in full: the notes know the owner, and it brings the task back', async (t) => {
+  const s = await setup(t, '- [ ] Wait for web PR 12, then merge 12 #now #wf\n- [ ] Other tools PR 3 #now\n- [ ] Plan #now\n\nSee https://github.com/acme/web and https://github.com/leo/tools, https://github.com/mira/tools\n', {
+    nodes: { 'acme/web#12': pr() }, tokens: { [PRIYA]: reads('acme/web') },
+  });
+  const x = await s.find('Wait');
+  assert.deepEqual(x.refs.map((r) => [r.key, r.at]), [['acme/web#12', 9]]);
+  assert.deepEqual(x.links.map((l) => [x.text.slice(l.at, l.end), l.url]), [
+    ['web PR 12', 'https://github.com/acme/web/issues/12'], ['12', 'https://github.com/acme/web/issues/12'],
+  ]);
+  assert.deepEqual((await s.find('Other')).links, []);
+  s.fake.nodes['acme/web#12'] = pr({ state: 'MERGED', closedAt: '2026-12-15T09:00:30Z' });
+  await s.later(5);
+  assert.equal((await s.find('Wait')).back, 'merged');
+  // A second owner in any note: nobody can say whose it is any more.
+  await writeFile(join(s.dir, 'b.md'), 'https://github.com/leo/web\n');
+  await s.vault.refresh('b.md');
+  assert.deepEqual([(await s.find('Wait')).links, (await s.find('Wait')).refs], [[], []]);
+});
 
 test('off: nothing is asked of GitHub, tasks have no states, and an account can not be added', async (t) => {
   const s = await setup(t, `- [ ] Header ${link('acme/web#1')} #wf\n`, { on: false, nodes: { 'acme/web#1': merged() }, tokens: { [PRIYA]: reads('acme/web') } });

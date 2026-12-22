@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { backWord, finished, githubRefs, statusOf, statusWords } from '../../core/github.js';
+import { backWord, finished, statusOf, statusWords } from '../../core/github.js';
+import { githubRefs } from '../../core/mentions.js';
 import { parseTaskLine, displayText } from '../../core/task.js';
 
 const refs = (text) => githubRefs(parseTaskLine(`- [ ] ${text}`));

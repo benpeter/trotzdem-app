@@ -1,29 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  firstLink, linkify, mailLink, mailTaskText, pageTaskText, parseTaskUrl, slackLink, taskUrl,
+  firstLink, mailLink, mailTaskText, pageTaskText, parseTaskUrl, slackLink, taskUrl,
   obsidianUrl,
 } from '../../core/links.js';
-
-const gh = (ref) => {
-  const [repo, n] = ref.split('#');
-  return { text: ref, url: `https://github.com/${repo}/issues/${n}` };
-};
-
-test('org/repo#number becomes a link to the issue or pull request on GitHub', () => {
-  assert.deepEqual(linkify('chase leo on acme/web-app#1073, acme/api-service#644.'), [
-    { text: 'chase leo on ' }, gh('acme/web-app#1073'), { text: ', ' }, gh('acme/api-service#644'), { text: '.' },
-  ]);
-  assert.deepEqual(linkify('(acme-labs/apps#79)'), [{ text: '(' }, gh('acme-labs/apps#79'), { text: ')' }]);
-  assert.deepEqual(linkify('mira/tro.app_2#3'), [gh('mira/tro.app_2#3')]);
-});
-
-test('only full org/repo#number references count', () => {
-  for (const s of ['api-service#651', 'see https://github.com/acme/x#1', 'a/b#c', 'x/y#12abc', 'mail a.b/c#1', 'plain']) {
-    assert.deepEqual(linkify(s), [{ text: s }], s);
-  }
-  assert.deepEqual(linkify(''), []);
-});
 
 test('a task link is tro://task/<block id>?file=<path>, readable, with what a URL needs encoded', () => {
   assert.equal(taskUrl({ path: 'Areas/Home/Tasks.md', blockId: 'tro-1a2b3c' }), 'tro://task/tro-1a2b3c?file=Areas/Home/Tasks.md');
