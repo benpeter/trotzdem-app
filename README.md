@@ -176,8 +176,19 @@ later, none), area (`a`), project (`+`), tag (`#`) or person (`@`). Tasks keep t
 inside a group, waiting-for tasks at the bottom; one with two tags or people is listed under each.
 The grouping works with a filter and a search, stays on across views and goes like the filter.
 
-References like `acme/web-shop#123` in a task's text are links to the issue or pull request on
-GitHub (a click opens it in the browser). `⌘,` opens the settings, where that can be turned off.
+## Links to GitHub
+
+Pull requests and issues on GitHub are links in a task's text; a click opens them in the browser:
+
+| In the task | A link when |
+|---|---|
+| `[Faster product images](https://github.com/acme/web-shop/pull/12)`, a plain address, `acme/web-shop#12` | always |
+| `web-shop#12`, `web-shop PR 12`, `acme/web-shop PR #12` | your notes name that repository in full somewhere, for one owner only |
+| `#12`, `PR 12`, `issue 12` | the task also names one pull request or issue with that number in full or by its repository |
+| `12`, as in "mark 12 ready" or "12's branch" | the same, and the words around it speak of a pull request |
+
+Everything else stays text, also a mention Trotzdem can't be sure of. A `#12` stays a tag as well, and the notes
+don't change. `⌘,` opens the settings, where the links can be turned off.
 
 ## Search
 
@@ -201,7 +212,7 @@ long as no other task has the same block id. A link to a task that is done says 
 
 A task that links to a mail shows an envelope in front of its labels, one that links to Slack a
 speech bubble; a click on it, or `l`, opens the mail in Mail or the message in Slack. Without either,
-`l` opens the task's first web link, or else its first GitHub reference. `⌥⌘]` makes such tasks
+`l` opens the task's first web link, or else its first pull request or issue. `⌥⌘]` makes such tasks
 (above). For a mail the link text is the subject, and for a page its title, with brackets and `#12`
 kept as text rather than tags.
 
@@ -291,7 +302,7 @@ in the settings (`⌘,`).
 GitHub's own symbols then stand in front of each link: open, draft, merged or closed, and for an open pull
 request whether its checks passed, failed or run, whether it is approved or changes are requested, and whether
 it has conflicts. The tooltip says it in words, with a missing review too. Links to `github.com` count, and
-`acme/web-shop#123`. The floater shows only the state itself.
+`acme/web-shop#12`, `web-shop#12` and `web-shop PR 12` where these are links (see [Links to GitHub](#links-to-github)). The floater shows only the state itself.
 
 A waiting task comes back under Today, with the reason in front of its labels. Each has its switch in the settings:
 

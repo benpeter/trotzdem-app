@@ -20,7 +20,9 @@ talks to the gateway's API.
 place. `file.js` finds the tasks in a file with what the filter needs (line, heading,
 `doNotTrackTasks`). `rules.js` is the TRO base filter. `pins.js` reads the pins note
 (`_org/tro-pins.md`, block links in pin order). `views.js` builds the views (focus, all tasks,
-inbox, reviews), regroups any of them (due date, area, project, tag, person) and lists the facets. `links.js` finds GitHub references in task text. `title.js` gives a
+inbox, reviews), regroups any of them (due date, area, project, tag, person) and lists the facets. `mentions.js` finds
+the pull requests and issues a task names, in full or in short, and where the shown text links to them; it takes the
+owner of a repository from the full names in all notes (`Vault.repos()`). `title.js` gives a
 task's title (its text as the list shows it) and puts an edited one back word by word, so tags stay
 in place and links keep their target. `recurrence.js`
 writes the next occurrence of a repeating task as the Tasks plugin does, with the same rrule
@@ -80,7 +82,7 @@ that says how far it is. It takes one question at a time and remembers answers p
 settings. Being behind the API, suggestions reach every surface, a relayed one too, while the
 models stay on the Mac.
 
-`server/github.js` asks GitHub about the references in open tasks (`core/github.js` finds them), once the settings
+`server/github.js` asks GitHub about the references in open tasks (`core/mentions.js` finds them; a short mention of one the task names in full is only a link), once the settings
 turn it on: one GraphQL query per account and round. Which account read a repository is remembered; the others are
 asked when it can't any more. A round GitHub gives up on is asked in halves. `core/news.js` compares each answer with
 what was known, notes when something was found, and says in words why a task is back. Comments are asked for since the
