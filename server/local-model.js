@@ -12,6 +12,10 @@ function place(env, { cacheDir, bundled, remote = true }) {
   env.allowRemoteModels = remote;
 }
 
+// Hugging Face is asked only when a file the model needs is missing: transformers.js would otherwise ask on
+// every load for an optional one that a model doesn't have (EmbeddingGemma's generation_config.json).
+export const downloadedFirst = (load) => load({ local_files_only: true }).catch(() => load({}));
+
 export async function loadTransformers(spec, onProgress = () => {}, where = {}) {
   const { env, pipeline, AutoModel, AutoTokenizer } = await import('@huggingface/transformers');
   place(env, where);
@@ -26,11 +30,13 @@ export async function loadTransformers(spec, onProgress = () => {}, where = {}) 
   };
   let run;
   if (spec.sentenceEmbedding) {
-    const tokenizer = await AutoTokenizer.from_pretrained(spec.id, { progress_callback });
-    const model = await AutoModel.from_pretrained(spec.id, { dtype: spec.dtype, progress_callback });
+    const [tokenizer, model] = await downloadedFirst(async (options) => [
+      await AutoTokenizer.from_pretrained(spec.id, { progress_callback, ...options }),
+      await AutoModel.from_pretrained(spec.id, { dtype: spec.dtype, progress_callback, ...options }),
+    ]);
     run = async (texts) => (await model(await tokenizer(texts, { padding: true, truncation: true }))).sentence_embedding.tolist();
   } else {
-    const extract = await pipeline('feature-extraction', spec.id, { dtype: spec.dtype, progress_callback });
+    const extract = await downloadedFirst((options) => pipeline('feature-extraction', spec.id, { dtype: spec.dtype, progress_callback, ...options }));
     run = async (texts) => (await extract(texts, { pooling: spec.pooling, normalize: true })).tolist();
   }
   return async (texts) => {
