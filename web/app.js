@@ -216,7 +216,7 @@ function dateTitle(today) {
 function meta(t, { tier = false, top3 = false, pin = true, wf = true } = {}) {
   const out = [];
   if (t.mail) out.push(`<a class="mail" href="${esc(t.mail)}" title="Open the mail (l)">${ENVELOPE}</a>`);
-  else if (t.slack) out.push(`<a class="slack" href="${esc(t.slack)}" title="Open in Slack (l)">${BUBBLE}</a>`);
+  else if (t.slack) out.push(`<a class="slack" href="${esc(t.slack)}" title="${state.slack ? 'Open in Slack' : 'Open the link'} (l)">${BUBBLE}</a>`);
   if (pin && t.pinned) out.push('<span class="tag pin">pinned</span>');
   if (top3 && t.top3) out.push('<span class="tag">top 3</span>');
   if (wf && t.wf) out.push('<span class="tag">waiting</span>');
@@ -1548,6 +1548,7 @@ request('/api/health').then((h) => {
   state.slack = h.slack;
   state.obsidian = h.obsidian;
   document.documentElement.toggleAttribute('data-slack', h.slack);
+  render();
 }, () => {});
 render();
 native?.postMessage({ type: 'ready' });

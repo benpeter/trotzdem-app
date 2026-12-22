@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 
 const page = readFileSync(new URL('../../web/index.html', import.meta.url), 'utf8');
 // What the page shows with Slack (the download) and without (the App Store edition), as web/app.css hides it.
-const shown = (hidden) => page.replaceAll(new RegExp(`<span class="${hidden}">[^<]*</span>`, 'g'), '');
+const shown = (hidden) => page.replaceAll(new RegExp(`<span class="${hidden}">[^<]*</span>`, 'g'), '').replaceAll(/<\/?span[^>]*>/g, '');
 
 test('the help of the App Store edition says nothing of Slack or a download', () => {
   assert.doesNotMatch(shown('slack-only'), /slack|download/i);
