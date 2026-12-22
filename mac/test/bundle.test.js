@@ -115,7 +115,7 @@ before(async () => {
     '- [ ] Ask Mira about the boiler #now #a/home', '- [ ] Pay the boiler invoice #next #a/home', '- [ ] Draft the slides for Leo #now #a/work',
   ].join('\n'));
   await rm(join(library, 'Caches', config.data), { recursive: true, force: true });
-  await rm(join(library, 'Application Support', config.data, 'settings.json'), { force: true });
+  for (const f of ['settings.json', 'github.json']) await rm(join(library, 'Application Support', config.data, f), { force: true });
   github = await fakeGithub({ after: (f) => cleanups.push(f) }, { nodes: { 'acme/web#1': merged() }, tokens: { [TOKEN]: { login: 'priya', repos: ['acme/web'] } } });
   start(vault);
 });
@@ -160,8 +160,7 @@ test('a GitHub token is kept in the keychain over a restart, reads a waiting tas
   await until('the round at the start', async () => github.requests.length);
   assert.equal(github.requests[0].token, TOKEN);
   await until('the task to be back', async () => (await (await call('/api/view')).json()).sections.some((s) => s.id === 'today' && s.tasks.some((t) => t.back === 'merged')));
-  const { accounts: [account] } = (await (await call('/api/settings')).json()).github;
-  assert.deepEqual([account.login, account.state], ['priya', 'works']);
+  const account = await until('the account to work', async () => (await (await call('/api/settings')).json()).github.accounts.find((a) => a.login === 'priya' && a.state === 'works'));
   assert.equal((await call('/api/github/remove', { id: account.id })).status, 200);
   assert.ok(!inKeychain());
   assert.ok(!wholeLog().includes(TOKEN));
