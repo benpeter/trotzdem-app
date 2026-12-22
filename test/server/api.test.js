@@ -444,6 +444,35 @@ test('editing: the title keeps tags, dates and links; the line replaces everythi
   }
 });
 
+test('a capture of several lines is one task', async () => {
+  const { call, file } = await setup({ 'Inbox.md': '' });
+  const r = await call('POST', '/api/capture', { text: ' Call Leo\r\n  about the weekend\n\nand the car ' });
+  assert.equal(r.body.touched.text, 'Call Leo about the weekend and the car');
+  assert.equal((await file('Inbox.md')).trim(), `- [ ] Call Leo about the weekend and the car ➕ ${today}`);
+});
+
+test('POST /api/done finishes the active task and names it, in one undo step', async () => {
+  const { call, file } = await setup({ 'a.md': '- [ ] B #now\n- [ ] Call Leo #now #doing' });
+  const r = await call('POST', '/api/done');
+  assert.deepEqual(r, { status: 200, body: { done: 'Call Leo' } });
+  assert.equal(await file('a.md'), `- [ ] B #now\n- [x] Call Leo #now ✅ ${today}`);
+  await call('POST', '/api/undo', {});
+  assert.equal(await file('a.md'), '- [ ] B #now\n- [ ] Call Leo #now #doing');
+});
+
+test('POST /api/done on a repeating task writes the next one, as x does', async () => {
+  const { call, file } = await setup({ 'a.md': '- [ ] Water the plants #now #doing 🔁 every week 📅 2026-12-15' });
+  assert.equal((await call('POST', '/api/done')).body.done, 'Water the plants');
+  assert.equal(await file('a.md'), `- [ ] Water the plants #now 🔁 every week 📅 2026-12-22 ➕ ${today}\n- [x] Water the plants #now 🔁 every week 📅 2026-12-15 ✅ ${today}`);
+});
+
+test('POST /api/done with nothing active changes nothing and leaves no undo step', async () => {
+  const { call, file } = await setup({ 'a.md': '- [ ] B #now' });
+  assert.deepEqual(await call('POST', '/api/done'), { status: 200, body: { done: null } });
+  assert.equal(await file('a.md'), '- [ ] B #now');
+  assert.equal((await call('POST', '/api/undo', {})).status, 409);
+});
+
 test('POST /api/capture/slack: an inbox task with the title the model wrote and where it was, linking to the message', async () => {
   const prompts = [];
   const titler = { reply: async (messages) => (prompts.push(messages), '"Review the preflight PR."') };

@@ -38,6 +38,25 @@ test('the licences of what ships are in it', () => {
   }
 });
 
+const strings = (table) => JSON.parse(execFileSync('plutil', ['-convert', 'json', '-o', '-', join(contents, 'Resources/de.lproj', table)], { encoding: 'utf8' }));
+
+test('Shortcuts, Siri and Spotlight get the three intents, in English and German', () => {
+  const meta = join(contents, 'Resources/Metadata.appintents');
+  const { actions, autoShortcuts } = JSON.parse(readFileSync(join(meta, 'extract.actionsdata'), 'utf8'));
+  assert.deepEqual(Object.keys(actions).sort(), ['AddTask', 'CurrentTask', 'FinishTask']);
+  assert.deepEqual(autoShortcuts.map((s) => s.actionIdentifier).sort(), Object.keys(actions).sort());
+  for (const a of Object.values(actions)) assert.equal(a.openAppWhenRun, false, a.identifier);
+  const phrases = strings('AppShortcuts.strings');
+  for (const { key } of autoShortcuts.flatMap((s) => s.phraseTemplates)) {
+    assert.ok(key.includes('${applicationName}') && phrases[key]?.includes('${applicationName}'), key);
+  }
+  const texts = strings('Localizable.strings');
+  for (const { key } of [...Object.values(actions).flatMap((a) => [a.title, a.descriptionMetadata.descriptionText]), ...autoShortcuts.map((s) => s.shortTitle)]) {
+    assert.ok(texts[key], key);
+  }
+  assert.ok(readdirSync(meta).some((f) => /nlu|ssu/.test(f)), 'what Siri matches phrases with');
+});
+
 test('the store edition is sandboxed and has nothing from Slack', { skip: !store }, () => {
   const main = entitlements(app);
   assert.match(main, /com\.apple\.security\.app-sandbox/);
@@ -85,6 +104,8 @@ before(async () => {
 });
 after(async () => {
   spawnSync('pkill', ['-f', join(contents, 'MacOS/Trotzdem')]);
+  // Once it has run, macOS lists the app's actions in Shortcuts and Spotlight: take this build out again.
+  spawnSync('/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister', ['-u', app]);
   if (vault) await rm(vault, { recursive: true, force: true });
 });
 
