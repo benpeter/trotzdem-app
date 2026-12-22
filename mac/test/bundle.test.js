@@ -75,6 +75,7 @@ let vault;
 let github;
 const TOKEN = 'ghp_priya0000000000000000000000000000000';
 const cleanups = [];
+const LSREGISTER = '/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister';
 // Whether the login keychain has an item of this build; without its secret, so macOS asks nothing.
 const inKeychain = () => spawnSync('security', ['find-generic-password', '-s', `${id}.github`]).status === 0;
 // A request to the running gateway. The app keeps its secret to itself; the owner of the process can still read it.
@@ -122,7 +123,10 @@ before(async () => {
 after(async () => {
   spawnSync('pkill', ['-f', join(contents, 'MacOS/Trotzdem')]);
   // Once it has run, macOS lists the app's actions in Shortcuts and Spotlight: take this build out again.
-  spawnSync('/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister', ['-u', app]);
+  // macOS registers it again while it still runs, so wait for its end and look.
+  await until('the end', () => !running(), 20_000);
+  const registered = () => execFileSync(LSREGISTER, ['-dump'], { encoding: 'utf8', maxBuffer: 1 << 28 }).includes(`${app} (`);
+  await until('the build leaving Spotlight', async () => { spawnSync(LSREGISTER, ['-u', app]); await sleep(1000); return !registered(); }, 20_000);
   spawnSync('security', ['delete-generic-password', '-s', `${id}.github`]);
   for (const f of cleanups) f();
   if (vault) await rm(vault, { recursive: true, force: true });
