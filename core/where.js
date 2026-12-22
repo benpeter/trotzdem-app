@@ -36,3 +36,23 @@ export function whereLine(lines, i, text) {
   const enough = by.includes('\t') ? by : by.padEnd(marker.length + 1);
   return `${indent}${enough}${marker.length > 1 ? '-' : marker} ⏸️ ${text}`;
 }
+
+const INDENT_RE = /^[\s>]*/;
+
+// How many of the lines after line i are nested under its list item, blank ones between them too.
+export function nested(lines, i) {
+  const width = columns(listItem(lines[i])?.indent ?? '');
+  let count = 0;
+  for (let k = i + 1; k < lines.length; k += 1) {
+    if (!lines[k].replace(/[\s>]/g, '')) continue;
+    if (columns(lines[k].match(INDENT_RE)[0]) <= width) break;
+    count = k - i;
+  }
+  return count;
+}
+
+// The lines that were nested under a task with this indentation, one level up.
+export function outdent(lines, indent) {
+  const first = lines.find((l) => l.trim())?.match(INDENT_RE)[0] ?? '';
+  return lines.map((l) => (l.startsWith(first) ? indent + l.slice(first.length) : l.trim() ? indent + l.trimStart() : l));
+}

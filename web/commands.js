@@ -29,6 +29,7 @@ export const COMMANDS = [
   { id: 'pause', group: 'task', keys: ['.'], key: '.', name: 'Pause', hint: 'pause', words: 'stop break', when: (c) => Boolean(c.active) },
   { id: 'done', group: 'task', keys: ['x'], key: 'x', name: 'Done', hint: 'done', words: 'finish complete tick', when: some },
   { id: 'cancel', group: 'task', keys: ['-'], key: '-', name: 'Cancel the task', hint: 'cancel', words: 'delete drop remove', when: some },
+  { id: 'delete', group: 'task', keys: ['Backspace'], key: '⌫', name: (c) => (c.marked ? 'Delete the tasks…' : 'Delete the task…'), hint: 'delete', words: 'remove trash erase', when: some },
   { id: 'top3', group: 'task', keys: ['t'], key: 't', name: (c) => (all(c, (t) => t.top3) ? 'Take out of the top 3' : 'Put in the top 3'), hint: 'top 3', words: 'important star', when: some },
   { id: 'now', group: 'task', keys: ['1'], key: '1', name: 'Move to Now', words: 'tier', when: some },
   { id: 'next', group: 'task', keys: ['2'], key: '2', name: 'Move to Next', words: 'tier', when: some },
@@ -189,6 +190,16 @@ export function find(typed, c, recent = []) {
   return out.sort((a, b) => b.score - a.score);
 }
 
+// What ⌫ again does, after "⌫ again".
+export function deleteQuestion(tasks) {
+  const several = tasks.length > 1;
+  const repeats = tasks.filter((t) => t.recurring).length;
+  const under = tasks.reduce((n, t) => n + (t.under ?? 0), 0);
+  return `deletes ${several ? `${tasks.length} tasks` : 'this task'}${tasks.some((t) => t.where) ? ' and where you stopped' : ''}`
+    + (repeats ? `, also ${several ? `the repeats of ${repeats}` : 'its repeats'}` : '')
+    + (under ? `; the ${under > 1 ? `${under} lines` : 'line'} under ${several ? 'them' : 'it'} ${under > 1 ? 'stay' : 'stays'}, one level up` : '');
+}
+
 // The key list (?): the commands of a row, or its own keys, and what they do.
 export const HELP = [
   { group: 'task' },
@@ -199,7 +210,8 @@ export const HELP = [
   { ids: ['pin'], text: 'pin on/off: pinned tasks sit above the top 3' },
   { ids: ['pinUp', 'pinDown'], text: 'move a pin up, down' },
   { ids: ['done'], text: 'done' },
-  { ids: ['cancel'], keys: '−', text: 'cancel' },
+  { ids: ['cancel'], keys: '−', text: 'cancel: the line stays in the note, marked as cancelled' },
+  { ids: ['delete'], text: 'delete: the line goes from the note. It asks first, ⌫ again does it' },
   { ids: ['top3'], text: 'top 3 on/off (⌘, can show them in Reminders, on iPhone and Watch too)' },
   { ids: ['now', 'next', 'later'], text: 'tier: now, next, later' },
   { ids: ['suggestion'], text: 'take one of the suggestions shown under the task' },

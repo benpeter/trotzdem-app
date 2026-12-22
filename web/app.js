@@ -1,7 +1,8 @@
 import { dayKeyLabels, dueProximity, relativeLabel, resolveDate } from '/core/dates.js';
 import { hotkeyFromEvent, hotkeyLabel } from '/core/hotkeys.js';
 import { foldersText, parseFolders } from '/core/rules.js';
-import { BY_KEY, GROUPS, GROUP_KEYS, GROUP_LABELS, REPEAT_KEYS, REVIEW_KEYS, command, find, helpHtml, hintOf } from '/commands.js';
+import { BY_KEY, GROUPS, GROUP_KEYS, GROUP_LABELS, REPEAT_KEYS, REVIEW_KEYS, command, deleteQuestion, find, helpHtml, hintOf } from '/commands.js';
+import { createDelete } from '/delete.js';
 import { obsidianUrl, parseTaskUrl, slackLink, taskUrl } from '/core/links.js';
 import { setBody, setTitle, taskBody, taskTitle } from '/core/title.js';
 import { letterKeys, matchNames, movedId } from '/core/views.js';
@@ -316,9 +317,25 @@ const BUBBLE = '<svg viewBox="0 0 12 10" aria-hidden="true"><path d="M2 0.6h8a1.
 // A task that is back opens where its news is.
 const linkOf = (t) => (t?.news && t.news.kind !== 'done' ? t.news.url : t?.link) ?? (state.prefs.ghLinks ? t?.links[0]?.url : null) ?? null;
 
+// The question before a delete, in the place of the suggestions.
+const deleting = createDelete();
+const deleteKey = () => targets().map((t) => `${t.id}\n${t.raw}`).join('\n') || null;
+const deleteStrip = (sel) => (sel && deleting.asked() ? `<div class="suggest ask" role="alert"><span><b>⌫ again</b>${esc(deleteQuestion(targets()))}</span></div>` : '');
+
+function deleteTasks({ key, repeat = false }) {
+  const items = targets();
+  if (!items.length) return null;
+  // From the menu (⌘K) it always asks.
+  if (key !== 'Backspace') deleting.ask(deleteKey());
+  else if (deleting.press(deleteKey(), repeat) === 'delete') return actOn(items, 'delete');
+  render();
+  return null;
+}
+
 // The suggestions for a task, under it: placed over the next row, so nothing moves when they come.
 function suggestStrip(t, sel) {
   const s = state.suggest;
+  if (deleting.asked()) return deleteStrip(sel);
   if (!sel || state.marked || state.prompt || state.chord || s?.id !== t.id) return '';
   if (!s.items?.length) {
     return s.source === 'off' && s.reason ? `<div class="suggest wait"><span class="lead">suggest</span><span>${esc(s.reason)}</span></div>` : '';
@@ -346,6 +363,7 @@ function sectionTitle(id) {
 
 function renderList() {
   syncSelection();
+  if (deleting.asked() && !deleting.asked(deleteKey())) deleting.cancel();
   const v = state.view;
   const list = rows();
   let html = '';
@@ -412,9 +430,10 @@ function hints() {
     );
   }
   if (p) return hintLine(k('⏎', 'save'), k('esc', 'cancel'));
+  if (deleting.asked()) return hintLine(k('⌫', targets().length > 1 ? `delete ${targets().length} tasks` : 'delete'), k('esc', 'keep'));
   const c2 = commandContext();
   const h = (id) => k(command(id).key, hintOf(id, c2));
-  const change = [h('done'), h('cancel'), h('top3'), k('1 2 3', 'now, next, later'), ...['wait', 'priority', 'due', 'start', 'repeat', 'area', 'project', 'tags', 'person', 'pin'].map(h)];
+  const change = [h('done'), h('cancel'), h('delete'), h('top3'), k('1 2 3', 'now, next, later'), ...['wait', 'priority', 'due', 'start', 'repeat', 'area', 'project', 'tags', 'person', 'pin'].map(h)];
   if (state.marked) {
     return hintLine(lead(`${targets().length} tasks`), ...change, h('copy'), k('⇧↑ ⇧↓', 'more or fewer'), k('esc', 'just one'), h('undo'), h('commands'));
   }
@@ -451,7 +470,7 @@ function renderFull() {
       .concat(due).join(' · ');
   }
   renderList();
-  el.list.querySelector('.sel')?.scrollIntoView({ block: 'nearest' });
+  for (const x of ['.sel', '.ask']) el.list.querySelector(x)?.scrollIntoView({ block: 'nearest' });
   el.hints.innerHTML = hints();
   el.help.hidden = !state.help;
   renderSettings();
@@ -544,7 +563,7 @@ async function takeSuggestion(key) {
 
 // Actions
 
-const DONE_TOAST = { done: 'Done', cancel: 'Cancelled', keep: 'Waiting on, until something new' };
+const DONE_TOAST = { done: 'Done', cancel: 'Cancelled', delete: 'Deleted', keep: 'Waiting on, until something new' };
 
 // Puts the cursor on a row, whichever task is there now, within the section if that still has one.
 function stayAt({ index, section }) {
@@ -581,6 +600,7 @@ async function actOn(items, action, value, { valueFor, stay = null, ...extra } =
     const v = await request('/api/act', { items: list, action, value, ...extra, view: state.screen, filter: filterParams() });
     const picked = v.touched.find((t) => t.id === state.picked?.id);
     if (picked) state.picked = picked;
+    else if (action === 'delete' && items.some((t) => t.id === state.picked?.id)) state.picked = null;
     state.view = v;
     if (stay !== null) stayAt(stay);
     render();
@@ -624,6 +644,8 @@ async function undo() {
     state.view = await request('/api/undo', { view: state.screen, filter: filterParams() });
     const back = state.view.touched.map((t) => t.id).filter((id) => rows().some((r) => r.item.id === id));
     if (back.length) {
+      // These ids are of the new view: nothing to follow from the last one.
+      state.shown = rows().map((r) => r.item);
       state.selId = back[0];
       state.anchorId = back[0];
       state.marked = back.length > 1 ? new Set(back) : null;
@@ -715,6 +737,7 @@ function openPrompt(kind, { label, value = '', placeholder = '', item = null, it
 
 function closePrompt() {
   state.prompt = null;
+  deleting.closed();
   el.prompt.hidden = true;
   el.input.blur();
   render();
@@ -1063,6 +1086,7 @@ el.input.addEventListener('keydown', async (e) => {
 async function resolveChord(key) {
   const kind = state.chord;
   state.chord = null;
+  deleting.closed();
   if (kind === 'review') {
     if (REVIEW_KEYS[key]) await openReview(REVIEW_KEYS[key]);
     else render();
@@ -1299,8 +1323,10 @@ function settingsKey(key) {
   const rows = settingRows();
   const row = rows[s.sel];
   if (key !== 'Backspace') s.removing = null;
-  if (key === 'Escape') state.settings = null;
-  else if (row?.account?.source === 'token' && key === 'Backspace') removeAccount(row.account);
+  if (key === 'Escape') {
+    state.settings = null;
+    deleting.closed();
+  } else if (row?.account?.source === 'token' && key === 'Backspace') removeAccount(row.account);
   else if (row?.kind === 'hotkey' && (key === ' ' || key === 'Enter')) {
     s.recording = row.key;
     native.postMessage({ type: 'recordHotkey', on: true });
@@ -1558,6 +1584,7 @@ const RUN = {
   pinDown: () => movePin(selected(), 'pinDown'),
   done: () => actOn(targets(), 'done'),
   cancel: () => actOn(targets(), 'cancel'),
+  delete: deleteTasks,
   top3: () => toggleAll('top3', (t) => t.top3),
   now: () => actOn(targets(), 'tier', 'now'),
   next: () => actOn(targets(), 'tier', 'next'),
@@ -1630,6 +1657,15 @@ function commandOf(e) {
 document.addEventListener('keydown', async (e) => {
   if (!state.view) return;
   const id = commandOf(e);
+  // Any other key ends the question before a delete, and does its own job; esc does only that.
+  if (deleting.asked() && id !== 'delete') {
+    deleting.cancel();
+    render();
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      return;
+    }
+  }
   if (id === 'commands' && !state.settings?.recording) {
     e.preventDefault();
     toggleCommands();
@@ -1649,6 +1685,8 @@ document.addEventListener('keydown', async (e) => {
   if (state.settings) {
     if (e.metaKey || e.key === 'Shift') return;
     e.preventDefault();
+    // Held down, ⌫ does not answer its own question.
+    if (e.key === 'Backspace' && e.repeat) return;
     settingsKey(e.key);
     return;
   }
@@ -1724,6 +1762,7 @@ function toggleCommands() {
 function closeCommands() {
   const { focus } = state.commands;
   state.commands = null;
+  deleting.closed();
   el.commands.hidden = true;
   el.commandInput.blur();
   if (focus === el.input && state.prompt) focus.focus();
@@ -1817,6 +1856,14 @@ el.commands.addEventListener('click', async (e) => {
 
 // Mouse: click selects, double-click works on it
 
+document.addEventListener('mousedown', () => {
+  if (!deleting.asked()) return;
+  deleting.cancel();
+  // The click still finds the row it began on.
+  el.list.querySelector('.suggest.ask')?.remove();
+  el.hints.innerHTML = hints();
+}, true);
+
 el.list.addEventListener('click', (e) => {
   const take = e.target.closest('.suggest [data-key]');
   if (take) {
@@ -1876,6 +1923,7 @@ el.floater.addEventListener('click', () => {
 
 function setMode(mode) {
   if (mode !== 'full' && mode !== 'floater') return;
+  deleting.cancel();
   if (mode === 'floater') {
     state.chord = null;
     state.help = false;

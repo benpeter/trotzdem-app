@@ -101,7 +101,8 @@ days, monthly after 30). The hint bar lists every key, and `⌘K` every command 
 | `.` | pause, so nothing is active; asks where you stopped |
 | `p` | pin on or off; pinned tasks sit above the top 3 |
 | `⇧O` `⇧P` | move a pinned task up or down |
-| `x` / `-` | done / cancel (`⌘Z` undoes) |
+| `x` / `-` | done / cancel: the line stays in the note, ticked or marked as cancelled (`⌘Z` undoes) |
+| `⌫` | delete: the line goes from the note, with where you stopped. It asks first, and `⌫` again does it; any other key keeps the task. Other lines under it stay, one level up; a repeating task goes without a next one (`⌘Z` brings it all back) |
 | `t` | top 3 on or off |
 | `1` `2` `3` | tier `#now`, `#next`, `#later` |
 | `d` then `t` `1`–`9` `w` `m` `e` `⌫` | due today, in n days (`1` is tomorrow; the hints name the days for `1`–`4`), next Monday, the 1st of next month, type a date, clear |
@@ -456,7 +457,7 @@ emoji fields.
   cache in a running Obsidian (`--all` compares every task).
 - Pins are a note in the vault, `_org/tro-pins.md`: one block link per pinned task, in pin order,
   like `- [[Areas/Home/Tasks#^tro-1a2b3c]]`. Pinning adds a block id (`^tro-…`) to the task line
-  if it has none; unpinning removes ids the app added and keeps your own. Done and cancel unpin.
+  if it has none; unpinning removes ids the app added and keeps your own. Done, cancel and delete unpin.
   The note has `doNotTrackTasks: true`, so Tasks ignores it, and you can reorder or edit it by hand.
 - Top 3 follows the daily ceremony: a task without a due date gets today, and one without a tier
   gets `#now`.

@@ -42,6 +42,20 @@ function locate(pieces, index, lines) {
   return hits[0];
 }
 
+// Where lines that went come back: between the lines they were between, wherever those are by now, else next to one of
+// them, else at the same line.
+function placeOf(pieces, { line, around }) {
+  if (!around) return line;
+  const at = (i) => (i < 0 || i >= pieces.length ? null : content(pieces[i]));
+  const spots = pieces.map((_, i) => i).concat(pieces.length);
+  for (const fits of [(i) => at(i - 1) === around[0] && at(i) === around[1], (i) => around[0] !== null && at(i - 1) === around[0], (i) => around[1] !== null && at(i) === around[1]]) {
+    if (line <= pieces.length && fits(line)) return line;
+    const hits = spots.filter(fits);
+    if (hits.length === 1) return hits[0];
+  }
+  return Math.min(line, pieces.length);
+}
+
 export class Vault extends EventEmitter {
   constructor(root, { rescanMs = 60_000, folders = {} } = {}) {
     super();
@@ -218,7 +232,9 @@ export class Vault extends EventEmitter {
       const lineEol = eolOf(pieces[i], eolOf(pieces[0], '\n'));
       pieces.splice(i, before.length, ...after.map((l, k) => l + (k === after.length - 1 ? eol : lineEol)));
       await this.write(path, pieces);
-      return { path, line: i, before, after };
+      // Lines that go leave nothing to find their place by but the ones around them.
+      const gone = after.length ? {} : { eol, around: [pieces[i - 1], pieces[i]].map((p) => (p === undefined ? null : content(p))) };
+      return { path, line: i, before, after, ...gone };
     });
   }
 
@@ -245,10 +261,11 @@ export class Vault extends EventEmitter {
     return this.run(async () => {
       for (const p of [...patches].reverse()) {
         const pieces = splitLines(await this.read(p.path));
-        const i = p.after.length ? locate(pieces, p.line, p.after) : p.line;
+        const i = p.after.length ? locate(pieces, p.line, p.after) : placeOf(pieces, p);
         const last = pieces[i + p.after.length - 1];
-        const endEol = p.after.length ? eolOf(last, '') : '\n';
         const eol = eolOf(last ?? pieces[0] ?? '', '\n');
+        const endEol = p.after.length ? eolOf(last, '') : i === pieces.length ? p.eol ?? eol : eol;
+        if (!p.after.length && i === pieces.length && i && !/\n$/.test(last)) pieces[i - 1] += eol;
         pieces.splice(i, p.after.length, ...p.before.map((l, k) => l + (k === p.before.length - 1 ? endEol : eol)));
         await this.write(p.path, pieces);
       }

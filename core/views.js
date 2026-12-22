@@ -103,6 +103,7 @@ export function toItem(t, today, { pinned = false, github = null, repos } = {}) 
     recurrence: t.recurrence,
     pinned,
     where: t.where?.text || null,
+    under: t.under ?? 0,
     blockId: t.blockId,
     mail: mailLink(t.description),
     slack: slackLink(t.description),
