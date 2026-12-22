@@ -58,6 +58,7 @@ test('only what makes sense now: undo, a link, pausing, one task or several, non
 test('names follow the state', () => {
   assert.deepEqual([names().pin, names({ item: { pinned: true } }).pin], ['Pin', 'Unpin']);
   assert.equal(names({ item: { news: { at: 'x' }, wf: true } }).wait, 'Keep waiting');
+  assert.equal(names({ item: { ask: true, wf: true } }).wait, 'Keep waiting');
   assert.deepEqual([names().wait, names({ item: { wf: true } }).wait], ['Waiting for', 'No longer waiting for']);
   assert.deepEqual([names().top3, names({ item: { top3: true } }).top3], ['Put in the top 3', 'Take out of the top 3']);
   assert.deepEqual([names().note, names({ obsidian: 'line' }).note], ['Open the note', 'Open in Obsidian']);
@@ -96,6 +97,10 @@ test('the second step is found directly, only once something is typed', () => {
   assert.equal(found('duetoday')[0], 'Due today');
   assert.equal(find('due tomorrow', ctx())[0].key, 'd 1');
   assert.equal(found('snooze next week')[0], 'Snooze until next week');
+  assert.deepEqual(found('wait').slice(0, 3), ['Waiting for', 'Wait until tomorrow', 'Wait until Thursday']);
+  // Next Monday by its number: w after w is w.
+  assert.deepEqual(find('wait until next week', ctx()).map((r) => [r.name, r.key])[0], ['Wait until next week', 'w 6']);
+  assert.ok(!found('wait until', { item: { wf: true } }).length && found('wait until', { item: { wf: true, ask: true } }).length);
   assert.equal(found('weekly')[0], 'Weekly review');
   assert.equal(found('group by project')[0], 'Group by project');
   assert.equal(found('highest')[0], 'Priority highest');
@@ -169,6 +174,7 @@ test('the hint bar: three keys that stay, three for this task, the menu and the 
     overdue: [{ item: { tier: 'now', overdue: true } }, ['d due', 's snooze']],
     link: [{ item: { tier: 'now' }, link: 'x' }, ['l link']],
     back: [{ item: { tier: 'now', wf: true, news: { at: 'x' } }, link: 'x' }, ['w keep waiting', 'l link']],
+    ask: [{ item: { tier: 'now', wf: true, ask: true } }, ['w keep waiting']],
     active: [{ item: { tier: 'now', active: true }, active: task() }, ['. pause']],
     review: [{ item: { tier: 'now' }, screen: 'daily', back: 'home' }, ['⌘⏎ review done', 'j keep']],
   };

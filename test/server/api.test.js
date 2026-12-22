@@ -595,3 +595,52 @@ test('the store edition offers its models only, and takes nothing from Slack', a
   assert.equal((await call('POST', '/api/settings', { suggest: { model: 'ollama' } })).status, 400);
   assert.equal((await call('POST', '/api/capture/slack', { permalink: 'https://sample-team.slack.com/archives/C1/p1', messages: ['Ana: hi 01:00.'] })).status, 404);
 });
+
+const asking = { get: () => ({ waiting: { since: '2026-12-10' } }) };
+
+test('waiting until a day: one step to undo, for one task and for several', async () => {
+  const { act, call, file, find } = await setup({ 'a.md': '- [ ] A #now\n- [ ] B #now\n' }, { settings: asking });
+  const before = await file('a.md');
+  await act('A', 'wf');
+  await act('A', 'start', '2026-12-18', { join: true });
+  assert.equal((await file('a.md')).split('\n')[0], '- [ ] A #now #wf 🛫 2026-12-18');
+  const undone = await call('POST', '/api/undo', {});
+  assert.equal(await file('a.md'), before);
+  // The cursor goes back to it.
+  assert.deepEqual(undone.body.touched.map((x) => x.text), ['A']);
+  const items = () => ['A', 'B'].map((x) => ({ id: find(x).id, raw: find(x).raw }));
+  await call('POST', '/api/act', { items: items(), action: 'wf' });
+  await call('POST', '/api/act', { items: items(), action: 'start', value: '2026-12-16', join: true });
+  assert.equal((await call('GET', '/api/view')).body.sections.length, 0);
+  await call('POST', '/api/undo', {});
+  assert.equal(await file('a.md'), before);
+});
+
+test('a day joins only the step that made the task wait', async () => {
+  const { act, call, file } = await setup({ 'a.md': '- [ ] A #now\n- [ ] B #now\n' }, { settings: asking });
+  await act('A', 'wf');
+  await act('B', 'priority', '1');
+  await act('A', 'start', '2026-12-18', { join: true });
+  await call('POST', '/api/undo', {});
+  assert.equal(await file('a.md'), '- [ ] A #now #wf\n- [ ] B #now ⏫\n'.replace('⏫', (await file('a.md')).match(/B #now (\S+)/)[1]));
+});
+
+test('w on a task that asks again takes the day off, so it waits on; undo brings both back', async () => {
+  const { act, call, file } = await setup({ 'a.md': '- [ ] A #wf 🛫 2026-12-14\n' }, { settings: asking });
+  const sections = async () => (await call('GET', '/api/view')).body.sections.map((s) => [s.id, s.tasks[0].ask]);
+  assert.deepEqual(await sections(), [['today', true]]);
+  assert.equal((await act('A', 'keep')).status, 200);
+  assert.equal(await file('a.md'), '- [ ] A #wf\n');
+  assert.deepEqual(await sections(), [['waiting', false]]);
+  await act('A', 'start', '2026-12-20', { join: true });
+  assert.deepEqual(await sections(), []);
+  const undone = await call('POST', '/api/undo', {});
+  assert.equal(await file('a.md'), '- [ ] A #wf 🛫 2026-12-14\n');
+  assert.deepEqual(undone.body.touched.map((x) => x.text), ['A']);
+});
+
+test('a task that starts to wait after its start date came does not ask at once', async () => {
+  const { act, file } = await setup({ 'a.md': '- [ ] A #now 🛫 2026-12-14\n- [ ] B #now 🛫 2026-12-01\n- [ ] C #now 🛫 2026-12-20\n' }, { settings: asking });
+  for (const x of ['A', 'B', 'C']) await act(x, 'wf');
+  assert.equal(await file('a.md'), '- [ ] A #now #wf\n- [ ] B #now #wf 🛫 2026-12-01\n- [ ] C #now #wf 🛫 2026-12-20\n');
+});

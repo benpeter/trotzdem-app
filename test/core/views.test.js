@@ -357,3 +357,29 @@ test('every view gives its tasks the states of their GitHub links', () => {
   assert.deepEqual(reviewView('daily', tasks, today, opts).sections[0].tasks[0].refs, [ref]);
   assert.deepEqual(toItem(tasks[1], today).refs, []);
 });
+
+test('a waiting task whose start date came asks again under Today, at its bottom, and stays there', () => {
+  const list = parseFile('Tasks.md', [
+    '- [ ] A due #now 📅 2026-12-15',
+    '- [ ] B asks today #wf 🛫 2026-12-15',
+    '- [ ] C asks since two days #now #wf 🛫 2026-12-13',
+    '- [ ] D snoozed before the update #wf 🛫 2026-12-09',
+    '- [ ] E not yet #wf 🛫 2026-12-16',
+    '- [ ] F waits without a date #wf',
+    '- [ ] G does not wait #now 🛫 2026-12-15',
+    '- [ ] H repeats by its start date #wf 🔁 every week 🛫 2026-12-15',
+    '- [ ] I repeats, due later #wf 🔁 every week 🛫 2026-12-15 📅 2026-12-20',
+    '- [ ] J asks and is overdue #wf 🛫 2026-12-14 📅 2026-12-14',
+  ].join('\n')).tasks;
+  const v = focusView(list, today, { asks: '2026-12-10' });
+  const of = (id) => names(v.sections.find((s) => s.id === id));
+  assert.deepEqual(of('today'), ['A', 'B', 'C', 'I']);
+  assert.deepEqual(of('overdue'), ['J']);
+  assert.deepEqual(of('waiting').sort(), ['D', 'F', 'H']);
+  assert.deepEqual(v.sections.flatMap((s) => s.tasks).filter((t) => t.ask).map((t) => t.text[0]).sort(), ['B', 'C', 'I', 'J']);
+  // Before the first start of 1.3 nothing asks.
+  assert.ok(!focusView(list, today).sections.flatMap((s) => s.tasks).some((t) => t.ask));
+  const all = allView(list, today, { asks: '2026-12-10' });
+  assert.deepEqual(all.sections.flatMap((s) => s.tasks).filter((t) => t.ask).length, 4);
+  assert.deepEqual(names(groupView(v, 'due', today).sections.find((s) => s.id === 'group:due:today')), ['A', 'I', 'B', 'C']);
+});

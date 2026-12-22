@@ -109,3 +109,13 @@ test('with GitHub on, its links are read with GitHub CLI\'s accounts and the pag
   const store = await start(t, ['--port', '0', '--store'], env);
   assert.equal((await (await fetch(`http://127.0.0.1:${store.port}/api/settings`)).json()).github.cli, false);
 });
+
+test('waiting tasks ask again from the day this version first ran; later starts keep that day', async (t) => {
+  const { home } = await start(t, ['--port', '0', '--data', 'Other']);
+  const file = join(home, 'Library/Application Support/Other/settings.json');
+  const since = async () => JSON.parse(await readFile(file, 'utf8')).waiting.since;
+  assert.equal(await since(), new Date().toLocaleDateString('sv'));
+  await writeFile(file, JSON.stringify({ waiting: { since: '2026-01-02' } }));
+  await start(t, ['--port', '0', '--settings', file]);
+  assert.equal(await since(), '2026-01-02');
+});
