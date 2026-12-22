@@ -81,3 +81,12 @@ test('every key but ⌫, a click and a change of the view end the question', () 
   assert.match(js, /if \(deleting\.asked\(\) && id !== 'delete'\) \{\n {4}deleting\.cancel\(\);/);
   assert.match(js, /if \(deleting\.asked\(\) && !deleting\.asked\(deleteKey\(\)\)\) deleting\.cancel\(\);/);
 });
+
+test('a token is made for the owner that needs it, and the page says what GitHub can not fill in', () => {
+  const js = readFileSync(new URL('../../web/app.js', import.meta.url), 'utf8');
+  assert.match(js, /const readOnlyToken = \(owner\) => .*personal-access-tokens\/new\?name=Trotzdem/);
+  assert.match(js, /&target_name=\$\{encodeURIComponent\(owner\)\}/);
+  assert.match(js, /`Make a token for \$\{owner\}`/);
+  assert.match(js, /choose “All repositories” or the ones you need under Repository access/);
+  assert.match(js, /No account can read \$\{repo\}\. Check the token’s access under GitHub in the settings\./);
+});

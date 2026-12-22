@@ -191,7 +191,7 @@ test('when GitHub can not be reached or read, the last state stays and says when
     await s.later(60);
     const [r] = (await s.find('Header')).refs;
     assert.deepEqual([r.state, r.read, r.missed], ['open', read, missed], fail);
-    assert.deepEqual((await s.find('New')).refs, []);
+    assert.deepEqual((await s.find('New')).refs.filter((r) => r.missed !== 'absent'), []);
     assert.equal((await s.accounts())[0].state, state, fail);
   }
   s.tokens[PRIYA].fail = null;
@@ -308,7 +308,7 @@ test('tokens are in the keychain only: not in a file, an answer, an error or the
   assert.deepEqual([...s.keychain.items.values()], [PRIYA]);
 });
 
-test('adding: what is no token is refused unsent; one of a login again is another account, but takes the place of a refused one', async (t) => {
+test('adding: what is no token is refused unsent', async (t) => {
   const s = await setup(t, `- [ ] A ${link('acme/web#1')} #now\n`, { nodes: { 'acme/web#1': pr() }, tokens: { [PRIYA]: reads('acme/web') } });
   for (const token of ['', 'my password', 'https://github.com', 'ghp_a b', null]) {
     const r = await s.post('/api/github/accounts', { token });
@@ -318,19 +318,90 @@ test('adding: what is no token is refused unsent; one of a login again is anothe
   assert.equal(s.requests.length, 0);
   await s.post('/api/github/accounts', { token: PRIYA });
   assert.equal((await s.accounts()).length, 1);
-  const second = 'github_pat_priya11111111111111111111111';
-  s.tokens[second] = reads('leo/app');
-  await s.post('/api/github/accounts', { token: second });
-  await s.github.idle();
-  assert.deepEqual((await s.accounts()).map((a) => a.login), ['priya', 'priya']);
+});
+
+const FINE = (x) => `github_pat_${x}11111111111111111111111111`;
+const info = async (s) => { await s.github.idle(); return (await s.call('GET', '/api/settings')).body.github; };
+
+test('another token of a login takes the place of one that reads no more than it; with something of its own each stays', async (t) => {
+  const nodes = { 'acme/web#1': pr(), 'acme/api#2': pr(), 'leo/app#3': pr() };
+  const s = await setup(t, Object.keys(nodes).map((k) => `- [ ] A ${link(k)} #now\n`).join(''), { nodes, tokens: { [PRIYA]: reads('acme/web') } });
+  const [{ id }] = await s.accounts();
+  const add = async (token, ...repos) => {
+    s.tokens[token] = reads(...repos);
+    const r = await s.post('/api/github/accounts', { token });
+    assert.equal(r.status, 200, r.body.error);
+    return (await info(s)).added;
+  };
+  // Reads more: in the place of the first, under the same id.
+  assert.deepEqual(await add(FINE('more'), 'acme/web', 'acme/api'), { login: 'priya', replaced: true, links: 3, read: 2, unreadable: ['leo/app'] });
+  assert.deepEqual((await s.accounts()).map((a) => [a.id, a.kind, a.owners]), [[id, 'fine-grained', ['acme']]]);
+  assert.deepEqual([...s.keychain.items.values()], [FINE('more')]);
+  // Reads something else: both.
+  assert.deepEqual(await add(FINE('leo'), 'leo/app'), { login: 'priya', replaced: false, links: 3, read: 1, unreadable: ['acme/api', 'acme/web'] });
+  assert.deepEqual((await s.accounts()).map((a) => a.owners), [['acme'], ['leo']]);
+  assert.deepEqual((await info(s)).unreadable, []);
+  // Reads less, maybe until an organisation approves it: both, and it says that it reads none.
+  await add(FINE('waits'));
+  assert.deepEqual((await s.accounts()).map((a) => a.owners), [['acme'], ['leo'], []]);
+  // Reads all of it: the only one left.
+  assert.equal((await add('ghp_all000000000000000000000000000000000', 'acme/web', 'acme/api', 'leo/app')).replaced, true);
+  assert.deepEqual((await s.accounts()).map((a) => [a.kind, a.owners]), [['classic', ['acme', 'leo']]]);
+  assert.equal(s.keychain.items.size, 1);
+});
+
+test('a refused token is replaced; one that can not be asked now stays', async (t) => {
+  const s = await setup(t, `- [ ] A ${link('acme/web#1')} #now\n`, { nodes: { 'acme/web#1': pr() }, tokens: { [PRIYA]: reads('acme/web') } });
+  s.tokens[PRIYA].fail = 'error';
+  s.tokens[FINE('b')] = reads('acme/web');
+  await s.post('/api/github/accounts', { token: FINE('b') });
+  assert.equal((await info(s)).added.replaced, false);
+  assert.equal((await s.accounts()).length, 2);
   s.tokens[PRIYA].fail = 'expired';
-  await s.later(5);
-  const third = 'ghp_priya2222222222222222222222222222222';
-  s.tokens[third] = reads('acme/web');
-  await s.post('/api/github/accounts', { token: third });
-  await s.github.idle();
-  assert.deepEqual((await s.accounts()).map((a) => a.state), ['works', 'works']);
-  assert.deepEqual([...s.keychain.items.values()], [third, second]);
+  s.tokens[FINE('c')] = reads();
+  await s.post('/api/github/accounts', { token: FINE('c') });
+  assert.equal((await info(s)).added.replaced, true);
+  assert.deepEqual([...s.keychain.items.values()].sort(), [FINE('b'), FINE('c')]);
+});
+
+test('without a link in the tasks nothing tells two tokens of a login apart: both stay, unless the new one is for everything', async (t) => {
+  const s = await setup(t, '- [ ] A #now\n', { nodes: {}, tokens: { [FINE('a')]: reads() } });
+  s.tokens[FINE('b')] = reads();
+  await s.post('/api/github/accounts', { token: FINE('b') });
+  assert.equal((await s.accounts()).length, 2);
+  s.tokens[PRIYA] = reads();
+  await s.post('/api/github/accounts', { token: PRIYA });
+  assert.deepEqual((await s.accounts()).map((a) => a.kind), ['classic']);
+});
+
+test('a link no account can read says so, in the list and in the settings, with the owners that need a token', async (t) => {
+  const nodes = { 'acme/web#1': pr(), 'Leo-Labs/App#3': pr() };
+  const s = await setup(t, [
+    `- [ ] A ${link('acme/web#1')} #now`, `- [ ] B ${link('Leo-Labs/App#3')} and ${link('Leo-Labs/App#4')} #now`, `- [ ] C ${link('mira/notes#5')} #now`, `- [ ] D ${link('acme/web#99')} #now`, '',
+  ].join('\n'), { nodes, tokens: { [PRIYA]: reads('acme/web') } });
+  const [b] = (await s.find('B')).refs;
+  assert.deepEqual([b.key, b.name, b.state, b.missed], ['leo-labs/app#3', 'Leo-Labs/App#3', null, 'unreadable']);
+  // The repository can be read, so this number is not there.
+  assert.deepEqual((await s.find('D')).refs.map((r) => [r.state, r.missed]), [[null, 'absent']]);
+  const g = await info(s);
+  assert.deepEqual([g.links, g.read, g.unreadable, g.absent, g.missing], [5, 1, ['Leo-Labs/App', 'mira/notes'], ['acme/web#99'], ['Leo-Labs', 'mira']]);
+  assert.deepEqual(g.accounts[0].owners, ['acme']);
+  // It is no state: nothing comes back for it, and no word of it goes into the log.
+  assert.ok(!/leo|mira|acme/i.test(s.said.join()));
+});
+
+test('not asked yet or GitHub not there: no symbol for a link that was never read, and no missing token', async (t) => {
+  const s = await setup(t, `- [ ] A ${link('acme/web#1')} #now\n`, { nodes: { 'acme/web#1': pr() }, tokens: { [PRIYA]: { ...reads(), fail: 'down' } }, add: [] });
+  assert.deepEqual((await s.find('A')).refs, []);
+  // Without an account every owner needs one, the one with the most links first.
+  assert.deepEqual((await info(s)).missing, ['acme']);
+  s.tokens[PRIYA].fail = null;
+  await s.post('/api/github/accounts', { token: PRIYA });
+  s.tokens[PRIYA].fail = 'down';
+  await s.later(120);
+  assert.deepEqual((await s.find('A')).refs, []);
+  const g = await info(s);
+  assert.deepEqual([g.unreadable, g.missing], [[], []]);
 });
 
 test('removing takes the token out of the keychain, and the others go on', async (t) => {
