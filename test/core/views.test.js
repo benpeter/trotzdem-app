@@ -325,3 +325,35 @@ test('a row that moved because lines came or went above it is found by its line;
   assert.equal(movedId('a.md:9', before, after), 'a.md:9');
   assert.equal(movedId(null, before, after), null);
 });
+
+// What server/github.js answers for a task: the links it has with their states, and the word when it is back.
+const github = (back, refs = {}) => ({ back: (t) => back[t.description[0]] ?? null, refs: (t) => refs[t.description[0]] ?? [] });
+
+test('a waiting task that is back sits under Today, at its bottom, sorted like the others; deferred ones come too', () => {
+  const tasks = parseFile('a.md', [
+    '- [ ] D due today #now 📅 2026-12-15',
+    '- [ ] E due waiting #now #wf 📅 2026-12-15',
+    '- [ ] F back high #wf ⏫',
+    '- [ ] G back deferred #wf 🛫 2026-12-30',
+    '- [ ] H still waiting #wf',
+    '- [ ] I back but overdue #wf 📅 2026-12-01',
+    '- [ ] J back and top3 #now #wf #top3',
+  ].join('\n')).tasks;
+  const v = focusView(tasks, today, { github: github({ F: 'merged', G: 'closed', I: 'merged', J: 'merged' }) });
+  assert.deepEqual(v.sections.map((s) => [s.id, names(s)]), [['top3', ['J']], ['overdue', ['I']], ['today', ['D', 'F', 'E', 'G']], ['waiting', ['H']]]);
+  assert.deepEqual(v.sections[2].tasks.map((t) => t.back), [null, 'merged', null, 'closed']);
+  assert.deepEqual(focusView(tasks, today).sections.map((s) => s.id), ['top3', 'overdue', 'today', 'waiting']);
+  const due = groupView(v, 'due', today);
+  assert.deepEqual(due.sections.map((s) => [s.title, names(s)]), [['Overdue', ['I']], ['Today', ['D', 'E', 'J', 'F', 'G']], ['No due date', ['H']]]);
+});
+
+test('every view gives its tasks the states of their GitHub links', () => {
+  const ref = { key: 'acme/web#1', name: 'acme/web#1', url: 'u', at: 2, state: 'open' };
+  const tasks = parseFile('a.md', '- [ ] A x #now #doing\n- [ ] B y').tasks;
+  const opts = { github: github({}, { A: [ref], B: [ref] }) };
+  assert.deepEqual(focusView(tasks, today, opts).active.refs, [ref]);
+  assert.deepEqual(inboxView(tasks, today, opts).sections[0].tasks[0].refs, [ref]);
+  assert.deepEqual(allView(tasks, today, opts).sections[0].tasks[0].refs, [ref]);
+  assert.deepEqual(reviewView('daily', tasks, today, opts).sections[0].tasks[0].refs, [ref]);
+  assert.deepEqual(toItem(tasks[1], today).refs, []);
+});

@@ -1,0 +1,53 @@
+// GitHub as Trotzdem asks it, on this Mac: who a token belongs to, what it may read, and what goes wrong.
+import { createServer } from 'node:http';
+
+export const pr = (x) => ({ __typename: 'PullRequest', state: 'OPEN', isDraft: false, closedAt: null, reviewDecision: null, mergeable: 'MERGEABLE', statusCheckRollup: null, ...x });
+export const issue = (x) => ({ __typename: 'Issue', state: 'OPEN', stateReason: null, closedAt: null, ...x });
+export const merged = (closedAt = '2026-12-14T10:00:00Z') => pr({ state: 'MERGED', closedAt });
+
+// nodes: { 'acme/web#1': node }; tokens: { <token>: { login, repos: ['acme/web'], saml: ['corp'], refuses: ['strict'], fail: <what> } }.
+// requests: per request the token and the references it asked for.
+export async function fakeGithub(t, { nodes, tokens }) {
+  const requests = [];
+  const server = createServer(async (req, res) => {
+    let body = '';
+    for await (const c of req) body += c;
+    const { query } = JSON.parse(body);
+    const token = req.headers.authorization.replace(/^bearer /i, '');
+    const who = tokens[token];
+    const asked = [];
+    requests.push({ token, asked, query });
+    const answer = (status, data, headers = {}) => {
+      res.writeHead(status, { 'content-type': 'application/json', 'x-ratelimit-remaining': '4990', ...headers });
+      res.end(JSON.stringify(data));
+    };
+    const data = { viewer: { login: who?.login } };
+    const errors = [];
+    for (const [, r, owner, name, fields] of query.matchAll(/(r\d+): repository\(owner: "([^"]+)", name: "([^"]+)"\) \{((?:[^{}]|\{[^}]*\})*)\}/g)) {
+      const repo = `${owner}/${name}`.toLowerCase();
+      const numbers = [...fields.matchAll(/(n\d+): issueOrPullRequest\(number: (\d+)\)/g)];
+      for (const [, , n] of numbers) asked.push(`${repo}#${n}`);
+      data[r] = null;
+      if (who?.saml?.includes(owner)) errors.push({ type: 'FORBIDDEN', path: [r], extensions: { saml_failure: true }, message: 'Resource protected by organization SAML enforcement.' });
+      else if (who?.refuses?.includes(owner)) errors.push({ type: 'FORBIDDEN', path: [r], message: `\`${owner}\` forbids access via a personal access token (classic).` });
+      else if (!who?.repos?.includes(repo)) errors.push({ type: 'NOT_FOUND', path: [r], message: 'Could not resolve to a Repository' });
+      else {
+        data[r] = {};
+        for (const [, alias, n] of numbers) {
+          data[r][alias] = nodes[`${repo}#${n}`] ?? null;
+          if (!data[r][alias]) errors.push({ type: 'NOT_FOUND', path: [r, alias], message: 'Could not resolve to an issue or pull request' });
+        }
+      }
+    }
+    if (who?.fail === 'down') return void req.socket.destroy();
+    if (who?.fail === 'error') return answer(502, {});
+    if (who?.fail === 'limit') return answer(200, { errors: [{ type: 'RATE_LIMIT', message: 'API rate limit exceeded' }] }, { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': String(who.reset) });
+    if (who?.fail === 'slow down') return answer(403, { message: 'You have exceeded a secondary rate limit' }, { 'retry-after': '120' });
+    if (who?.fail === 'redirect') return answer(307, {}, { location: '/elsewhere' });
+    if (!who || who.fail === 'expired') return answer(401, { message: 'Bad credentials' });
+    return answer(200, { data, ...(errors.length ? { errors } : {}) }, who.expires ? { 'github-authentication-token-expiration': who.expires } : {});
+  });
+  await new Promise((resolve) => { server.listen(0, '127.0.0.1', resolve); });
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  return { api: `http://127.0.0.1:${server.address().port}/graphql`, requests, nodes, tokens };
+}

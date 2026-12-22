@@ -12,6 +12,7 @@ test('settings start from the defaults, are kept in a file, and refuse what is n
     suggest: { model: 'e5-small', bars: { area: 0.5, project: 0.3, tag: 0.5, wf: 0.5 } },
     reminders: { enabled: false, list: null, after: 'complete', top3: { enabled: false, list: null, items: {} } },
     slack: { workspaces: {} },
+    github: { enabled: false, every: 5, cli: false, accounts: [] },
     areas: {},
   });
   await s.set({ suggest: { model: 'embeddinggemma', bars: { project: 0.25 } } });
@@ -78,4 +79,15 @@ test('areas map folders to area names; setting them replaces the whole map', asy
   await assert.rejects(s.set({ areas: { 'Areas/Work': 'two words' } }), /area/);
   await assert.rejects(s.set({ areas: { '': 'home' } }), /folder/);
   await assert.rejects(s.set({ areas: 'x' }), /areas/);
+});
+
+test('GitHub is off by default; how often, GitHub CLI and the accounts can be set, never a token', async () => {
+  const file = join(await mkdtemp(join(tmpdir(), 'tro-settings-')), 'settings.json');
+  const s = await openSettings(file);
+  await s.set({ github: { enabled: true, every: 15, accounts: [{ id: 'a1', login: 'priya' }] } });
+  await s.set({ github: { cli: true } });
+  assert.deepEqual((await openSettings(file)).get().github, { enabled: true, every: 15, cli: true, accounts: [{ id: 'a1', login: 'priya' }] });
+  await assert.rejects(s.set({ github: { every: 2 } }), /github.every/);
+  await assert.rejects(s.set({ github: { enabled: 'yes' } }), /true or false/);
+  await assert.rejects(s.set({ github: { accounts: [{ id: 'a1', login: 'priya', token: 'x' }] } }), /accounts/);
 });

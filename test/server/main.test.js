@@ -85,3 +85,26 @@ test('with --reminders the top 3 go to their list, when they change too', async 
   assert.match(await readFile(log, 'utf8'), /^add T1 A tro:\/\/task\/tro-/m);
   assert.match(await readFile(join(home, 'a.md'), 'utf8'), /#top3/);
 });
+
+test('with GitHub on, its links are read with GitHub CLI\'s accounts and the page hears of it; the App Store edition has no GitHub CLI', async (t) => {
+  const { fakeGithub, merged } = await import('./fake-github.js');
+  const gh = await fakeGithub(t, { nodes: { 'acme/web#1': merged() }, tokens: { gho_priya00000000000000000: { login: 'priya', repos: ['acme/web'] } } });
+  const bin = await mkdtemp(join(tmpdir(), 'tro-bin-'));
+  await writeFile(join(bin, 'gh'), '#!/bin/sh\nif [ "$2" = status ]; then echo \'{"hosts":{"github.com":[{"login":"priya"}]}}\'; else echo gho_priya00000000000000000; fi\n', { mode: 0o755 });
+  const env = { PATH: `${bin}:/usr/bin:/bin`, TRO_GITHUB_API: gh.api };
+  const { home, port } = await start(t, ['--port', '0'], env);
+  await writeFile(join(home, 'a.md'), '- [ ] Header https://github.com/acme/web/pull/1 #wf\n');
+  const at = `http://127.0.0.1:${port}`;
+  const events = (await fetch(`${at}/api/events`)).body.getReader();
+  const post = async (path, body) => (await fetch(at + path, { method: 'POST', headers: { 'x-tro': '1', 'content-type': 'application/json' }, body: JSON.stringify(body) })).json();
+  const { github } = await post('/api/settings', { github: { enabled: true, cli: true } });
+  assert.deepEqual([github.cli, github.tokens], [true, false]);
+  const { github: after } = await post('/api/github/check', {});
+  assert.deepEqual(after.accounts.map((a) => [a.login, a.state, a.owners]), [['priya', 'works', ['acme']]]);
+  let heard = '';
+  while (!heard.includes('event: change')) heard += Buffer.from((await events.read()).value).toString();
+  const view = await (await fetch(`${at}/api/view`)).json();
+  assert.deepEqual(view.sections.map((s) => [s.id, s.tasks[0].back]), [['today', 'merged']]);
+  const store = await start(t, ['--port', '0', '--store'], env);
+  assert.equal((await (await fetch(`http://127.0.0.1:${store.port}/api/settings`)).json()).github.cli, false);
+});
