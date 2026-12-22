@@ -1,5 +1,6 @@
 // This Mac's gateway settings, kept as JSON (main.js: ~/Library/Application Support/TRO): the model
 // that finds similar tasks, the bar each kind of label has to clear, harvesting a Reminders list, the
+// top 3 in a list of their own (server/top3.js keeps its id and its reminders here), the
 // ids of Slack's workspaces by domain as the Mac app learns them from Slack's window, and the areas the
 // vault's folders stand for.
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -10,7 +11,7 @@ import { MODELS } from './suggest.js';
 
 const DEFAULTS = {
   suggest: { model: 'e5-small', bars: { ...DEFAULT_BARS } },
-  reminders: { enabled: false, list: null, after: 'complete' },
+  reminders: { enabled: false, list: null, after: 'complete', top3: { enabled: false, list: null, items: {} } },
   slack: { workspaces: {} },
   areas: {},
 };
@@ -28,6 +29,12 @@ function check(patch) {
   if (enabled !== undefined && typeof enabled !== 'boolean') throw new RangeError('reminders.enabled must be true or false');
   if (list !== undefined && list !== null && typeof list !== 'string') throw new RangeError('reminders.list must be a list id or null');
   if (after !== undefined && !['complete', 'delete'].includes(after)) throw new RangeError('reminders.after must be complete or delete');
+  const { top3 = {} } = patch?.reminders ?? {};
+  if (top3.enabled !== undefined && typeof top3.enabled !== 'boolean') throw new RangeError('reminders.top3.enabled must be true or false');
+  if (top3.list !== undefined && top3.list !== null && typeof top3.list !== 'string') throw new RangeError('reminders.top3.list must be a list id or null');
+  if (top3.items !== undefined && !Object.values(top3.items ?? [null]).every((x) => typeof x === 'string')) {
+    throw new RangeError('reminders.top3.items must map reminders to links');
+  }
   for (const [domain, id] of Object.entries(patch?.slack?.workspaces ?? {})) {
     if (!SLACK_DOMAIN_RE.test(domain)) throw new RangeError(`not a Slack domain: ${domain}`);
     if (typeof id !== 'string' || !SLACK_TEAM_RE.test(id)) throw new RangeError(`not a Slack workspace id: ${id}`);
@@ -48,13 +55,20 @@ const merge = (base, patch) => {
       enabled: r.enabled ?? base.reminders.enabled,
       list: r.list === undefined ? base.reminders.list : r.list,
       after: r.after ?? base.reminders.after,
+      top3: { ...base.reminders.top3, ...r.top3 },
     },
     slack: { workspaces: { ...base.slack.workspaces, ...patch?.slack?.workspaces } },
     areas: patch?.areas ?? base.areas,
   };
 };
 
+// The harvest would take the top 3 back into the inbox.
+function apart({ reminders: { list, top3 } }) {
+  if (list && list === top3.list) throw new RangeError('that list holds the top 3; the harvest needs another one');
+}
+
 export async function openSettings(file) {
+  let written = Promise.resolve();
   let current = DEFAULTS;
   try {
     const saved = JSON.parse(await readFile(file, 'utf8'));
@@ -67,9 +81,14 @@ export async function openSettings(file) {
     get: () => structuredClone(current),
     async set(patch) {
       check(patch);
-      current = merge(current, patch);
-      await mkdir(dirname(file), { recursive: true });
-      await writeFile(file, `${JSON.stringify(current, null, 2)}\n`);
+      const changed = merge(current, patch);
+      apart(changed);
+      current = changed;
+      written = written.catch(() => {}).then(async () => {
+        await mkdir(dirname(file), { recursive: true });
+        await writeFile(file, `${JSON.stringify(current, null, 2)}\n`);
+      });
+      await written;
       return structuredClone(current);
     },
   };

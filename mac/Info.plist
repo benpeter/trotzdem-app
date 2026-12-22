@@ -59,9 +59,9 @@
   <key>NSAppleEventsUsageDescription</key>
   <string>Trotzdem reads the message selected in Mail, or the page open in Chrome or Safari, to make a task that links to it.</string>
   <key>NSRemindersFullAccessUsageDescription</key>
-  <string>Trotzdem moves the reminders of the list you choose into your TRO inbox, then completes or deletes them in Reminders.</string>
+  <string>Trotzdem moves the reminders of the list you choose into your inbox, and keeps today's top 3 in a list of its own. You turn on each of them in the settings.</string>
   <key>NSRemindersUsageDescription</key>
-  <string>Trotzdem moves the reminders of the list you choose into your TRO inbox, then completes or deletes them in Reminders.</string>
+  <string>Trotzdem moves the reminders of the list you choose into your inbox, and keeps today's top 3 in a list of its own. You turn on each of them in the settings.</string>
   <key>NSHighResolutionCapable</key>
   <true/>
   <key>NSAppTransportSecurity</key>

@@ -2,7 +2,7 @@
 // The local HTTP server uses it today; a relay (e.g. a Cloudflare Worker socket) can use it later.
 import { randomUUID } from 'node:crypto';
 import { ymd } from '../core/dates.js';
-import { mailTaskText, pageTaskText, slackLink } from '../core/links.js';
+import { mailTaskText, pageTaskText, parseTaskUrl, slackLink } from '../core/links.js';
 import {
   cleanTitle, conversationName, isSlackMessage, slackAppLink, slackDomain, slackMessages, slackTaskText, titlePrompt, wordsTitle,
 } from '../core/slack.js';
@@ -20,6 +20,7 @@ import {
   reviewView, reviewsDue, toItem,
 } from '../core/views.js';
 import { MODELS } from './suggest.js';
+import { createTop3 } from './top3.js';
 
 class ApiError extends Error {
   constructor(status, message) {
@@ -63,7 +64,7 @@ const pathOf = (id) => id.slice(0, id.lastIndexOf(':'));
 export function createApi({
   vault, inbox = '_org/Inbox/_Tasks.md', pinsFile = '_org/tro-pins.md', stateFile = '_org/tro-state.md',
   vaultName = 'vault', today = () => ymd(new Date()),
-  newId = () => `tro-${randomUUID().slice(0, 6)}`, suggester = null, settings = null, reminders = null, titler = null,
+  newId = () => `tro-${randomUUID().slice(0, 6)}`, suggester = null, settings = null, reminders = null, remindersBridge = null, titler = null,
   slackWorkspaces = null, models = Object.keys(MODELS), builtin = [], slack = true,
 }) {
   const undoStack = [];
@@ -251,9 +252,43 @@ export function createApi({
     return { blockId, patches: [await vault.edit(id, raw, (l) => setBlockLink(l, blockId))] };
   }
 
+  // Today's top 3 in Reminders (server/top3.js), when the Mac app runs the gateway with its helper.
+  const top3Tasks = () => vault.tasks().filter((t) => t.tags.includes(TOP3_TAG));
+  const mirrored = (t) => Boolean(t && settings?.get().reminders.top3.enabled && t.tags.includes(TOP3_TAG));
+  const top3 = remindersBridge && settings ? createTop3({
+    bridge: remindersBridge,
+    settings: () => settings.get().reminders.top3,
+    save: (patch) => settings.set({ reminders: { top3: patch } }),
+    top3: top3Tasks,
+    async link() {
+      for (const t of top3Tasks().filter((x) => !x.blockId)) {
+        try {
+          const { patches } = await ensureBlockId(t.id, t.raw);
+          // Part of the last undo step: that one's lines read without the id.
+          undoStack.at(-1)?.push(...patches);
+        } catch (e) {
+          if (e.code !== 'CONFLICT') throw e;
+        }
+      }
+      return top3Tasks().filter((t) => t.blockId);
+    },
+    find(url) {
+      const link = parseTaskUrl(url);
+      const t = link && taskByBlock(link.blockId, link.path);
+      return t && vault.tasks().includes(t) ? t : null;
+    },
+    finish: async (t) => remember((await act({ id: t.id, raw: t.raw, action: 'done' })).patches),
+  }) : null;
+
+  // The task with a block id: in the file it is said to be in, else the only one that has it.
+  function taskByBlock(blockId, path) {
+    const all = vault.allTasks().filter((t) => t.blockId === blockId);
+    return all.find((t) => t.path === path) ?? (all.length === 1 ? all[0] : null);
+  }
+
   async function pin(id, raw) {
     need(parseTaskLine(raw), 'not a task line');
-    if (pinsOf(id, raw).length) return unpin(id, raw);
+    if (pinsOf(id, raw).length) return unpin(id, raw, { keepId: mirrored(parseTaskLine(raw)) });
     const { blockId, patches } = await ensureBlockId(id, raw);
     const header = (vault.text(pinsFile) ?? '').trim() ? [] : PINS_HEADER;
     patches.push(await vault.append(pinsFile, [...header, pinLine(pathOf(id), blockId)]));
@@ -330,6 +365,7 @@ export function createApi({
     const [first] = patches;
     const touched = first.after.length === 1 ? `${first.path}:${first.line}` : null;
     const after = vault.tasks().find((t) => t.id === touched);
+    if (action === 'top3' && mirrored(after)) patches.push(...(await ensureBlockId(after.id, after.raw)).patches);
     if (isInbox(before) && !(after && isInbox(after))) patches.push(...(await stamp('process')));
     return { patches, touched };
   }
@@ -378,12 +414,18 @@ export function createApi({
   // Reminders is there when the Mac app runs the gateway with its helper (server/reminders.js).
   const settingsBody = async () => {
     need(settings, 'settings are not set up');
+    const info = reminders ? await reminders.info() : { available: false };
+    if (reminders && top3) {
+      const { list } = settings.get().reminders.top3;
+      info.lists = info.lists?.filter((l) => l.id !== list) ?? null;
+      info.top3 = await top3.info();
+    }
     return {
       settings: settings.get(),
       models: Object.entries(MODELS).filter(([key]) => models.includes(key)).map(([key, m]) => ({
         key, label: m.label, size: builtin.includes(key) ? 'built in' : m.size,
       })),
-      reminders: reminders ? await reminders.info() : { available: false },
+      reminders: info,
       slack,
     };
   };
@@ -412,14 +454,17 @@ export function createApi({
       if (body?.areas) vault.setFolders(settings.get().areas);
       suggester?.warm?.().catch(() => {});
       reminders?.harvest().catch(() => {});
+      if (body?.reminders?.top3) await top3?.sync();
       return settingsBody();
     },
-    'POST /api/reminders/harvest': () => (reminders ? reminders.harvest()
-      : { added: 0, skipped: 0, error: 'harvesting Reminders needs the Mac app' }),
+    // The full view opened: both ways with Reminders now, instead of within the minute.
+    'POST /api/reminders/harvest': () => {
+      top3?.sync();
+      return reminders ? reminders.harvest() : { added: 0, skipped: 0, error: 'harvesting Reminders needs the Mac app' };
+    },
     // The task a link points at (core/links.js): the block id in the file, or the only task with it.
     'GET /api/task': ({ query }) => {
-      const all = vault.allTasks().filter((t) => t.blockId === query?.block);
-      const t = all.find((x) => x.path === query?.file) ?? (all.length === 1 ? all[0] : null);
+      const t = taskByBlock(query?.block, query?.file);
       if (!t) throw new ApiError(404, `No task has the block id ^${query?.block ?? ''} (any more).`);
       const pinned = resolvePins(pins(), vault.tasks()).includes(t);
       return { item: toItem(t, today(), { pinned }), open: vault.tasks().includes(t), status: t.status };
@@ -524,5 +569,5 @@ export function createApi({
     }
   }
 
-  return { handle };
+  return { handle, top3 };
 }

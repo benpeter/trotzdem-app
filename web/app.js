@@ -1141,6 +1141,7 @@ function settingRows() {
   rows.push({ kind: 'model', key: 'model', label: 'Model' }, ...BARS.map(([key, label]) => ({ kind: 'bar', key, label })));
   // Reminders: only where the Mac app gives the gateway its helper; the list once macOS let Trotzdem in.
   if (g.reminders?.available) {
+    rows.push({ kind: 'reminders', key: 'top3', label: 'Show today’s top 3 in Reminders, on iPhone and Watch too' });
     rows.push({ kind: 'reminders', key: 'enabled', label: 'Move a Reminders list into the inbox' });
     if (g.settings.reminders.enabled && g.reminders.lists) {
       rows.push({ kind: 'reminders', key: 'list', label: 'List' }, { kind: 'reminders', key: 'after', label: 'In Reminders' });
@@ -1220,7 +1221,10 @@ function changeSetting(row, step) {
   const { settings, models, reminders } = state.settings.gateway;
   if (row.kind === 'reminders') {
     const r = settings.reminders;
-    if (row.key === 'enabled') {
+    if (row.key === 'top3') {
+      if (!r.top3.enabled) toast('macOS may ask whether Trotzdem may use Reminders');
+      saveSettings({ reminders: { top3: { enabled: !r.top3.enabled } } });
+    } else if (row.key === 'enabled') {
       if (!r.enabled) toast('macOS may ask whether Trotzdem may use Reminders');
       saveSettings({ reminders: { enabled: !r.enabled } });
     } else if (row.key === 'after') saveSettings({ reminders: { after: r.after === 'delete' ? 'complete' : 'delete' } });
@@ -1278,12 +1282,13 @@ function renderSettings() {
     if (row.key === 'after') return `‹ ${g.settings.reminders.after === 'delete' ? 'delete them' : 'complete them'} ›`;
     return `‹ ${Math.round(g.settings.suggest.bars[row.key] * 100)}% ›`;
   };
-  const checked = (row) => (row.kind === 'toggle' ? state.prefs[row.key] : g.settings.reminders.enabled);
+  const { reminders } = g?.settings ?? {};
+  const checked = (row) => (row.kind === 'toggle' ? state.prefs[row.key] : row.key === 'top3' ? reminders.top3.enabled : reminders.enabled);
   const before = (row) => {
     if (row.kind === 'hotkey' && row.key === HOTKEYS[0][0]) return '<h3>Shortcuts, from any app</h3>';
     if (row.kind === 'delay') return '<h3>Window</h3>';
     if (row.kind === (state.settings.vault === null ? 'areas' : 'vault')) return '<h3>Notes</h3>';
-    return row.kind === 'model' ? '<h3>Suggestions from similar tasks</h3>' : row.key === 'enabled' ? '<h3>Reminders</h3>' : '';
+    return row.kind === 'model' ? '<h3>Suggestions from similar tasks</h3>' : row.key === 'top3' ? '<h3>Reminders</h3>' : '';
   };
   const after = (row) => {
     if (row.kind === 'hotkey' && row.key === HOTKEYS.at(-1)[0]) {
@@ -1294,13 +1299,19 @@ function renderSettings() {
     if (row.kind === 'bar' && row.key === BARS.at(-1)[0]) {
       return '<p class="note">A label is offered when the similar tasks that have it carry this share of their weight. Lower offers more, and more wrong ones.</p>';
     }
+    if (row.key === 'top3') {
+      const { title, icloud, error } = g.reminders.top3;
+      if (error) return `<p class="note warn">${esc(error)}</p>`;
+      if (title && !icloud) return `<p class="note warn">The list “${esc(title)}” is on this Mac only, so it won’t reach your iPhone. For that, turn on Reminders for iCloud in System Settings, then turn this off and on.</p>`;
+      return `<p class="note">${title ? `In the list “${esc(title)}”` : 'In a list of its own'}, through your iCloud. Ticked there, a task is done here too.</p>`;
+    }
     if (row.kind !== 'reminders' || row.key !== (g?.settings.reminders.enabled && g.reminders.lists ? 'after' : 'enabled')) return '';
     if (g.reminders.error) return `<p class="note warn">${esc(g.reminders.error)}</p>`;
     return '<p class="note">Every minute and when this window opens, the open reminders of the list move to the inbox. Repeating ones stay in Reminders.</p>';
   };
   el.options.innerHTML = settingRows().map((row, i) => before(row)
     + `<div class="option${i === state.settings.sel ? ' sel' : ''}" data-row="${i}">`
-    + (row.kind === 'toggle' || row.key === 'enabled' ? `<span class="check">${checked(row) ? '✓' : ''}</span>${esc(row.label)}`
+    + (row.kind === 'toggle' || row.key === 'enabled' || row.key === 'top3' ? `<span class="check">${checked(row) ? '✓' : ''}</span>${esc(row.label)}`
       : `<span class="name${row.kind === 'hotkey' || row.kind === 'delay' ? ' wide' : ''}">${esc(row.label)}</span><span class="value">${value(row)}</span>`)
     + `</div>${after(row)}`).join('');
 }

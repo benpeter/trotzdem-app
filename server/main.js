@@ -67,8 +67,9 @@ const suggester = values['no-suggest'] ? null : createSuggester({
 });
 suggester?.warm().catch((e) => console.error('suggestions:', e.message));
 // The Reminders list the settings name goes to the inbox every minute (and when the full view opens).
-const reminders = values.reminders ? createHarvester({
-  bridge: remindersBridge(values.reminders),
+const bridge = values.reminders ? remindersBridge(values.reminders) : null;
+const reminders = bridge ? createHarvester({
+  bridge,
   settings: () => settings.get().reminders,
   append: (lines) => vault.append(values.inbox, lines),
   today: () => ymd(new Date()),
@@ -79,17 +80,34 @@ const harvest = () => reminders?.harvest().then(({ added, skipped, error = null 
   if (error && error !== lastError) console.error('reminders:', error);
   lastError = error;
 }, (e) => console.error('reminders:', e.message));
-setInterval(harvest, 60_000).unref();
-harvest();
 // Titles for tasks from Slack, by a chat model in the gateway, kept with the other models.
 const titler = store ? null : createTitler({ load: (spec) => loadChat(spec, where) });
 const api = createApi({
-  vault, vaultName, inbox: values.inbox, suggester, settings, reminders, titler,
+  vault, vaultName, inbox: values.inbox, suggester, settings, reminders, remindersBridge: bridge, titler,
   slack: !store,
   slackWorkspaces: store ? null : slackWorkspaces,
   ...(values.models ? { builtin: ['e5-small'] } : {}),
   models: store ? ['e5-small'] : Object.keys(MODELS),
 });
+// The top 3 in Reminders (server/top3.js): in the same round, and right after they change here.
+let lastTop3Error = null;
+const syncTop3 = () => api.top3?.sync().then(({ done, error = null }) => {
+  if (done) console.log(`reminders: ${done} of the top 3 done there`);
+  if (error && error !== lastTop3Error) console.error('reminders, top 3:', error);
+  lastTop3Error = error;
+});
+let top3Timer;
+vault.on('change', () => {
+  if (!api.top3?.changed()) return;
+  clearTimeout(top3Timer);
+  top3Timer = setTimeout(syncTop3, 300);
+});
+const round = () => {
+  harvest();
+  syncTop3();
+};
+setInterval(round, 60_000).unref();
+round();
 const server = createServer({ api, vault, secret });
 server.on('listening', () => {
   console.log(`Trotzdem gateway on http://127.0.0.1:${server.address().port} (vault ${root}, ${vault.tasks().length} open TRO tasks)`);

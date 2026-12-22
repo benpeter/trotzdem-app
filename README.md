@@ -256,6 +256,23 @@ tasks, oldest first: the title, then the notes and the link, the priority (high,
 `⏫` `🔼` `🔽`), the due date and the day the reminder was made. Repeating reminders stay in
 Reminders, because completing one makes the next.
 
+### The top 3 on your iPhone and Watch
+
+"Show today's top 3 in Reminders" in the same settings puts the open `#top3` tasks into a list of their
+own, "Trotzdem Top 3", by title and without alarms. It is off until you turn it on. The list is
+in iCloud, so it shows on every device you use Reminders on; when this Mac has no iCloud for Reminders,
+the list is on this Mac only, and the settings say so.
+
+Tick a task there and it is done here, as `x` does it: a repeating task gets its next occurrence, and
+`⌘Z` undoes it. The reminder then leaves the list, as it does when you finish or cancel the task here
+or take it off the top 3. The two agree within seconds of a change here and within a minute of one
+on the phone, or once the Mac is awake again. A reminder you delete or rename there comes back as it
+was, and the task stays open. Reminders you add to that list yourself are left alone, and Trotzdem changes
+no other list for this. The harvest above can't use this list.
+
+A task in the list gets a block id (`^tro-…`) at the end of its line, the way a pin or a link does, and
+keeps it. Turning this off removes the reminders Trotzdem put there, and the list if nothing else is in it.
+
 The Mac app's `tro-reminders` helper talks to Reminders. macOS ties the permission to the app's
 signature; an ad-hoc build is a new app to it, so after a rebuild it asks again. Build with
 `SIGN="Apple Development: …"` to keep the permission across builds.

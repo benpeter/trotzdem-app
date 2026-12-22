@@ -1,9 +1,15 @@
 // tro-reminders: the Trotzdem gateway's bridge to Reminders (EventKit), built into Trotzdem.app by build.sh.
 // It prints JSON:
-//   tro-reminders lists               the lists: [{ id, title, default }]
+//   tro-reminders lists               the lists: [{ id, title, default, icloud }]
 //   tro-reminders items <list id>     the list's open reminders, oldest first
 //   tro-reminders complete <id>...    marks reminders completed
 //   tro-reminders delete <id>...      deletes reminders
+// and for the top 3, which Trotzdem keeps in a list of its own (server/top3.js):
+//   tro-reminders create-list <title>          a new list, in iCloud or else on this Mac: { id }
+//   tro-reminders delete-list <list id>        deletes a list that is empty
+//   tro-reminders all <list id>                the list's reminders, completed ones too
+//   tro-reminders add <list id> <title> <url>  a new reminder: { id }
+//   tro-reminders rename <id> <title>          a reminder's new title
 // Trotzdem.app starts the gateway that runs this, so macOS asks once whether Trotzdem may use Reminders;
 // without access it exits with 2 and says so on stderr.
 import EventKit
@@ -56,6 +62,7 @@ struct List: Encodable {
     let id: String
     let title: String
     let `default`: Bool
+    let icloud: Bool
 }
 
 struct Item: Encodable {
@@ -67,20 +74,26 @@ struct Item: Encodable {
     let due: String?
     let created: String?
     let recurring: Bool
+    let completed: Bool
 }
+
+func isICloud(_ source: EKSource?) -> Bool { source?.sourceType == .calDAV && source?.title == "iCloud" }
 
 func lists() {
     let s = store()
     let fallback = s.defaultCalendarForNewReminders()?.calendarIdentifier
     output(s.calendars(for: .reminder).map {
-        List(id: $0.calendarIdentifier, title: $0.title, default: $0.calendarIdentifier == fallback)
+        List(id: $0.calendarIdentifier, title: $0.title, default: $0.calendarIdentifier == fallback,
+             icloud: isICloud($0.source))
     })
 }
 
-func items(list id: String) {
-    let s = store()
+func calendar(_ id: String, in s: EKEventStore) -> EKCalendar {
     guard let calendar = s.calendar(withIdentifier: id) else { fail("there is no Reminders list \(id)") }
-    let predicate = s.predicateForIncompleteReminders(withDueDateStarting: nil, ending: nil, calendars: [calendar])
+    return calendar
+}
+
+func reminders(_ predicate: NSPredicate, in s: EKEventStore) -> [EKReminder] {
     let fetched = DispatchSemaphore(value: 0)
     var found: [EKReminder] = []
     s.fetchReminders(matching: predicate) { reminders in
@@ -88,11 +101,20 @@ func items(list id: String) {
         fetched.signal()
     }
     fetched.wait()
+    return found
+}
+
+func items(list id: String, completed: Bool = false) {
+    let s = store()
+    let lists = [calendar(id, in: s)]
+    let predicate = completed ? s.predicateForReminders(in: lists)
+        : s.predicateForIncompleteReminders(withDueDateStarting: nil, ending: nil, calendars: lists)
+    let found = reminders(predicate, in: s)
     let oldest = found.sorted { ($0.creationDate ?? .distantPast) < ($1.creationDate ?? .distantPast) }
     output(oldest.map {
         Item(id: $0.calendarItemIdentifier, title: $0.title ?? "", notes: $0.notes, url: $0.url?.absoluteString,
              priority: $0.priority, due: day($0.dueDateComponents), created: day($0.creationDate),
-             recurring: $0.hasRecurrenceRules)
+             recurring: $0.hasRecurrenceRules, completed: $0.isCompleted)
     })
 }
 
@@ -118,11 +140,56 @@ func finish(_ ids: [String], delete: Bool) {
     output(["done": done])
 }
 
+// In iCloud, so it reaches the iPhone, or else on this Mac: never in another account.
+func createList(_ title: String) {
+    let s = store()
+    guard let source = s.sources.first(where: isICloud) ?? s.sources.first(where: { $0.sourceType == .local })
+    else { fail("Reminders has neither iCloud nor a place on this Mac for a new list") }
+    let list = EKCalendar(for: .reminder, eventStore: s)
+    list.title = title
+    list.source = source
+    do { try s.saveCalendar(list, commit: true) } catch { fail(error.localizedDescription) }
+    output(["id": list.calendarIdentifier])
+}
+
+func deleteList(_ id: String) {
+    let s = store()
+    let list = calendar(id, in: s)
+    guard reminders(s.predicateForReminders(in: [list]), in: s).isEmpty else { fail("the list \(list.title) is not empty") }
+    do { try s.removeCalendar(list, commit: true) } catch { fail(error.localizedDescription) }
+    output(["done": 1])
+}
+
+func add(list id: String, title: String, url: String) {
+    let s = store()
+    let r = EKReminder(eventStore: s)
+    r.calendar = calendar(id, in: s)
+    r.title = title
+    r.url = URL(string: url)
+    do { try s.save(r, commit: true) } catch { fail(error.localizedDescription) }
+    output(["id": r.calendarItemIdentifier])
+}
+
+func rename(_ id: String, title: String) {
+    let s = store()
+    guard let r = s.calendarItem(withIdentifier: id) as? EKReminder else { return output(["done": 0]) }
+    r.title = title
+    do { try s.save(r, commit: true) } catch { fail(error.localizedDescription) }
+    output(["done": 1])
+}
+
 let args = Array(CommandLine.arguments.dropFirst())
 switch (args.first, args.count) {
 case ("lists", 1): lists()
 case ("items", 2): items(list: args[1])
 case ("complete", 2...): finish(Array(args.dropFirst()), delete: false)
 case ("delete", 2...): finish(Array(args.dropFirst()), delete: true)
-default: fail("usage: tro-reminders lists | items <list id> | complete <id>... | delete <id>...")
+case ("create-list", 2): createList(args[1])
+case ("delete-list", 2): deleteList(args[1])
+case ("all", 2): items(list: args[1], completed: true)
+case ("add", 4): add(list: args[1], title: args[2], url: args[3])
+case ("rename", 3): rename(args[1], title: args[2])
+default:
+    fail("usage: tro-reminders lists | items <list id> | complete <id>... | delete <id>... | create-list <title>"
+        + " | delete-list <list id> | all <list id> | add <list id> <title> <url> | rename <id> <title>")
 }

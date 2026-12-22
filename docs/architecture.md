@@ -45,9 +45,9 @@ note), so it is two patches that undo together.
 | `GET /api/inbox` | the inbox view: unprocessed tasks, one section per file |
 | `GET /api/facets` | the areas, projects and free tags of open tasks, with counts, most used first |
 | `GET /api/suggest?id=&raw=` | labels suggested for a task from similar tasks (or a chat model), keyed `4` to `0`, and where they came from (`neighbours`, `model`, `off`) |
-| `GET /api/settings` | this Mac's settings (the suggestion model, the bar per kind of label, the Reminders harvest), the models on offer, and Reminders: whether the helper is there, its lists once the harvest is on, or why not |
-| `POST /api/settings` | `{ suggest: { model, bars: { area, project, tag, wf } }, reminders: { enabled, list, after } }`, any part of it; loads the new model in the background and harvests |
-| `POST /api/reminders/harvest` | moves the open reminders of the chosen list to the inbox now; `{ added, skipped, error? }` |
+| `GET /api/settings` | this Mac's settings (the suggestion model, the bar per kind of label, the Reminders harvest), the models on offer, and Reminders: whether the helper is there, its lists once the harvest is on, or why not, and `top3`: the title of the top 3's list, whether it is in iCloud, or what is in the way |
+| `POST /api/settings` | `{ suggest: { model, bars: { area, project, tag, wf } }, reminders: { enabled, list, after, top3: { enabled } } }`, any part of it; loads the new model in the background, harvests, and puts the top 3 in Reminders or takes them out |
+| `POST /api/reminders/harvest` | moves the open reminders of the chosen list to the inbox now, and syncs the top 3; `{ added, skipped, error? }` |
 | `POST /api/act` | `{ id, raw, action, value, view, filter }`, or `items: [{ id, raw, value? }]` instead of `id` and `raw` for one action on several tasks: one undo, and a task that fails puts the ones before it back (`view` and `filter` pick the view the reply carries; also on capture, review and undo); actions: `activate`, `pause`, `done`, `cancel`, `top3`, `tier`, `due`, `start`, `scheduled`, `priority`, `wf`, `area`, `project`, `tags`, `repeat`, `title` (the text without tags, dates and link targets), `line` (all after the checkbox), `pin`, `pinUp`, `pinDown`, `link` (gives the task a block id if it has none), `where` (where you stopped on it, one line under the task). After `activate`, `pause` and a capture with `activate` the reply's `left` is the task that stopped being the active one, or null. An area, project or tag no open task has yet needs `create: true` |
 | `GET /api/task?block=&file=` | the task a link points at (`core/links.js`: `tro://task/<block id>?file=<path>`): the item, whether it is open, and its status |
 | `POST /api/capture` | `{ text, activate }`: a new task in the inbox |
@@ -131,6 +131,16 @@ minute and when the full view opens it turns the open reminders of the chosen li
 (`core/reminders.js`), appends them, then completes or deletes them. It writes first, so a failure
 in between can leave a reminder in both places but never loses one; ones already written are not
 added again. The app starts the gateway, so macOS asks Trotzdem for the permission.
+
+`server/top3.js` keeps today's top 3 in a list of their own, with five more commands of the helper
+(`create-list`, `delete-list`, `all`, `add`, `rename`). It runs in the same round, when the full view
+opens, and 300 ms after the top 3 or their titles change. The settings file remembers the list's id
+and, for each reminder Trotzdem made, the link to its task (`tro://task/<block id>?file=…`, also in the
+reminder's URL field, so one that was added right before a crash is recognised). Trotzdem only ever removes
+its reminders and never completes one, so a completed reminder is always a tick that still has to
+reach the notes. The task is written first; until the reminder is out of the list its id is
+remembered, so a tick is never taken twice. A block id the sync adds joins the last undo step, whose lines
+read without it.
 
 ## Slack and iOS through Cloudflare
 

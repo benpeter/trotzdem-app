@@ -425,7 +425,7 @@ test('settings say whether Reminders can be harvested and list its lists; a harv
   assert.deepEqual((await call('GET', '/api/settings')).body.reminders, { available: true, lists, error: null });
   assert.deepEqual((await call('POST', '/api/reminders/harvest', {})).body, { added: 2, skipped: 0 });
   const r = await call('POST', '/api/settings', { reminders: { enabled: true, list: 'L1' } });
-  assert.deepEqual(r.body.settings.reminders, { enabled: true, list: 'L1', after: 'complete' });
+  assert.deepEqual(r.body.settings.reminders, { enabled: true, list: 'L1', after: 'complete', top3: { enabled: false, list: null, items: {} } });
   assert.equal(harvests.length, 2);
   const bare = await setup({ 'a.md': '- [ ] A #now' }, { settings });
   assert.deepEqual((await bare.call('GET', '/api/settings')).body.reminders, { available: false });

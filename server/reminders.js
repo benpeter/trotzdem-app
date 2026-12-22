@@ -17,6 +17,11 @@ export function remindersBridge(helper) {
     items: (list) => run('items', list),
     complete: (ids) => run('complete', ...ids),
     remove: (ids) => run('delete', ...ids),
+    all: (list) => run('all', list),
+    createList: (title) => run('create-list', title),
+    deleteList: (list) => run('delete-list', list),
+    add: (list, title, url) => run('add', list, title, url),
+    rename: (id, title) => run('rename', id, title),
   };
 }
 

@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Vault } from '../../server/vault.js';
 import { createApi } from '../../server/api.js';
+import { createHarvester } from '../../server/reminders.js';
 import { openSettings } from '../../server/settings.js';
 
 const today = '2026-12-15';
@@ -60,6 +61,7 @@ async function setup(files = { 'a.md': NOTE }, { on = true, reminders = fakeRemi
   let n = 0;
   const api = createApi({
     vault, settings, today: () => today, inbox: 'Inbox.md', pinsFile: 'pins.md', newId: () => `tro-${root ? 'x' : 'n'}${++n}`, remindersBridge: reminders.bridge,
+    reminders: createHarvester({ bridge: reminders.bridge, settings: () => settings.get().reminders, append: (lines) => vault.append('Inbox.md', lines), today: () => today }),
   });
   const call = (method, path, body = {}) => api.handle({ method, path, query: {}, body });
   const post = (path, body) => call('POST', path, body);
