@@ -112,8 +112,8 @@ done
 iconutil -c icns "$iconset" -o "$res/AppIcon.icns"
 
 swift=(swiftc -O -swift-version 5 -target arm64-apple-macos14.0)
-if [ "$edition" = store ]; then "${swift[@]}" -D STORE main.swift -o "$macos/Trotzdem"
-else "${swift[@]}" main.swift slack.swift -o "$macos/Trotzdem"; fi
+if [ "$edition" = store ]; then "${swift[@]}" -D STORE main.swift text-size.swift -o "$macos/Trotzdem"
+else "${swift[@]}" main.swift slack.swift text-size.swift -o "$macos/Trotzdem"; fi
 "${swift[@]}" reminders.swift -o "$macos/tro-reminders"
 
 # From the inside out. The hardened runtime, which notarisation wants, needs one team for all, so not ad hoc.

@@ -97,11 +97,16 @@ so the app you went to covers it; the floater and the full view with the keyboar
 
 Because the panel doesn't activate Trotzdem, the menu bar stays the other app's and menu key equivalents
 never fire. `Panel.performKeyEquivalent` sends the app's own keys itself: `⌘Q` `⌘R`, the Edit keys,
-and the Window menu's `⌘M` `⌘W` `⌘H` and `⌃🌐` keys (the floater is Trotzdem's minimized window). The Window menu is Trotzdem's own rather than
+the View menu's `⌘+` `⌘−` `⌘0`, and the Window menu's `⌘M` `⌘W` `⌘H` and `⌃🌐` keys (the floater is Trotzdem's minimized window). The Window menu is Trotzdem's own rather than
 `NSApp.windowsMenu`, whose items AppKit fills in, because the full view opens beside the floater
 (`fullFrame`). Fill, Center, a half or a quarter is kept as `fullPlaced` in the defaults, and the
 full view opens there instead while the floater is on that screen; moving or resizing it by hand
 keeps the new place. Return to Previous Size goes back one place, or clears it.
+
+The text size (`mac/text-size.swift`, `textSize` in the defaults) is the web view's page zoom. The smallest
+window sizes and the strip that drags the full view grow with it, and so does the floater's window, whose
+size at normal text is kept as `floaterSize`. The floater's text goes by its window, which the page measures
+itself: WebKit takes `vh` and `cqh` for zoomed pixels.
 
 The app's shortcuts are Carbon hot keys, kept in its defaults and changed from the settings: the
 page asks for them (`hotkeys`), and while it records one the app lets go of all of them

@@ -16,10 +16,10 @@ test('the help has the keys for the text size', () => {
   assert.match(page, /<dt>⌘\+ ⌘− ⌘0<\/dt><dd>larger text, smaller, back to normal<\/dd>/);
 });
 
-// WebKit takes container units (cqw, cqh) for zoomed pixels when the page is zoomed, as the app does for ⌘+.
-test('the floater sizes its text by the window, not by a container', () => {
+// WebKit takes them for zoomed pixels when the page is zoomed, as the app does for ⌘+.
+test('no text goes by CSS units of the window or a container', () => {
   const css = readFileSync(new URL('../../web/app.css', import.meta.url), 'utf8');
-  assert.doesNotMatch(css, /\dcq[wh]|@container|container-type/);
+  assert.doesNotMatch(css, /\d(cq|v)[wh]\b|@container|container-type/);
 });
 
 test('the help of the download names Slack', () => {

@@ -328,13 +328,11 @@ a.gh { color: var(--link); text-decoration: none; cursor: pointer; }
 
 /* Floater */
 
-#floater {
-  height: 100%;
-  container-type: size;
-}
+/* Its text goes by the window's size, which web/app.js measures (--w, --h). */
+#floater { height: 100%; }
 
 .f-inner {
-  --hf: 30cqh;
+  --hf: calc(var(--h) * 0.3);
   box-sizing: border-box;
   height: 100%;
   padding: 0.55em 0.8em;
@@ -344,13 +342,13 @@ a.gh { color: var(--link); text-decoration: none; cursor: pointer; }
   gap: 0.4em;
   border-radius: var(--radius);
   background: color-mix(in srgb, var(--bg) 80%, transparent);
-  font-size: clamp(11px, min(5.4cqw, var(--hf)), 30px);
+  font-size: clamp(11px, min(var(--w) * 0.054, var(--hf)), 30px);
   transition: background 0.15s;
 }
 
-.f-inner.with-where { --hf: 22cqh; }
-.f-inner.with-list { --hf: calc(100cqh / (5.75 + 0.85 * var(--n))); }
-.f-inner.with-where.with-list { --hf: calc(100cqh / (6.85 + 0.85 * var(--n))); }
+.f-inner.with-where { --hf: calc(var(--h) * 0.22); }
+.f-inner.with-list { --hf: calc(var(--h) / (5.75 + 0.85 * var(--n))); }
+.f-inner.with-where.with-list { --hf: calc(var(--h) / (6.85 + 0.85 * var(--n))); }
 #floater:hover .f-inner,
 html[data-hover] .f-inner { background: color-mix(in srgb, var(--bg) 94%, transparent); }
 /* In the app the window is clear, so the floater lets what is behind it show through. */
@@ -397,7 +395,7 @@ html[data-native][data-hover] .f-inner { background: color-mix(in srgb, var(--bg
   white-space: nowrap;
 }
 
-@container (max-height: 44px) { .f-where { display: none; } }
+@media (max-height: 44px) { .f-where { display: none; } }
 
 /* Rows that don't fit wrap into a column out of sight, so none is cut in half. */
 .f-list {

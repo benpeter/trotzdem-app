@@ -421,6 +421,14 @@ function renderFloater() {
     + '</div>';
 }
 
+// The window's size for the floater's text. CSS has units for it, but WebKit gets them wrong when the page is
+// zoomed (⌘+ in the Mac app).
+function measure() {
+  for (const [name, px] of [['--w', window.innerWidth], ['--h', window.innerHeight]]) document.documentElement.style.setProperty(name, `${px}px`);
+}
+window.addEventListener('resize', measure);
+measure();
+
 const filterLabel = (f) => (f.area ? `area ${f.area}` : f.project ? `+${f.project}` : f.tag.replace(/^#agenda\//, '@'));
 
 // g then one of these groups the view; the same key again, or esc, ungroups it.
@@ -1573,9 +1581,12 @@ function showVault(name) {
   render();
 }
 
+// The Mac app changed the text size (⌘+ ⌘− ⌘0) and zoomed the page.
+const showTextSize = (percent) => toast(`Text ${percent}%`);
+
 window.tro = {
   setMode, capture: captureFrom, settings: openSettings, open: openLink, copy: copyText, hotkeys: showHotkeys,
-  collapseDelay: showCollapseDelay, vault: showVault,
+  collapseDelay: showCollapseDelay, vault: showVault, textSize: showTextSize,
 };
 
 const events = new EventSource('/api/events');

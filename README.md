@@ -63,6 +63,10 @@ none to undo puts the full view back beside the floater. With more than one disp
 takes the floater and the full view to another one. The keys work while the full view is open; the
 menu is there after `⌘-Tab` to Trotzdem.
 
+`⌘+` and `⌘−` make the text of the whole app larger and smaller, from 80% to 200%, and `⌘0` goes back to
+normal; the View menu has them too. The floater grows and shrinks with its text, from the edges of the
+screen it is nearest to. The size stays after a restart.
+
 `⌥⌘P` is privacy: the floater goes away and the menu bar says only "Trotzdem". The hotkeys, `⌘-Tab`
 and a click on "Trotzdem" still open the full view; it hides again when it closes. `⌥⌘P` again brings
 the floater back.
@@ -123,6 +127,7 @@ days, monthly after 30). The hint bar lists every key.
 | `⇧⌘C` | copy a link to the task (below) |
 | `⌘Z` | undo |
 | `⌘,` | settings |
+| `⌘+` `⌘−` `⌘0` | larger text, smaller, back to normal (below) |
 | `⌘M` `⌘W` | minimize to the floater |
 | `⌘H` | hide Trotzdem |
 | `⌃🌐F` `⌃🌐C` | fill the screen, center the full view |

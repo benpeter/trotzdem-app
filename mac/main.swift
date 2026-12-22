@@ -227,6 +227,7 @@ enum FrameStore {
 final class Panel: NSPanel {
     var onReload: (() -> Void)?
     var onPlace: ((String) -> Void)?
+    var onTextSize: ((TextSize.Change) -> Void)?
 
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
@@ -245,6 +246,13 @@ final class Panel: NSPanel {
            let how = event.specialKey.flatMap({ Panel.placeArrows[$0] })
                ?? Panel.placeLetters[event.charactersIgnoringModifiers?.lowercased() ?? ""] {
             onPlace?(how)
+            return true
+        }
+        // Before the check for ⌘ alone: ⌘+ may need Shift, and the number pad adds a flag of its own.
+        if mods.subtracting(.shift) == .command,
+           let change = TextSize.change(typed: event.charactersIgnoringModifiers ?? "", plain: event.characters(byApplyingModifiers: []) ?? "",
+                                        shift: mods.contains(.shift)) {
+            onTextSize?(change)
             return true
         }
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
@@ -370,9 +378,19 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScr
     var pageReady = false
     var vault: URL?
 
-    let floaterMin = NSSize(width: 160, height: 34)
-    let fullMin = NSSize(width: 360, height: 300)
-    let headerHeight: CGFloat = 40
+    // How large the text is (⌘+ ⌘− ⌘0), 1 being normal: the page is zoomed by it, and the floater's window and
+    // the smallest sizes grow with it.
+    var textSize: Double {
+        get { TextSize.valid(UserDefaults.standard.double(forKey: "textSize")) }
+        set { UserDefaults.standard.set(newValue, forKey: "textSize") }
+    }
+    // The floater's size at normal text, as the user made it.
+    var floaterSize = NSSize.zero
+    var floaterMin: NSSize { scaled(NSSize(width: 160, height: 34)) }
+    var fullMin: NSSize { scaled(NSSize(width: 360, height: 300)) }
+    var headerHeight: CGFloat { 40 * textSize }
+
+    func scaled(_ size: NSSize) -> NSSize { NSSize(width: (size.width * textSize).rounded(), height: (size.height * textSize).rounded()) }
 
     // The last other app to lose activation is the one Trotzdem took it from.
     func applicationWillFinishLaunching(_ note: Notification) {
@@ -473,6 +491,13 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScr
         edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         editItem.submenu = edit
         main.addItem(editItem)
+        let viewItem = NSMenuItem()
+        let view = NSMenu(title: "View")
+        for (title, change, key) in [("Larger Text", TextSize.Change.larger, "+"), ("Smaller Text", .smaller, "-"), ("Normal Text Size", .normal, "0")] {
+            view.addItem(withTitle: title, action: #selector(textSizeCommand(_:)), keyEquivalent: key).representedObject = change.rawValue
+        }
+        viewItem.submenu = view
+        main.addItem(viewItem)
         let windowItem = NSMenuItem()
         windowItem.submenu = windowMenu()
         main.addItem(windowItem)
@@ -538,6 +563,8 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScr
 
     func setupPanel() {
         floaterFrame = FrameStore.load(key: "floaterFrame") ?? defaultFloaterFrame()
+        let size = UserDefaults.standard.string(forKey: "floaterSize").map(NSSizeFromString)
+        floaterSize = size ?? NSSize(width: floaterFrame.width / textSize, height: floaterFrame.height / textSize)
         placed = FrameStore.load(key: "fullPlaced")
         panel = Panel(contentRect: floaterFrame,
                       styleMask: [.titled, .fullSizeContentView, .resizable, .nonactivatingPanel],
@@ -559,6 +586,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScr
         panel.delegate = self
         panel.onReload = { [weak self] in self?.loadPage() }
         panel.onPlace = { [weak self] in self?.place($0) }
+        panel.onTextSize = { [weak self] in self?.changeTextSize($0) }
 
         // A clear window: the page paints the opaque full view and the see-through floater.
         let root = NSView()
@@ -567,6 +595,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScr
         let cfg = WKWebViewConfiguration()
         cfg.userContentController.add(self, name: "tro")
         web = WKWebView(frame: root.bounds, configuration: cfg)
+        web.pageZoom = textSize
         web.autoresizingMask = [.width, .height]
         web.setValue(false, forKey: "drawsBackground")
         web.navigationDelegate = self
@@ -663,13 +692,37 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScr
 
     func fullFrame() -> NSRect {
         let v = FrameStore.screen(for: floaterFrame).visibleFrame
-        if let p = placedHere() { return FrameStore.clamp(p, to: v) }
+        if let p = placedHere() { return roomy(FrameStore.clamp(p, to: v), on: v) }
         let saved = UserDefaults.standard.string(forKey: "fullSize").map(NSSizeFromString)
         let size = NSSize(width: max(saved?.width ?? 520, fullMin.width), height: max(saved?.height ?? 640, fullMin.height))
         let f = floaterFrame
         let right = f.midX > v.midX, top = f.midY > v.midY
         let origin = NSPoint(x: right ? f.maxX - size.width : f.minX, y: top ? f.maxY - size.height : f.minY)
         return FrameStore.clamp(NSRect(origin: origin, size: size), to: v)
+    }
+
+    // At least the smallest full view, which large text makes larger than a quarter of a small screen.
+    func roomy(_ f: NSRect, on screen: NSRect) -> NSRect {
+        TextSize.resize(f, to: NSSize(width: max(f.width, fullMin.width), height: max(f.height, fullMin.height)), on: screen)
+    }
+
+    @objc func textSizeCommand(_ sender: NSMenuItem) {
+        if let change = (sender.representedObject as? String).flatMap(TextSize.Change.init) { changeTextSize(change) }
+    }
+
+    func changeTextSize(_ change: TextSize.Change) {
+        let size = TextSize.next(textSize, change)
+        if size != textSize {
+            textSize = size
+            web.pageZoom = size
+            floaterFrame = TextSize.resize(floaterFrame, to: scaled(floaterSize), on: FrameStore.screen(for: floaterFrame).visibleFrame)
+            FrameStore.save(floaterFrame, key: "floaterFrame")
+            panel.minSize = mode == "full" ? fullMin : floaterMin
+            layoutDrag()
+            let frame = mode == "full" ? fullFrame() : floaterFrame
+            if frame.size != panel.frame.size { animate(to: frame) }
+        }
+        js("tro.textSize(\(Int((size * 100).rounded())))")
     }
 
     func animate(to frame: NSRect) {
@@ -780,7 +833,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScr
             "bottomleft": NSRect(x: v.minX, y: v.minY, width: w, height: h),
             "bottomright": NSRect(x: v.midX, y: v.minY, width: w, height: h),
         ]
-        guard let frame = frames[how].map({ FrameStore.clamp($0, to: v) }) else { return }
+        guard let frame = frames[how].map({ roomy(FrameStore.clamp($0, to: v), on: v) }) else { return }
         beforePlace = (panel.frame, placedHere())
         setPlaced(frame)
         animate(to: frame)
@@ -1121,6 +1174,8 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScr
         guard !programmatic else { return }
         if mode == "floater" {
             floaterFrame = panel.frame
+            floaterSize = NSSize(width: floaterFrame.width / textSize, height: floaterFrame.height / textSize)
+            UserDefaults.standard.set(NSStringFromSize(floaterSize), forKey: "floaterSize")
             FrameStore.save(floaterFrame, key: "floaterFrame")
         } else if placedHere() != nil {
             keepPlaced()
