@@ -10,7 +10,7 @@ test('settings start from the defaults, are kept in a file, and refuse what is n
   const s = await openSettings(file);
   assert.deepEqual(s.get(), {
     suggest: { model: 'e5-small', bars: { area: 0.5, project: 0.3, tag: 0.5, wf: 0.5 } },
-    reminders: { enabled: false, list: null, after: 'complete' },
+    reminders: { enabled: false, list: null, after: 'complete', top3: { enabled: false, list: null, items: {} } },
     slack: { workspaces: {} },
     areas: {},
   });
@@ -23,18 +23,37 @@ test('settings start from the defaults, are kept in a file, and refuse what is n
   assert.equal(s.get().suggest.model, 'embeddinggemma');
 });
 
+const off = { enabled: false, list: null, items: {} };
+
 test('the Reminders harvest is off and has no list by default; on, its list and complete or delete can be set', async () => {
   const file = join(await mkdtemp(join(tmpdir(), 'tro-settings-')), 'settings.json');
   const s = await openSettings(file);
   await s.set({ reminders: { enabled: true, list: 'L1' } });
-  assert.deepEqual(s.get().reminders, { enabled: true, list: 'L1', after: 'complete' });
+  assert.deepEqual(s.get().reminders, { enabled: true, list: 'L1', after: 'complete', top3: off });
   await s.set({ reminders: { after: 'delete' } });
   await s.set({ suggest: { model: 'embeddinggemma' } });
-  assert.deepEqual((await openSettings(file)).get().reminders, { enabled: true, list: 'L1', after: 'delete' });
+  assert.deepEqual((await openSettings(file)).get().reminders, { enabled: true, list: 'L1', after: 'delete', top3: off });
   await assert.rejects(s.set({ reminders: { after: 'archive' } }), /complete or delete/);
   await assert.rejects(s.set({ reminders: { enabled: 'yes' } }), /true or false/);
   await assert.rejects(s.set({ reminders: { list: 5 } }), /list/);
-  assert.deepEqual(s.get().reminders, { enabled: true, list: 'L1', after: 'delete' });
+  assert.deepEqual(s.get().reminders, { enabled: true, list: 'L1', after: 'delete', top3: off });
+});
+
+test('the top 3 in Reminders are off by default; their list and reminders are kept, and the harvest cannot take that list', async () => {
+  const file = join(await mkdtemp(join(tmpdir(), 'tro-settings-')), 'settings.json');
+  const s = await openSettings(file);
+  await s.set({ reminders: { top3: { enabled: true } } });
+  await s.set({ reminders: { top3: { list: 'T1', items: { r1: 'tro://task/tro-1?file=a.md' } } } });
+  await s.set({ reminders: { enabled: true, list: 'L1' } });
+  assert.deepEqual((await openSettings(file)).get().reminders.top3, { enabled: true, list: 'T1', items: { r1: 'tro://task/tro-1?file=a.md' } });
+  await s.set({ reminders: { top3: { items: {} } } });
+  assert.deepEqual(s.get().reminders.top3.items, {});
+  await assert.rejects(s.set({ reminders: { list: 'T1' } }), /top 3/);
+  await assert.rejects(s.set({ reminders: { top3: { list: 'L1' } } }), /top 3/);
+  await assert.rejects(s.set({ reminders: { top3: { enabled: 'yes' } } }), /true or false/);
+  await assert.rejects(s.set({ reminders: { top3: { list: 5 } } }), /list/);
+  await assert.rejects(s.set({ reminders: { top3: { items: { r1: 5 } } } }), /items/);
+  assert.equal(s.get().reminders.list, 'L1');
 });
 
 test("the ids of Slack's workspaces by domain, as TRO learns them, are kept and checked", async () => {

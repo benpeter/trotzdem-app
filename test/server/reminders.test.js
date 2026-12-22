@@ -119,5 +119,10 @@ test('the bridge runs the helper with the command and reads its JSON; the helper
   assert.deepEqual(await bridge.items('L1'), { args: 'items L1' });
   assert.deepEqual(await bridge.complete(['a', 'b']), { args: 'complete a b' });
   assert.deepEqual(await bridge.remove(['a']), { args: 'delete a' });
+  assert.deepEqual(await bridge.all('T1'), { args: 'all T1' });
+  assert.deepEqual(await bridge.createList('Top 3'), { args: 'create-list Top 3' });
+  assert.deepEqual(await bridge.deleteList('T1'), { args: 'delete-list T1' });
+  assert.deepEqual(await bridge.add('T1', 'Call Leo', 'tro://task/tro-1'), { args: 'add T1 Call Leo tro://task/tro-1' });
+  assert.deepEqual(await bridge.rename('r1', 'Call Mira'), { args: 'rename r1 Call Mira' });
   await assert.rejects(bridge.lists(), /^Error: TRO may not use Reminders$/);
 });

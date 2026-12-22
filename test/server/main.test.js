@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:net';
-import { mkdtemp, readdir, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -58,4 +58,30 @@ test('--data names the folder for settings and caches', async (t) => {
   });
   assert.equal(res.status, 200);
   assert.deepEqual(await readdir(join(home, 'Library/Application Support')), ['Other']);
+});
+
+test('with --reminders the top 3 go to their list, when they change too', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'tro-helper-'));
+  const log = join(dir, 'log');
+  const helper = join(dir, 'tro-reminders');
+  await writeFile(helper, [
+    '#!/bin/sh', `echo "$*" >> '${log}'`,
+    'case "$1" in',
+    '  create-list) echo \'{"id":"T1"}\';;', '  add) echo "{\\"id\\":\\"r$$\\"}";;', '  lists|all) echo "[]";;', '  *) echo \'{"done":1}\';;',
+    'esac',
+  ].join('\n'), { mode: 0o755 });
+  const { home, port } = await start(t, ['--port', '0', '--reminders', helper]);
+  const res = await fetch(`http://127.0.0.1:${port}/api/settings`, {
+    method: 'POST', headers: { 'x-tro': '1', 'content-type': 'application/json' }, body: JSON.stringify({ reminders: { top3: { enabled: true } } }),
+  });
+  assert.equal(res.status, 200);
+  assert.match(await readFile(log, 'utf8'), /^create-list Trotzdem Top 3\nall T1/);
+  const view = await (await fetch(`http://127.0.0.1:${port}/api/view`)).json();
+  const item = view.sections.flatMap((s) => s.tasks)[0];
+  await fetch(`http://127.0.0.1:${port}/api/act`, {
+    method: 'POST', headers: { 'x-tro': '1', 'content-type': 'application/json' }, body: JSON.stringify({ id: item.id, raw: item.raw, action: 'top3' }),
+  });
+  for (let i = 0; i < 40 && !/^add T1 A tro:\/\/task\//m.test(await readFile(log, 'utf8')); i += 1) await new Promise((r) => { setTimeout(r, 50); });
+  assert.match(await readFile(log, 'utf8'), /^add T1 A tro:\/\/task\/tro-/m);
+  assert.match(await readFile(join(home, 'a.md'), 'utf8'), /#top3/);
 });
