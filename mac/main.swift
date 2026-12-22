@@ -3,6 +3,7 @@
 // to the full view. Floater frame and screen and the full-view size are remembered.
 import AppKit
 import Carbon.HIToolbox
+import ScriptingBridge
 import UserNotifications
 import WebKit
 
@@ -308,6 +309,11 @@ final class DragView: NSView {
 }
 
 // MARK: - Controller
+
+final class ScriptFailure: NSObject, SBApplicationDelegate {
+    var error: Error?
+    func eventDidFail(_ event: UnsafePointer<AppleEvent>, withError error: Error) -> Any? { self.error = error; return nil }
+}
 
 final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMessageHandler, WKNavigationDelegate,
     UNUserNotificationCenterDelegate, NSMenuDelegate {
@@ -900,17 +906,20 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScr
     // or Safari (⌥⌘]), confirmed by a notification
 
     static let slackID = "com.tinyspeck.slackmacgap"
-    // The browsers, and how their AppleScript names the front tab's address and title.
-    static let browsers: [String: (name: String, tab: String)] = [
-        "com.google.Chrome": ("Google Chrome", "set t to active tab of front window\nreturn (URL of t) & linefeed & (title of t)"),
-        "com.apple.Safari": ("Safari", "set t to current tab of front window\nreturn (URL of t) & linefeed & (name of t)"),
+    var reading = false
+    // The browsers, and what their scripting calls the front tab and its title.
+    static let browsers: [String: (name: String, tab: String, title: String)] = [
+        "com.google.Chrome": ("Google Chrome", "activeTab", "title"),
+        "com.apple.Safari": ("Safari", "currentTab", "name"),
     ]
 
     func captureFromApp() {
-        let id = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? ""
-        if let browser = Controller.browsers[id] { return capturePage(id, browser.name, browser.tab) }
+        let front = NSWorkspace.shared.frontmostApplication
+        let id = front?.bundleIdentifier ?? ""
+        gateway.note("add from app: \(id)")
+        if let front, let browser = Controller.browsers[id] { return capturePage(front, browser) }
         switch id {
-        case "com.apple.mail": captureMail()
+        case "com.apple.mail": if let front { captureMail(front) }
         #if STORE
         case Controller.slackID: notify("Slack needs the other Trotzdem", "Tasks from Slack work in the download from trotzdem.dev.")
         default: notify("Nothing to add", "Select a message in Mail or open a page in Chrome or Safari, then press the shortcut.")
@@ -922,34 +931,52 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScr
     }
 
     // The front tab's title, linking to the page.
-    func capturePage(_ id: String, _ name: String, _ tab: String) {
-        guard let result = runScript(name, what: "page", """
-            tell application id "\(id)"
-              if (count of windows) is 0 then return ""
-              \(tab)
-            end tell
-            """) else { return }
-        let parts = result.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
-        guard parts.count == 2, !parts[0].isEmpty else {
-            notify("No page to add", "Open a page in \(name), then press the shortcut.")
-            return
-        }
-        post("api/capture/page", ["url": parts[0], "title": parts[1]]) { ok, message, answer in
-            let text = (answer?["touched"] as? [String: Any])?["text"] as? String ?? parts[1]
-            self.notify(ok ? "Added to the Trotzdem inbox" : "Trotzdem could not add the page", ok ? text : message)
+    func capturePage(_ app: NSRunningApplication, _ browser: (name: String, tab: String, title: String)) {
+        read(app, browser.name, what: "page", { scripted in
+            let window = (scripted.value(forKey: "windows") as? SBElementArray)?.firstObject as? SBObject
+            let tab = window?.value(forKey: browser.tab) as? SBObject
+            return ["URL", browser.title].compactMap { tab?.value(forKey: $0) as? String }
+        }) { found in
+            guard found.count == 2, !found[0].isEmpty else {
+                self.notify("No page to add", "Open a page in \(browser.name), then press the shortcut.")
+                return
+            }
+            self.post("api/capture/page", ["url": found[0], "title": found[1]]) { ok, message, answer in
+                let text = (answer?["touched"] as? [String: Any])?["text"] as? String ?? found[1]
+                self.notify(ok ? "Added to the Trotzdem inbox" : "Trotzdem could not add the page", ok ? text : message)
+            }
         }
     }
 
-    // An AppleScript to an app Trotzdem controls (Mail, a browser): its answer, else nil after saying why not.
-    func runScript(_ app: String, what: String, _ source: String) -> String? {
-        var error: NSDictionary?
-        let result = NSAppleScript(source: source)?.executeAndReturnError(&error).stringValue ?? ""
-        guard let error else { return result }
-        let denied = error[NSAppleScript.errorNumber] as? Int == -1743
-        notify("Trotzdem could not read the \(what)", denied
-            ? "Allow Trotzdem to control \(app) in System Settings › Privacy & Security › Automation."
-            : error[NSAppleScript.errorMessage] as? String ?? "\(app) did not answer.")
-        return nil
+    // Asks an app Trotzdem controls (Mail, a browser): `done` gets what `look` found, else a notification says
+    // why not. It asks the process in front, since a second Chrome has the same id, and off the main thread,
+    // since macOS may have to ask the user first.
+    func read(_ app: NSRunningApplication, _ name: String, what: String, _ look: @escaping (SBApplication) -> [String],
+              done: @escaping ([String]) -> Void) {
+        guard !reading else { return }
+        reading = true
+        DispatchQueue.global(qos: .userInitiated).async {
+            let target = NSAppleEventDescriptor(processIdentifier: app.processIdentifier)
+            let any = typeWildCard
+            let status = AEDeterminePermissionToAutomateTarget(target.aeDesc, AEEventClass(any), AEEventID(any), true)
+            let failure = ScriptFailure()
+            var found: [String] = []
+            if status == noErr, let scripted = SBApplication(processIdentifier: app.processIdentifier) {
+                scripted.delegate = failure
+                scripted.timeout = 30 * 60   // in ticks: 30 s
+                found = look(scripted)
+            }
+            DispatchQueue.main.async {
+                self.reading = false
+                let error = failure.error as NSError?
+                self.gateway.note("read \(name): permission \(status), \(found.count) values, error \(error?.code ?? 0)")
+                if status == noErr && error == nil { return done(found) }
+                let refused = [errAEEventNotPermitted, errAEEventWouldRequireUserConsent].contains(Int(status))
+                self.notify("Trotzdem could not read the \(what)", refused
+                    ? "Allow Trotzdem to control \(name) in System Settings › Privacy & Security › Automation."
+                    : error?.localizedDescription ?? "\(name) did not answer.")
+            }
+        }
     }
 
     #if !STORE
@@ -981,27 +1008,18 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScr
 
     #endif
 
-    func captureMail() {
-        guard NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.apple.mail" else {
-            notify("No mail to add", "Select a message in Mail, then press the shortcut.")
-            return
-        }
-        guard let result = runScript("Mail", what: "mail", """
-            tell application "Mail"
-              set picked to selection
-              if picked is {} then return ""
-              set m to item 1 of picked
-              return (message id of m) & linefeed & (subject of m)
-            end tell
-            """) else { return }
-        let parts = result.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
-        guard parts.count == 2, !parts[0].isEmpty else {
-            notify("No mail to add", "Select a message in Mail, then press the shortcut.")
-            return
-        }
-        let subject = parts[1]
-        post("api/capture/mail", ["subject": subject, "messageId": parts[0]]) { ok, message, _ in
-            self.notify(ok ? "Added to the Trotzdem inbox" : "Trotzdem could not add the mail", ok ? subject : message)
+    func captureMail(_ mail: NSRunningApplication) {
+        read(mail, "Mail", what: "mail", { scripted in
+            let message = (scripted.value(forKey: "selection") as? [SBObject])?.first
+            return ["messageId", "subject"].compactMap { message?.value(forKey: $0) as? String }
+        }) { found in
+            guard found.count == 2, !found[0].isEmpty else {
+                self.notify("No mail to add", "Select a message in Mail, then press the shortcut.")
+                return
+            }
+            self.post("api/capture/mail", ["subject": found[1], "messageId": found[0]]) { ok, message, _ in
+                self.notify(ok ? "Added to the Trotzdem inbox" : "Trotzdem could not add the mail", ok ? found[1] : message)
+            }
         }
     }
 
@@ -1021,14 +1039,19 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScr
             let status = (res as? HTTPURLResponse)?.statusCode ?? 0
             let answer = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
             let message = answer?["error"] as? String ?? err?.localizedDescription ?? "The Trotzdem gateway did not answer."
-            DispatchQueue.main.async { done(status == 200, message, answer) }
+            DispatchQueue.main.async {
+                self.gateway.note("\(path): \(status)")
+                done(status == 200, message, answer)
+            }
         }.resume()
     }
 
     func notify(_ title: String, _ body: String) {
+        gateway.note("notification: \(title)")
         let center = UNUserNotificationCenter.current()
         center.requestAuthorization(options: [.alert]) { granted, _ in
-            guard granted else { NSLog("Trotzdem: notifications are off: \(title): \(body)"); return }
+            DispatchQueue.main.async { self.gateway.note("notifications allowed: \(granted)") }
+            guard granted else { return }
             let content = UNMutableNotificationContent()
             content.title = title
             content.body = body

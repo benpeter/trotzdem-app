@@ -84,7 +84,9 @@ libraries don't ship.
 The App Store edition is sandboxed. The vault is kept as a security-scoped bookmark (`VaultFolder`). The
 gateway and `tro-reminders` inherit the app's sandbox, and with it the vault, but only if the app
 started access before it started them; that is why a new vault restarts the gateway. Mail, Safari and
-Chrome are named in a temporary exception for Apple events (`mac/entitlements/store.plist`).
+Chrome are named in a temporary exception for Apple events (`mac/entitlements/store.plist`), and
+`com.apple.remindd` in one for Mach lookups: EventKit reads Reminders through it, and the calendars
+entitlement opens only `com.apple.CalendarAgent`.
 
 `mac/main.swift` is a non-activating floating panel with a web view, the same kind of window as
 Spotlight. It takes the keyboard without taking focus from the app you were in, and collapses a
@@ -104,11 +106,11 @@ keeps the new place. Return to Previous Size goes back one place, or clears it.
 The app's shortcuts are Carbon hot keys, kept in its defaults and changed from the settings: the
 page asks for them (`hotkeys`), and while it records one the app lets go of all of them
 (`recordHotkey`), so the keys reach the page; `setHotkey` saves and registers again. `⌥⌘]` reads the
-message selected in Mail with AppleScript and hands it to `POST /api/capture/mail`. In Slack it reads
+message selected in Mail with ScriptingBridge and hands it to `POST /api/capture/mail`. In Slack it reads
 the message or thread from Slack's accessibility tree (`mac/slack.swift`) and hands its labels, its
 link and the label of its list to `POST /api/capture/slack`. The gateway names the conversation and
 has a chat model write the title (`core/slack.js`, `server/title.js`), so a Slack surface can send
-the same request. In Chrome or Safari it reads the front tab's address and title with AppleScript
+the same request. In Chrome or Safari it reads the front tab's address and title the same way
 and hands them to `POST /api/capture/page`.
 
 The page hands links to the app (`open`), which opens them with `NSWorkspace`. Slack's app ignores

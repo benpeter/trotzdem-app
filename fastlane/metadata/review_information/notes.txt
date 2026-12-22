@@ -13,5 +13,8 @@ When the user presses Option-Command-[ in any app, Trotzdem reads the text on th
 REMINDERS
 Off by default. In Settings (Command-comma) the user can pick one list of Reminders whose items move into the inbox (title, notes, link, priority, due date) and are then completed or deleted in Reminders. macOS asks for access when it is turned on.
 
+TEMPORARY EXCEPTION FOR MACH LOOKUP (com.apple.remindd)
+Needed for Reminders only. EventKit reads reminders through this system service, and the sandbox refuses the connection with the calendars entitlement alone: the user has allowed access, and EventKit returns no lists (macOS 27.2.1). The app uses public EventKit calls only.
+
 SOURCE CODE
 https://github.com/benpeter/trotzdem-app
