@@ -183,7 +183,8 @@ Pull requests and issues on GitHub are links in a task's text; a click opens the
 | In the task | A link when |
 |---|---|
 | `[Faster product images](https://github.com/acme/web-shop/pull/12)`, a plain address, `acme/web-shop#12` | always |
-| `web-shop#12`, `web-shop PR 12`, `acme/web-shop PR #12` | your notes name that repository in full somewhere, for one owner only |
+| `web-shop#12`, `web-shop PR 12` | your notes name that repository in full somewhere, for one owner only |
+| `acme/web-shop PR #12` | your notes name the repository in full, or another one of `acme` |
 | `#12`, `PR 12`, `issue 12` | the task also names one pull request or issue with that number in full or by its repository |
 | `12`, as in "mark 12 ready" or "12's branch" | the same, and the words around it speak of a pull request |
 
@@ -302,7 +303,8 @@ in the settings (`⌘,`).
 GitHub's own symbols then stand in front of each link: open, draft, merged or closed, and for an open pull
 request whether its checks passed, failed or run, whether it is approved or changes are requested, and whether
 it has conflicts. The tooltip says it in words, with a missing review too. Links to `github.com` count, and
-`acme/web-shop#12`, `web-shop#12` and `web-shop PR 12` where these are links (see [Links to GitHub](#links-to-github)). The floater shows only the state itself.
+`acme/web-shop#12`, `web-shop#12` and `web-shop PR 12` where these are links (see [Links to GitHub](#links-to-github)).
+The floater shows only the state itself.
 
 A waiting task comes back under Today, with the reason in front of its labels. Each has its switch in the settings:
 
