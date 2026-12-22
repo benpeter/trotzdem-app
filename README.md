@@ -111,7 +111,7 @@ days, monthly after 30). The hint bar lists every key.
 | `+` | project (`#p/…`): one in use, `tab` completes and `⏎` takes the first match; `⌘N` makes what you typed a new one |
 | `#` | the other tags (`#agenda/…`, `#ctx/…`): ones in use, `tab` completes; `⌘N` saves new ones too |
 | `@` | a person: the tags with `#agenda/` typed, so the names in use complete |
-| `w` | waiting for on or off |
+| `w` | waiting for on or off; on a task that is [back from waiting](#github): keep waiting |
 | `e` | edit the title: the text without tags, dates and link targets. `tab` switches to the whole line and back; links keep their target, tags stay where they are |
 | `n` | new task in the inbox; `⌘⏎` adds it and starts it |
 | `o` | open the note the task is in: in Obsidian if the folder is a vault of it (at the task's line with its Advanced URI plugin), else in the app your Mac opens Markdown files with |
@@ -285,21 +285,39 @@ signature; an ad-hoc build is a new app to it, so after a rebuild it asks again.
 ## GitHub
 
 Trotzdem can show the state of the pull requests and issues your open tasks link to, and bring a waiting task
-back when they are finished. It is off until you turn on "Show the state of GitHub pull requests and issues"
+back when something happens to them. It is off until you turn on "Show the state of GitHub pull requests and issues"
 in the settings (`⌘,`).
 
 GitHub's own symbols then stand in front of each link: open, draft, merged or closed, and for an open pull
-request whether its checks passed, failed or run, and whether it is approved or changes are requested. The
-tooltip says it in words, with a missing review and conflicts too. Links to `github.com` count, and
+request whether its checks passed, failed or run, whether it is approved or changes are requested, and whether
+it has conflicts. The tooltip says it in words, with a missing review too. Links to `github.com` count, and
 `acme/web-shop#123`. The floater shows only the state itself.
 
-When all pull requests and issues of a waiting task are merged or closed, the task shows under Today, with
-"merged" or "closed" in front of its labels. It stays there until you change or finish it. Trotzdem never
-finishes it for you and writes nothing about it into your notes. If one is reopened, the task waits again.
+A waiting task comes back under Today, with the reason in front of its labels. Each has its switch in the settings:
+
+| what happened | at first | the task says |
+|---|---|---|
+| all its pull requests and issues are merged or closed | on | merged, closed |
+| changes are requested | on | changes requested |
+| one is approved | on | approved |
+| someone comments, also in a review or a reply | on | 1 comment, 3 comments, 9+ comments |
+| there are conflicts | off | conflicts |
+| the checks finish | off | checks passed, checks failed |
+| someone pushes commits | off | new commits |
+
+With several at once it says the first of them in this order; its tooltip lists all, with who and when. Your own
+comments, reviews and commits don't count, from any of your accounts, nor do comments and commits of bots. Comments,
+checks and commits count from the time Trotzdem first saw the pull request. While a waiting task is back, its links
+also show the number of new comments, or that there are new commits, and `l` opens the first new comment.
+
+`w` sends such a task back to waiting until something new happens; `w` again takes it off waiting for. Otherwise it
+stays under Today until you change or finish it, or the reason is gone: an approval is withdrawn, a pull request
+reopened. Trotzdem never finishes it for you and writes nothing about it into your notes.
 
 Trotzdem asks GitHub every minute, 5 minutes (the default), 15 minutes or hour, or only when it opens, and
 when you open the full window, at most once a minute. "Check now" asks at once. When GitHub can't be
-reached, the last known state stays, and the tooltip says from when it is.
+reached, the last known state stays, and the tooltip says from when it is. Merged and closed ones are asked for once
+an hour.
 
 It needs an account, and takes as many as you have; for each repository it finds the one that can read it:
 

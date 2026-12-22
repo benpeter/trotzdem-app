@@ -82,9 +82,12 @@ models stay on the Mac.
 
 `server/github.js` asks GitHub about the references in open tasks (`core/github.js` finds them), once the settings
 turn it on: one GraphQL query per account and round. Which account read a repository is remembered; the others are
-asked when it can't any more. The last states, those accounts and the waiting tasks that are back are in `github.json`
-next to the settings file. A task is back by its line without the block id, so any change to it ends that, and undo
-brings it back; only a new merge or close does so again. An error keeps the last state and makes only that account
+asked when it can't any more. A round GitHub gives up on is asked in halves. `core/news.js` compares each answer with
+what was known, notes when something was found, and says in words why a task is back. Comments are asked for since the
+last answer, by GitHub's clock. The last states, those accounts and since when each kind of news counts for a waiting
+task are in `github.json` next to the settings file. A task is back by its line without the block id, so any change to
+it ends that, and undo brings it back; so does something new. `keep` (`w`) moves the time from which news counts to
+what the user saw. An error keeps the last state and makes only that account
 wait. Finished pull requests are asked for once an hour. The rounds go by the clock, so sleep adds none.
 
 Pasted tokens are in the keychain, through `tro-keychain` (`mac/keychain.swift`): the page asks the app
