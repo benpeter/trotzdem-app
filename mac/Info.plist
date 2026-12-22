@@ -8,6 +8,19 @@
   <string>Trotzdem</string>
   <key>CFBundleDisplayName</key>
   <string>Trotzdem</string>
+  <key>CFBundleDevelopmentRegion</key>
+  <string>en</string>
+  <key>INAlternativeAppNames</key>
+  <array>
+    <dict>
+      <key>INAlternativeAppName</key>
+      <string>Trotz dem</string>
+    </dict>
+    <dict>
+      <key>INAlternativeAppName</key>
+      <string>Trots Dem</string>
+    </dict>
+  </array>
   <key>CFBundleExecutable</key>
   <string>Trotzdem</string>
   <key>CFBundlePackageType</key>

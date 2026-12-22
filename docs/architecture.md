@@ -50,7 +50,8 @@ note), so it is two patches that undo together.
 | `POST /api/reminders/harvest` | moves the open reminders of the chosen list to the inbox now, and syncs the top 3; `{ added, skipped, error? }` |
 | `POST /api/act` | `{ id, raw, action, value, view, filter }`, or `items: [{ id, raw, value? }]` instead of `id` and `raw` for one action on several tasks: one undo, and a task that fails puts the ones before it back (`view` and `filter` pick the view the reply carries; also on capture, review and undo); actions: `activate`, `pause`, `done`, `cancel`, `top3`, `tier`, `due`, `start`, `scheduled`, `priority`, `wf`, `area`, `project`, `tags`, `repeat`, `title` (the text without tags, dates and link targets), `line` (all after the checkbox), `pin`, `pinUp`, `pinDown`, `link` (gives the task a block id if it has none), `where` (where you stopped on it, one line under the task). After `activate`, `pause` and a capture with `activate` the reply's `left` is the task that stopped being the active one, or null. An area, project or tag no open task has yet needs `create: true` |
 | `GET /api/task?block=&file=` | the task a link points at (`core/links.js`: `tro://task/<block id>?file=<path>`): the item, whether it is open, and its status |
-| `POST /api/capture` | `{ text, activate }`: a new task in the inbox |
+| `POST /api/capture` | `{ text, activate }`: a new task in the inbox; several lines become one |
+| `POST /api/done` | finishes the active task, as `done` in `/api/act` does: `{ done }`, its text, or null when there is none |
 | `POST /api/capture/mail` | `{ subject, messageId }` from Mail: an inbox task, the subject linking to the message |
 | `POST /api/review` | `{ kind, step }`: `start` runs the ceremony's first step, `done` stamps `tro-last-<kind>` |
 | `POST /api/undo` | revert the last change |
@@ -107,6 +108,12 @@ The text size (`mac/text-size.swift`, `textSize` in the defaults) is the web vie
 window sizes and the strip that drags the full view grow with it, and so does the floater's window, whose
 size at normal text is kept as `floaterSize`. The floater's text goes by its window, which the page measures
 itself: WebKit takes `vh` and `cqh` for zoomed pixels.
+
+Shortcuts, Siri and Spotlight get their three actions from `mac/intents.swift` (App Intents). macOS runs them
+in the app, which it starts in the background if need be; they ask the gateway like the page does, and wait
+up to 20 s for it to start. What macOS lists comes from `Metadata.appintents` in the bundle, not from the
+code: `mac/build.sh` makes it with the tools Xcode uses. The German texts and phrases are in
+`mac/strings/de.lproj`.
 
 The app's shortcuts are Carbon hot keys, kept in its defaults and changed from the settings: the
 page asks for them (`hotkeys`), and while it records one the app lets go of all of them

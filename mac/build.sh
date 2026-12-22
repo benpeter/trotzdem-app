@@ -111,9 +111,26 @@ for n in 16 32 128 256 512; do
 done
 iconutil -c icns "$iconset" -o "$res/AppIcon.icns"
 
-swift=(swiftc -O -swift-version 5 -target arm64-apple-macos14.0)
-if [ "$edition" = store ]; then "${swift[@]}" -D STORE main.swift text-size.swift -o "$macos/Trotzdem"
-else "${swift[@]}" main.swift slack.swift text-size.swift -o "$macos/Trotzdem"; fi
+target=arm64-apple-macos14.0
+swift=(swiftc -O -swift-version 5 -target "$target")
+sources=("$PWD/main.swift" "$PWD/intents.swift" "$PWD/text-size.swift")
+if [ "$edition" = store ]; then define=(-D STORE); else define=(); sources+=("$PWD/slack.swift"); fi
+values="$(mktemp -d)"
+# The compiler writes down what intents.swift declares, and Xcode's tools make of it what Shortcuts, Spotlight
+# and Siri read (Metadata.appintents): the steps Xcode takes when it builds an app.
+echo '["AppIntent", "AppShortcutsProvider"]' > "$values/protocols.json"
+"${swift[@]}" ${define[@]+"${define[@]}"} -module-name Trotzdem -whole-module-optimization -emit-const-values-path "$values/Trotzdem.swiftconstvalues" \
+  -Xfrontend -const-gather-protocols-file -Xfrontend "$values/protocols.json" "${sources[@]}" -o "$macos/Trotzdem"
+printf '%s\n' "${sources[@]}" > "$values/sources"
+echo "$values/Trotzdem.swiftconstvalues" > "$values/list"
+cp -R strings/ "$res/"
+xcrun appintentsmetadataprocessor --output "$res" --toolchain-dir "$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain" \
+  --module-name Trotzdem --bundle-identifier "$id" --binary-file "$macos/Trotzdem" --sdk-root "$(xcrun --sdk macosx --show-sdk-path)" \
+  --xcode-version "$(plutil -extract DTXcodeBuild raw "$app/Contents/Info.plist")" --platform-family macOS --deployment-target 14.0 \
+  --target-triple "$target" --source-file-list "$values/sources" --swift-const-vals-list "$values/list" \
+  --compile-time-extraction --deployment-aware-processing --force
+xcrun appintentsnltrainingprocessor --infoplist-path "$app/Contents/Info.plist" --temp-dir-path "$values/ssu" --bundle-id "$id" \
+  --product-path "$res" --extracted-metadata-path "$res/Metadata.appintents" --archive-ssu-assets
 "${swift[@]}" reminders.swift -o "$macos/tro-reminders"
 
 # From the inside out. The hardened runtime, which notarisation wants, needs one team for all, so not ad hoc.

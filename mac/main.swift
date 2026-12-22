@@ -415,13 +415,22 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScr
             gateway.start(vault: vault)
         } else {
             loadPage()
-            expand()
+            // Not when macOS started it in the background, say for a shortcut: then the floater asks for the folder.
+            if NSApp.isActive { expand() }
+        }
+        // For Siri and Shortcuts, which may have started Trotzdem (intents.swift): from here on it is known
+        // whether there is a folder.
+        TaskGateway.request = { [weak self] path, body in
+            guard let self, self.vault != nil else { throw Problem.noFolder }
+            guard let base = self.gateway.base, let cookie = self.gateway.cookie else { return nil }
+            self.gateway.note("intent: \(path)")
+            return TaskGateway.http(base, cookie: "\(cookie.name)=\(cookie.value)", path, body)
         }
     }
 
     // ⌘-Tab (or the Dock) to Trotzdem opens the full view; right after launch it stays a floater.
     func applicationDidBecomeActive(_ note: Notification) {
-        guard Date().timeIntervalSince(launchedAt) > 2 else { return }
+        guard vault == nil || Date().timeIntervalSince(launchedAt) > 2 else { return }
         expand()
     }
 
@@ -1077,18 +1086,12 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScr
         }
     }
 
-    // A write to the gateway, as the page makes it (x-tro marks it as ours).
+    // A write to the gateway, as the page makes it.
     func post(_ path: String, _ body: [String: Any], done: @escaping (Bool, String, [String: Any]?) -> Void) {
         guard let base = gateway.base, let cookie = gateway.cookie else {
             return done(false, vault == nil ? "Choose your notes folder in Trotzdem first." : "Trotzdem is still starting.", nil)
         }
-        var req = URLRequest(url: base.appendingPathComponent(path))
-        req.httpShouldHandleCookies = false
-        req.setValue("\(cookie.name)=\(cookie.value)", forHTTPHeaderField: "cookie")
-        req.httpMethod = "POST"
-        req.setValue("1", forHTTPHeaderField: "x-tro")
-        req.setValue("application/json", forHTTPHeaderField: "content-type")
-        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        let req = TaskGateway.http(base, cookie: "\(cookie.name)=\(cookie.value)", path, body)
         URLSession.shared.dataTask(with: req) { data, res, err in
             let status = (res as? HTTPURLResponse)?.statusCode ?? 0
             let answer = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }

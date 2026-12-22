@@ -1,0 +1,12 @@
+/* What to say to Siri in German, one line for each phrase in intents.swift. */
+"Add a task in ${applicationName}" = "Neue Aufgabe in ${applicationName}";
+"Add a task to ${applicationName}" = "Aufgabe zu ${applicationName} hinzufügen";
+"New task in ${applicationName}" = "Füge in ${applicationName} eine Aufgabe hinzu";
+"Add to ${applicationName}" = "Leg in ${applicationName} eine Aufgabe an";
+"What am I on in ${applicationName}" = "Woran bin ich in ${applicationName}";
+"What am I working on in ${applicationName}" = "Woran arbeite ich in ${applicationName}";
+"What’s my task in ${applicationName}" = "Was ist meine Aufgabe in ${applicationName}";
+"Done in ${applicationName}" = "Erledigt in ${applicationName}";
+"I’m done in ${applicationName}" = "Ich bin fertig in ${applicationName}";
+"Finish my task in ${applicationName}" = "Aufgabe in ${applicationName} erledigen";
+"Complete my task in ${applicationName}" = "Hake meine Aufgabe in ${applicationName} ab";

@@ -391,7 +391,8 @@ export function createApi({
 
   async function capture({ text, activate: start = false } = {}) {
     need(typeof text === 'string' && text.trim(), 'text must not be empty');
-    let line = newTaskLine(text, today());
+    // A task is one line, also from a shortcut that hands over several.
+    let line = newTaskLine(text.trim().split(/\s*[\r\n]+\s*/).join(' '), today());
     if (start) line = setTag(line, ACTIVE_TAG, true);
     const patch = await vault.append(inbox, line);
     return [patch, ...(start ? await clearActive(`${inbox}:${patch.line}`) : [])];
@@ -477,6 +478,14 @@ export function createApi({
       const { patches, touched } = body?.items !== undefined ? await actAll(body) : await act(body ?? {});
       remember(patches);
       return { ...viewWith(touched, body?.view, filterOf(body?.filter)), left: leftNow(before) };
+    },
+    // Finishes the active task, for Siri and Shortcuts (mac/intents.swift): its text, or null when there is none.
+    'POST /api/done': async () => {
+      const t = activeTask();
+      if (!t) return { done: null };
+      const { text } = itemOf(t.id);
+      remember((await act({ id: t.id, raw: t.raw, action: 'done' })).patches);
+      return { done: text };
     },
     'POST /api/capture': async ({ body }) => {
       viewName(body?.view);

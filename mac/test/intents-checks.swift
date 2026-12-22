@@ -14,7 +14,7 @@ import AppIntents
                 case "no-folder": throw Problem.noFolder
                 case "never-ready": return nil
                 case "ready-soon" where Date().timeIntervalSince(start) < 0.7: return nil
-                default: return TaskGateway.request(URL(string: "http://127.0.0.1:\(state == "nothing-listens" ? "9" : port)/")!, cookie: "tro=x", path, body)
+                default: return TaskGateway.http(URL(string: "http://127.0.0.1:\(state == "nothing-listens" ? "9" : port)/")!, cookie: "tro=x", path, body)
                 }
             }
         }

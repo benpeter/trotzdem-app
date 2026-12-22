@@ -1,0 +1,22 @@
+/* What Shortcuts, Siri and Spotlight show and say in German (intents.swift). */
+"Add a Task" = "Aufgabe hinzufügen";
+"Adds a task to your Trotzdem inbox." = "Legt eine Aufgabe in deinem Eingang in Trotzdem an.";
+"Task" = "Aufgabe";
+"What’s the task?" = "Was ist die Aufgabe?";
+"Add ${text} to the inbox" = "${text} in den Eingang legen";
+"What Am I On?" = "Woran bin ich?";
+"Says which task you’re working on in Trotzdem." = "Sagt, an welcher Aufgabe du in Trotzdem arbeitest.";
+"Finish the Current Task" = "Aktuelle Aufgabe erledigen";
+"Marks the task you’re working on in Trotzdem as done. ⌘Z in Trotzdem undoes it." = "Hakt die Aufgabe ab, an der du in Trotzdem arbeitest. ⌘Z in Trotzdem macht es rückgängig.";
+"Done" = "Erledigt";
+
+"Added to the inbox: %@" = "Im Eingang: %@";
+"You’re on: %@" = "Du bist an: %@";
+"You’re not working on a task right now." = "Du arbeitest gerade an keiner Aufgabe.";
+"Done: %@" = "Erledigt: %@";
+"You’re not working on a task, so nothing changed." = "Du arbeitest an keiner Aufgabe, also hat sich nichts geändert.";
+
+"Choose your notes folder in Trotzdem first." = "Wähle zuerst in Trotzdem den Ordner mit deinen Notizen.";
+"Trotzdem is still starting. Try again in a moment." = "Trotzdem startet noch. Versuch es gleich noch einmal.";
+"There is no text for the task." = "Die Aufgabe hat keinen Text.";
+"Trotzdem could not do that: %@" = "Das ging in Trotzdem nicht: %@";
