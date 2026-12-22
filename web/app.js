@@ -234,6 +234,7 @@ const newsText = (t) => t.news.reasons.map((r) => `${r.name}: ${r.text}${r.at ? 
 function meta(t, { tier = false, top3 = false, pin = true, wf = true } = {}) {
   const out = [];
   if (t.back) out.push(`<span class="back ${t.back.replaceAll(' ', '-')} ${t.news.kind}" title="${esc(newsText(t))}">${esc(t.back)}</span>`);
+  else if (t.ask) out.push(`<span class="back" title="It waited until ${esc(relativeLabel(t.start, state.view.today))} · w waits on">ask again</span>`);
   if (t.mail) out.push(`<a class="mail" href="${esc(t.mail)}" title="Open the mail (l)">${ENVELOPE}</a>`);
   else if (t.slack) out.push(`<a class="slack" href="${esc(t.slack)}" title="${state.slack ? 'Open in Slack' : 'Open the link'} (l)">${BUBBLE}</a>`);
   if (pin && t.pinned) out.push('<span class="tag pin">pinned</span>');
@@ -379,6 +380,10 @@ function hints() {
   const c = state.chord;
   if (c === 'due' || c === 'start') {
     return hintLine(lead(forTasks(c === 'due' ? 'Due' : 'Snooze until')), k('t', 'today'), ...dayKeyLabels(state.view.today).map((label, i) => k(i + 1, label)), k('5–9', 'in days'), k('w', 'next week'), k('m', 'next month'), k('e', 'type it'), k('⌫', 'clear'), k('esc', 'back'));
+  }
+  if (c === 'until') {
+    const n = state.until.items.length;
+    return hintLine(lead(n > 1 ? `${n} tasks wait until` : 'Waiting until'), ...dayKeyLabels(state.view.today).map((label, i) => k(i + 1, label)), k('5–9', 'in days'), k('m', 'next month'), k('e', 'type it'), k('⏎', 'no day'));
   }
   if (c === 'priority') return hintLine(lead(forTasks('Priority')), k('1', 'highest'), k('2', 'high'), k('3', 'medium'), k('4', 'low'), k('5', 'lowest'), k('0 ⌫', 'none'), k('esc', 'back'));
   if (c === 'review') return hintLine(lead('Review'), k('d', 'daily'), k('w', 'weekly'), k('m', 'monthly'), k('esc', 'back'));
@@ -528,7 +533,7 @@ async function takeSuggestion(key) {
 
 // Actions
 
-const DONE_TOAST = { done: 'Done', cancel: 'Cancelled', keep: 'Waiting on, until something new' };
+const DONE_TOAST = { done: 'Done', cancel: 'Cancelled', keep: 'Waiting on' };
 
 // Puts the cursor on a row, whichever task is there now, within the section if that still has one.
 function stayAt({ index, section }) {
@@ -584,14 +589,26 @@ function toggleAll(action, has) {
   return actOn(items.filter((t) => has(t) !== on), action);
 }
 
-// w on tasks that are back from waiting: they wait on, until something new. Others selected with them stay as they are.
-// They leave their place, so the cursor stays there, on the next task, as after x; after the last one of a section on
-// the one before it.
+// w: waiting for on or off; tasks that are back from waiting wait on, and others selected with them stay as they are.
+// Those leave their place, so the cursor stays there, on the next task, as after x; after the last one of a section on
+// the one before it. Then the bar asks until when; any other key goes on without a day.
 async function waitOn() {
-  const back = targets().filter((t) => t.news);
-  if (!back.length) return toggleAll('wf', (t) => t.wf);
-  const index = rows().findIndex((r) => r.item.id === back[0].id);
-  return actOn(back, 'keep', undefined, { valueFor: (t) => t.news.at, stay: { index, section: rows()[index].section } });
+  const items = targets();
+  const back = items.filter((t) => t.news || t.ask);
+  const on = back.length || !items.every((t) => t.wf);
+  const index = rows().findIndex((r) => r.item.id === (back[0] ?? items[0])?.id);
+  const stay = { index, section: rows()[index]?.section };
+  const v = back.length ? await actOn(back, 'keep', undefined, { valueFor: (t) => t.news?.at, stay }) : await toggleAll('wf', (t) => t.wf);
+  if (!v || !on) return;
+  state.until = { items: [v.touched].flat().filter(Boolean), stay };
+  if (state.until.items.length) state.chord = 'until';
+  render();
+}
+
+// The day after w: the start date, in the same step, so one ⌘Z takes back both.
+async function waitUntil(date, { items, stay }) {
+  const v = await actOn(items, 'start', date, { join: true, stay });
+  if (v) toast(`Waiting until ${relativeLabel(date, v.today)} · ⌘Z undoes`);
 }
 
 function movePin(item, action) {
@@ -932,7 +949,8 @@ async function submitPrompt(p, value, withMeta, withNew = false) {
     return;
   }
   closePrompt();
-  await dateAct(p.items, p.kind, date);
+  if (p.kind === 'until') await waitUntil(date, p.until);
+  else await dateAct(p.items, p.kind, date);
 }
 
 // e edits the title: the text without tags, dates and link targets. Tab switches to everything after
@@ -1044,9 +1062,24 @@ el.input.addEventListener('keydown', async (e) => {
 
 // Chords: d, s, u, a and r take one more key
 
+const dayOf = (key) => (key === 'm' ? firstOfNextMonth(state.view.today) : /^[1-9tw]$/.test(key) ? resolveDate(key, state.view.today) : null);
+// What the bar offers after w. The other keys do what they always do, w too: w w w goes through tasks that are back.
+const UNTIL_RE = /^([1-9me]|Enter|Escape)$/;
+
 async function resolveChord(key) {
   const kind = state.chord;
   state.chord = null;
+  if (kind === 'until' || kind === 'wait') {
+    if (kind === 'wait') await waitOn();
+    const { until } = state;
+    state.chord = null;
+    if (key === 'e') {
+      openPrompt('until', { label: until.items.length > 1 ? `${until.items.length} tasks wait until` : 'Waiting until', placeholder: DATE_HINT });
+      state.prompt.until = until;
+    } else if (/^[1-9m]$/.test(key)) await waitUntil(dayOf(key), until);
+    else render();
+    return;
+  }
   if (kind === 'review') {
     if (REVIEW_KEYS[key]) await openReview(REVIEW_KEYS[key]);
     else render();
@@ -1089,7 +1122,7 @@ async function resolveChord(key) {
       await actOn(items, kind, null);
       return;
     }
-    const date = key === 'm' ? firstOfNextMonth(state.view.today) : /^[1-9tw]$/.test(key) ? resolveDate(key, state.view.today) : null;
+    const date = dayOf(key);
     if (date) await dateAct(items, kind, date);
     else render();
     return;
@@ -1632,6 +1665,8 @@ document.addEventListener('keydown', async (e) => {
     settingsKey(e.key);
     return;
   }
+  // Any other key goes on without a day, and does what it always does.
+  if (state.chord === 'until' && e.key !== 'Shift' && (e.metaKey || e.ctrlKey || e.altKey || !UNTIL_RE.test(e.key))) state.chord = null;
   if (e.metaKey && e.key.toLowerCase() === 'n' && state.chord === 'area') {
     e.preventDefault();
     state.chord = null;
@@ -1692,6 +1727,7 @@ function toggleCommands() {
 }
 
 function openCommands({ keys = false } = {}) {
+  if (state.chord === 'until') state.chord = null;
   state.commands = { keys, sel: -1, list: [], focus: document.activeElement };
   native?.postMessage({ type: 'hotkeys' });
   loadFacets();
@@ -1836,6 +1872,7 @@ el.list.addEventListener('click', (e) => {
     return;
   }
   state.marked = null;
+  if (state.chord === 'until') state.chord = null;
   state.selIndex = Number(r.dataset.i);
   state.selId = rows()[state.selIndex]?.item.id ?? null;
   render();

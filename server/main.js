@@ -49,6 +49,8 @@ const { store } = values;
 
 const settingsFile = values.settings ?? join(homedir(), 'Library/Application Support', values.data, 'settings.json');
 const settings = await openSettings(settingsFile);
+// Start dates from today on make a waiting task ask again; the older ones came before Trotzdem did that.
+if (!settings.get().waiting.since) await settings.set({ waiting: { since: ymd(new Date()) } }).catch((e) => console.error('settings:', e.message));
 const root = resolve(values.vault);
 const vault = new Vault(root, { folders: settings.get().areas });
 await vault.load();

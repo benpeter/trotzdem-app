@@ -2,7 +2,7 @@
 // the hint bar, the key list (?) and the menu (⌘K) read it here; web/app.js runs them (RUN) and gives the context:
 // { items: the tasks the keys change, item: the selected one, marked: several, screen, filter, group, active, link, undo,
 //   slack, obsidian, native, github, floaterTop3, today, areas: [[key, name]], suggestions: [{ key, label }], hotkeys, reviewsDue, back: what esc does }.
-import { dayKeyLabels } from '../core/dates.js';
+import { dayDiff, dayKeyLabels, resolveDate } from '../core/dates.js';
 import { hotkeyLabel } from '../core/hotkeys.js';
 
 export const GROUPS = { recent: 'Last used', task: 'Task', find: 'Find and sort', views: 'Views', app: 'Trotzdem', window: 'Window' };
@@ -19,6 +19,7 @@ const WEEKDAYS = { mon: 'Monday', tue: 'Tuesday', wed: 'Wednesday', thu: 'Thursd
 const some = (c) => c.items.length > 0;
 const one = (c) => c.items.length === 1;
 const all = (c, has) => some(c) && c.items.every(has);
+const isBack = (t) => Boolean(t?.news || t?.ask);
 const inReview = (c) => Object.values(REVIEW_KEYS).includes(c.screen);
 
 // keys: what the page listens to (e.key, with ⌘ and ⇧⌘ in front); key: how it is written; name: in the menu, where a name
@@ -42,7 +43,7 @@ export const COMMANDS = [
   { id: 'project', group: 'task', keys: ['+'], key: '+', name: 'Project…', hint: 'project', when: some },
   { id: 'tags', group: 'task', keys: ['#'], key: '#', name: 'Tags…', hint: 'tags', words: 'labels', when: some },
   { id: 'person', group: 'task', keys: ['@'], key: '@', name: 'Person…', hint: 'person', words: 'agenda who', when: some },
-  { id: 'wait', group: 'task', keys: ['w'], key: 'w', name: (c) => (c.items.some((t) => t.news) ? 'Keep waiting' : all(c, (t) => t.wf) ? 'No longer waiting for' : 'Waiting for'), hint: (c) => (c.items.some((t) => t.news) ? 'keep waiting' : 'waiting'), words: 'wf delegate', when: some },
+  { id: 'wait', group: 'task', keys: ['w'], key: 'w', name: (c) => (c.items.some(isBack) ? 'Keep waiting' : all(c, (t) => t.wf) ? 'No longer waiting for' : 'Waiting for'), hint: (c) => (c.items.some(isBack) ? 'keep waiting' : 'waiting'), words: 'wf delegate', when: some },
   { id: 'pin', group: 'task', keys: ['p'], key: 'p', name: (c) => (all(c, (t) => t.pinned) ? 'Unpin' : 'Pin'), hint: (c) => (!c.marked && c.item?.pinned ? 'unpin' : 'pin'), words: 'keep in view', when: some },
   { id: 'pinUp', group: 'task', keys: ['O'], key: '⇧O', name: 'Move the pin up', one: true, when: (c) => one(c) && c.item.pinned },
   { id: 'pinDown', group: 'task', keys: ['P'], key: '⇧P', name: 'Move the pin down', one: true, when: (c) => one(c) && c.item.pinned },
@@ -118,6 +119,9 @@ export function choicesFor(c) {
     for (const [of, name, words] of [['due', 'Due', ''], ['start', 'Snooze until', 'defer postpone']]) {
       for (const [press, day] of [['t', 'today'], ...days, ['w', 'next week'], ['m', 'next month']]) add(of, press, `${name} ${day}`, words);
     }
+    // After w another w is w, so next Monday has its number.
+    const monday = dayDiff(resolveDate('w', c.today), c.today);
+    if (c.items.some(isBack) || !all(c, (t) => t.wf)) for (const [press, day] of [...days, ...(monday > 4 ? [[String(monday), 'next week']] : []), ['m', 'next month']]) add('wait', press, `Wait until ${day}`, 'waiting ask again');
     if (c.items.some((t) => t.due)) add('due', 'Backspace', 'No due date', 'clear remove');
     if (c.items.some((t) => t.start)) add('start', 'Backspace', 'No longer snoozed', 'clear remove');
     for (const [press, rule] of Object.entries(REPEAT_KEYS)) add('repeat', press, `Repeat ${rule}`, 'recurring');
@@ -215,7 +219,7 @@ export const HELP = [
   { group: 'task', id: 'tags', text: 'tags: ones in use (tab completes)' },
   { group: 'task', id: 'person', text: 'person: the tags with #agenda/ typed (tab completes)' },
   { group: 'task', keys: '⌘N', text: 'in a, +, # or @: a new area, project, tag or person' },
-  { group: 'task', id: 'wait', text: 'waiting for on/off; on a task that is back: keep waiting' },
+  { group: 'task', id: 'wait', text: 'waiting for on/off, then until when, if you like: 1–9 days, m next month, e type it. The task is gone until then and asks again under Today. On a task that is back: keep waiting' },
   { group: 'task', id: 'edit', text: 'edit the title; tab: the whole line' },
   { group: 'task', id: 'copy', text: 'copy the text' },
   { group: 'task', id: 'copyLink', text: 'copy a link to the task (tro://…)' },
@@ -288,7 +292,7 @@ export function hintBar(c) {
   const t = c.item;
   const fits = [
     ...(inReview(c) ? [h('finish'), { key: 'j', label: 'keep' }] : []),
-    ...(t?.news ? [h('wait')] : []),
+    ...(isBack(t) ? [h('wait')] : []),
     ...(t?.active ? [h('pause')] : []),
     ...(t && !t.tier && !t.wf ? [{ key: '1 2 3', label: 'now, next, later' }, h('area')] : []),
     ...(t?.overdue ? [h('due'), h('start')] : []),

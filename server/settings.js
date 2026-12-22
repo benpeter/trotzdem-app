@@ -2,7 +2,8 @@
 // that finds similar tasks, the bar each kind of label has to clear, harvesting a Reminders list, the
 // top 3 in a list of their own (server/top3.js keeps its id and its reminders here), the
 // ids of Slack's workspaces by domain as the Mac app learns them from Slack's window, GitHub's accounts
-// without their tokens (server/github.js), and the areas the vault's folders stand for.
+// without their tokens (server/github.js), the areas the vault's folders stand for,
+// and since when a waiting task asks again on its start date.
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { DEFAULT_BARS } from '../core/suggest.js';
@@ -15,6 +16,7 @@ const DEFAULTS = {
   slack: { workspaces: {} },
   github: { enabled: false, every: 5, cli: false, accounts: [], back: { done: true, approved: true, changes: true, comments: true, commits: false, checks: false, conflicts: false } },
   areas: {},
+  waiting: { since: null },
 };
 // Minutes between two looks at GitHub; 0 looks only when Trotzdem opens.
 export const GITHUB_EVERY = [1, 5, 15, 60, 0];
@@ -53,6 +55,8 @@ function check(patch) {
   // Their tokens are in the keychain (mac/keychain.swift).
   const isAccount = (a) => typeof a?.id === 'string' && typeof a.login === 'string' && Object.keys(a).length === 2;
   if (github.accounts !== undefined && !(Array.isArray(github.accounts) && github.accounts.every(isAccount))) throw new RangeError('github.accounts must list ids and logins');
+  const since = patch?.waiting?.since;
+  if (since !== undefined && since !== null && !/^\d{4}-\d{2}-\d{2}$/.test(since)) throw new RangeError('waiting.since must be a day');
   const { areas = {} } = patch ?? {};
   if (typeof areas !== 'object' || areas === null || Array.isArray(areas)) throw new RangeError('areas must map folders to areas');
   for (const [folder, area] of Object.entries(areas)) {
@@ -74,6 +78,7 @@ const merge = (base, patch) => {
     slack: { workspaces: { ...base.slack.workspaces, ...patch?.slack?.workspaces } },
     github: { ...base.github, ...patch?.github, back: { ...base.github.back, ...patch?.github?.back } },
     areas: patch?.areas ?? base.areas,
+    waiting: { ...base.waiting, ...patch?.waiting },
   };
 };
 

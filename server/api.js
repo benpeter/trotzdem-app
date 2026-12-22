@@ -17,7 +17,7 @@ import { areaFromPath } from '../core/rules.js';
 import { whereLine } from '../core/where.js';
 import {
   ACTIVE_TAG, GROUPS, REVIEWS, TIERS, TOP3_TAG, WF_TAG, allView, facets, focusView, groupView, inboxView, isFreeTag, isInbox,
-  reviewView, reviewsDue, toItem,
+  asksAgain, reviewView, reviewsDue, toItem,
 } from '../core/views.js';
 import { MODELS } from './suggest.js';
 import { createTop3 } from './top3.js';
@@ -68,6 +68,8 @@ export function createApi({
   github = null, slackWorkspaces = null, models = Object.keys(MODELS), builtin = [], slack = true,
 }) {
   const undoStack = [];
+  // Since when a waiting task asks again on its start date (server/main.js).
+  const asks = () => settings?.get().waiting?.since ?? null;
   const pins = () => parsePins(vault.text(pinsFile) ?? '');
   const views = { focus: focusView, inbox: inboxView, all: allView };
   for (const kind of REVIEWS) views[kind] = (...args) => reviewView(kind, ...args);
@@ -85,7 +87,7 @@ export function createApi({
   };
   const view = (name, filter = {}) => {
     need(!filter.group || GROUPS.includes(filter.group), `group by one of: ${GROUPS.join(', ')}`);
-    const v = { undo: undoStack.length > 0, github: github?.on() ?? false, ...groupView(views[viewName(name)](vault.tasks(), today(), { pins: pins(), filter, github, repos: vault.repos() }), filter.group, today()) };
+    const v = { undo: undoStack.length > 0, github: github?.on() ?? false, ...groupView(views[viewName(name)](vault.tasks(), today(), { pins: pins(), filter, github, repos: vault.repos(), asks: asks() }), filter.group, today()) };
     if (v.review) return { ...v, review: { ...v.review, last: lastDone(v.review.kind) } };
     if (viewName(name) !== 'focus') return v;
     const last = Object.fromEntries(REVIEWS.map((k) => [k, lastDone(k)]));
@@ -94,7 +96,7 @@ export function createApi({
   // The view plus the task an action changed (null once it is done), so a surface can follow it.
   const itemOf = (id) => {
     const t = vault.tasks().find((x) => x.id === id);
-    return t ? toItem(t, today(), { pinned: resolvePins(pins(), vault.tasks()).includes(t), github, repos: vault.repos() }) : null;
+    return t ? toItem(t, today(), { pinned: resolvePins(pins(), vault.tasks()).includes(t), github, repos: vault.repos(), asks: asks() }) : null;
   };
   // touched: the task an action changed, or a list of them for an action on several.
   const viewWith = (touched, name, filter) => ({
@@ -109,7 +111,11 @@ export function createApi({
   const actions = {
     pause: (line) => setTag(line, ACTIVE_TAG, false),
     cancel: (line) => cancel(setTag(line, ACTIVE_TAG, false), today()),
-    wf: toggle(WF_TAG),
+    // Waiting from now on: a start date that came before is over, else it would ask at once.
+    wf: (line) => {
+      const out = toggle(WF_TAG)(line);
+      return asksAgain(parseTaskLine(out), today(), asks()) ? setDate(out, 'start', null) : out;
+    },
     top3: (line) => {
       const t = parseTaskLine(line);
       if (t.tags.includes(TOP3_TAG)) return setTag(line, TOP3_TAG, false);
@@ -348,12 +354,14 @@ export function createApi({
     // A block id for a link to the task (core/links.js).
     if (action === 'link') return { patches: (await ensureBlockId(id, raw)).patches, touched: id };
     if (action === 'where') return where(id, raw, value);
-    // A task that is back from waiting waits on, until the next news (server/github.js). The note stays as it is.
+    // A task that is back from waiting waits on, until the next news (server/github.js). The note stays as it is, but for
+    // the start date it asked again for.
     if (action === 'keep') {
       const t = vault.tasks().find((x) => x.id === id && x.raw === raw);
       if (!t) throw new ApiError(409, 'The task changed since it was shown; refreshed.');
       const undo = await github?.keep(t, value);
-      return { patches: undo ? [{ undo, path: t.path, raw }] : [], touched: id };
+      const patches = asksAgain(t, today(), asks()) ? [{ ...(await vault.edit(id, raw, (l) => setDate(l, 'start', null))), follow: true }] : [];
+      return { patches: undo ? [...patches, { undo, path: t.path, raw }] : patches, touched: id };
     }
     if (action === 'pinUp' || action === 'pinDown') {
       return { patches: await movePin(id, raw, action === 'pinUp' ? -1 : 1), touched: id };
@@ -419,8 +427,14 @@ export function createApi({
     for (const p of patches.filter((x) => x.undo)) await p.undo();
   }
 
-  function remember(patches) {
+  // join: the tasks as they were changed. They go into the step that left them so, if that is the last one.
+  function remember(patches, join) {
     if (!patches.length) return;
+    const last = undoStack.at(-1) ?? [];
+    if (join?.every((x) => last.some((p) => p.raw === x.raw || p.after?.includes(x.raw)))) {
+      last.push(...patches.map((p) => ({ ...p, follow: true })));
+      return;
+    }
     undoStack.push(patches);
     if (undoStack.length > 50) undoStack.shift();
   }
@@ -520,7 +534,7 @@ export function createApi({
       viewName(body?.view);
       const before = ['pause', 'activate'].includes(body?.action) ? activeTask() : null;
       const { patches, touched } = body?.items !== undefined ? await actAll(body) : await act(body ?? {});
-      remember(patches);
+      remember(patches, body?.join ? body.items ?? [body] : null);
       return { ...viewWith(touched, body?.view, filterOf(body?.filter)), left: leftNow(before) };
     },
     // Finishes the active task, for Siri and Shortcuts (mac/intents.swift): its text, or null when there is none.
@@ -602,9 +616,10 @@ export function createApi({
       const patches = undoStack.pop();
       if (!patches) throw new ApiError(409, 'Nothing to undo.');
       await takeBack(patches);
-      // The tasks that wait no longer, so the page selects them again.
-      const back = patches.filter((p) => p.undo).map((p) => vault.tasks().find((t) => t.path === p.path && t.raw === p.raw)?.id);
-      return viewWith(back, body?.view, filterOf(body?.filter));
+      // The tasks that left the list to wait, so the page selects them again.
+      const was = patches.some((p) => p.undo || p.follow) ? patches.flatMap((p) => (p.raw ? [p.raw] : p.before).map((raw) => ({ path: p.path, raw }))) : [];
+      const back = was.map((p) => vault.tasks().find((t) => t.path === p.path && t.raw === p.raw)?.id).filter(Boolean);
+      return viewWith([...new Set(back)], body?.view, filterOf(body?.filter));
     },
   };
 
