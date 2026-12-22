@@ -282,6 +282,39 @@ The Mac app's `tro-reminders` helper talks to Reminders. macOS ties the permissi
 signature; an ad-hoc build is a new app to it, so after a rebuild it asks again. Build with
 `SIGN="Apple Development: …"` to keep the permission across builds.
 
+## GitHub
+
+Trotzdem can show the state of the pull requests and issues your open tasks link to, and bring a waiting task
+back when they are finished. It is off until you turn on "Show the state of GitHub pull requests and issues"
+in the settings (`⌘,`).
+
+GitHub's own symbols then stand in front of each link: open, draft, merged or closed, and for an open pull
+request whether its checks passed, failed or run, and whether it is approved or changes are requested. The
+tooltip says it in words, with a missing review and conflicts too. Links to `github.com` count, and
+`acme/web-shop#123`. The floater shows only the state itself.
+
+When all pull requests and issues of a waiting task are merged or closed, the task shows under Today, with
+"merged" or "closed" in front of its labels. It stays there until you change or finish it. Trotzdem never
+finishes it for you and writes nothing about it into your notes. If one is reopened, the task waits again.
+
+Trotzdem asks GitHub every minute, 5 minutes (the default), 15 minutes or hour, or only when it opens, and
+when you open the full window, at most once a minute. "Check now" asks at once. When GitHub can't be
+reached, the last known state stays, and the tooltip says from when it is.
+
+It needs an account, and takes as many as you have; for each repository it finds the one that can read it:
+
+- **Accounts from GitHub CLI** (in the download): if you use `gh`, all its `github.com` accounts work at the
+  flip of a switch. Their tokens stay with `gh`, and its active account stays as it is.
+- **A token you make on GitHub**: copy it, then `⏎` on "Add an account". Two kinds work:
+
+| token | rights | reads |
+|---|---|---|
+| fine-grained | read-only for Pull requests, Issues and Commit statuses | the repositories of one owner, and public ones; GitHub may leave out the checks |
+| classic | `repo` | all your repositories, in every organisation that allows such tokens; it could also write |
+
+The settings open GitHub's page for either, filled in. An organisation with single sign-on has to approve a classic
+token first; the settings say when. Tokens are kept in this Mac's keychain, and `⌫` on an account removes its token.
+
 ## Shortcuts and Spotlight
 
 Trotzdem brings three actions, in Shortcuts and in Spotlight, without you building a shortcut first:
@@ -394,7 +427,7 @@ emoji fields.
   Workers.
 - `server/`: the gateway. It owns the vault on this Mac: file index and watcher, the API, HTTP.
 - `web/`: the UI, served by the gateway.
-- `mac/`: the native window around the UI, and the helper that reads Reminders.
+- `mac/`: the native window around the UI, and the helpers for Reminders and the keychain.
 
 [docs/architecture.md](docs/architecture.md) explains how Slack and iOS fit in later.
 

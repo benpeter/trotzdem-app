@@ -48,6 +48,9 @@ note), so it is two patches that undo together.
 | `GET /api/settings` | this Mac's settings (the suggestion model, the bar per kind of label, the Reminders harvest), the models on offer, and Reminders: whether the helper is there, its lists once the harvest is on, or why not, and `top3`: the title of the top 3's list, whether it is in iCloud, or what is in the way |
 | `POST /api/settings` | `{ suggest: { model, bars: { area, project, tag, wf } }, reminders: { enabled, list, after, top3: { enabled } } }`, any part of it; loads the new model in the background, harvests, and puts the top 3 in Reminders or takes them out |
 | `POST /api/reminders/harvest` | moves the open reminders of the chosen list to the inbox now, and syncs the top 3; `{ added, skipped, error? }` |
+| `POST /api/github/check` | asks GitHub now; with `{ opened }` at most once a minute. Answers like `GET /api/settings`, whose `github` has the accounts and their states |
+| `POST /api/github/accounts` | `{ token }`: adds the account it belongs to; the token goes to the keychain |
+| `POST /api/github/remove` | `{ id }`: removes an account and its token |
 | `POST /api/act` | `{ id, raw, action, value, view, filter }`, or `items: [{ id, raw, value? }]` instead of `id` and `raw` for one action on several tasks: one undo, and a task that fails puts the ones before it back (`view` and `filter` pick the view the reply carries; also on capture, review and undo); actions: `activate`, `pause`, `done`, `cancel`, `top3`, `tier`, `due`, `start`, `scheduled`, `priority`, `wf`, `area`, `project`, `tags`, `repeat`, `title` (the text without tags, dates and link targets), `line` (all after the checkbox), `pin`, `pinUp`, `pinDown`, `link` (gives the task a block id if it has none), `where` (where you stopped on it, one line under the task). After `activate`, `pause` and a capture with `activate` the reply's `left` is the task that stopped being the active one, or null. An area, project or tag no open task has yet needs `create: true` |
 | `GET /api/task?block=&file=` | the task a link points at (`core/links.js`: `tro://task/<block id>?file=<path>`): the item, whether it is open, and its status |
 | `POST /api/capture` | `{ text, activate }`: a new task in the inbox; several lines become one |
@@ -77,13 +80,25 @@ that says how far it is. It takes one question at a time and remembers answers p
 settings. Being behind the API, suggestions reach every surface, a relayed one too, while the
 models stay on the Mac.
 
+`server/github.js` asks GitHub about the references in open tasks (`core/github.js` finds them), once the settings
+turn it on: one GraphQL query per account and round. Which account read a repository is remembered; the others are
+asked when it can't any more. The last states, those accounts and the waiting tasks that are back are in `github.json`
+next to the settings file. A task is back by its line without the block id, so any change to it ends that, and undo
+brings it back; only a new merge or close does so again. An error keeps the last state and makes only that account
+wait. Finished pull requests are asked for once an hour. The rounds go by the clock, so sleep adds none.
+
+Pasted tokens are in the keychain, through `tro-keychain` (`mac/keychain.swift`): the page asks the app
+(`githubToken`), the app posts what is on the clipboard to the gateway, and the gateway hands it to the helper on
+its input. `server/gh.js` reads GitHub CLI's tokens each time they are needed; the App Store edition leaves it out.
+`TRO_GITHUB_API` names a stand-in for GitHub on this Mac, for tests.
+
 `mac/build.sh` makes the app in two editions from the same sources; `STORE` (Swift) and `--store` (gateway)
 leave out what the App Store edition doesn't have. Both carry Node, the gateway, the packages it loads
 and the embedding model. transformers.js imports sharp for images; `mac/sharp` stands in for it, so its
 libraries don't ship.
 
 The App Store edition is sandboxed. The vault is kept as a security-scoped bookmark (`VaultFolder`). The
-gateway and `tro-reminders` inherit the app's sandbox, and with it the vault, but only if the app
+gateway and the helpers inherit the app's sandbox, and with it the vault, but only if the app
 started access before it started them; that is why a new vault restarts the gateway. Mail, Safari and
 Chrome are named in a temporary exception for Apple events (`mac/entitlements/store.plist`), and
 `com.apple.remindd` in one for Mach lookups: EventKit reads Reminders through it, and the calendars
