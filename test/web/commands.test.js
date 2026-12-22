@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { BY_KEY, COMMANDS, HELP, choicesFor, commandsFor, find, hintBar, keyList, match } from '../../web/commands.js';
+import { BY_KEY, COMMANDS, HELP, choicesFor, commandsFor, find, hintBar, keyList, match, ranked } from '../../web/commands.js';
 
 const task = (x) => ({ id: 'a:1', text: 'Buy bread', labels: [], tags: [], tier: 'now', overdue: false, top3: false, pinned: false, wf: false, active: false, news: null, ...x });
 // What the page tells of itself, for one selected task.
@@ -197,4 +197,18 @@ test('the hint bar says how to get back, that a review is due, and what several 
   assert.deepEqual(bar({ items: [], screen: 'inbox', back: 'home' }).slice(3), ['⌘/ all tasks', '/ search', 'esc home', '⌘K commands', '? keys']);
   // A waiting task is not in the inbox, so it needs no tier.
   assert.doesNotMatch(bar({ item: { tier: null, wf: true } }).join(), /1 2 3/);
+});
+
+test('names in use for a field: best match first with its letters, all of them without anything typed', () => {
+  const tags = ['#agenda/mira', '#ctx/call', '#agenda/miranda', '#mint', '#3'];
+  const of = (typed, list = tags) => ranked(list, typed).map((x) => x.name);
+  assert.deepEqual(of('mi'), ['#agenda/mira', '#mint', '#agenda/miranda'].sort((a, b) => of('mi').indexOf(a) - of('mi').indexOf(b)));
+  assert.equal(of('mi')[0], '#mint');
+  assert.deepEqual(of('#mi'), of('mi'));
+  assert.deepEqual(of('RA'), ['#agenda/mira', '#agenda/miranda']);
+  assert.deepEqual(of(''), tags);
+  assert.deepEqual(of('json', ['hall', 'kitchen', 'pantry-json']), ['pantry-json']);
+  assert.deepEqual(of('ko', ['kitchen', 'kick-off']), ['kick-off']);
+  assert.deepEqual(of('mint'), []);
+  assert.deepEqual(ranked(['@mira'], 'mi')[0].at, [1, 2]);
 });

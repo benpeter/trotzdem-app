@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseFile as parse } from '../../core/file.js';
 import {
-  allView, facets, focusView, groupView, inboxView, letterKeys, matchNames, movedId, reviewView, reviewsDue, toItem,
+  allView, facets, focusView, groupView, inboxView, letterKeys, movedId, reviewView, reviewsDue, toItem,
 } from '../../core/views.js';
 
 const parseFile = (path, text) => parse(path, text, { 'Areas/Home': 'home' });
@@ -266,16 +266,6 @@ test('waiting tasks stay in their section, at its bottom, in the section\'s orde
   assert.deepEqual(daily.sections.map(names), [['Q', 'O'], ['F', 'E', 'D'], ['U', 'N', 'T', 'W', 'P']]);
   const weekly = reviewView('weekly', tasks, today);
   assert.deepEqual(weekly.sections.map(names), [['Y', 'X']]);
-});
-
-test('names match what is typed anywhere in them, the # aside: first those starting with it, then a part, then the rest', () => {
-  const tags = ['#agenda/mira', '#ctx/call', '#agenda/miranda', '#mint', '#3'];
-  assert.deepEqual(matchNames(tags, 'mi'), ['#mint', '#agenda/mira', '#agenda/miranda']);
-  assert.deepEqual(matchNames(tags, '#mi'), ['#mint', '#agenda/mira', '#agenda/miranda']);
-  assert.deepEqual(matchNames(tags, 'RA'), ['#agenda/mira', '#agenda/miranda']);
-  assert.deepEqual(matchNames(tags, ''), tags);
-  assert.deepEqual(matchNames(['hall', 'kitchen', 'pantry-json'], 'json'), ['pantry-json']);
-  assert.deepEqual(matchNames(['every week', 'every 2 weeks', 'every month'], 'week'), ['every week', 'every 2 weeks']);
 });
 
 test('grouping: any view by due date, area, project, tag or person, in the view\'s order; waiting ones last', () => {

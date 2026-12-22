@@ -644,3 +644,29 @@ test('a task that starts to wait after its start date came does not ask at once'
   for (const x of ['A', 'B', 'C']) await act(x, 'wf');
   assert.equal(await file('a.md'), '- [ ] A #now #wf\n- [ ] B #now #wf 🛫 2026-12-01\n- [ ] C #now #wf 🛫 2026-12-20\n');
 });
+
+test('a task typed in one go is written as the keys would write it, in one step', async () => {
+  const { act, call, file } = await setup({ 'Inbox.md': '- [ ] A #p/kitchen #agenda/mira\n- [ ] B\n' });
+  const add = (text, set) => call('POST', '/api/capture', { text, set });
+  const r = await add('Order the tiles', [{ kind: 'due', value: '2026-12-18' }, { kind: 'person', value: 'mira' }, { kind: 'project', value: 'kitchen' }, { kind: 'priority', value: '1' }]);
+  assert.equal(r.status, 200);
+  await act('B', 'priority', '1');
+  await act('B', 'project', 'kitchen');
+  await act('B', 'tags', ['#agenda/mira']);
+  const lines = (await file('Inbox.md')).trim().split('\n');
+  assert.equal(lines.at(-1), '- [ ] Order the tiles #agenda/mira #p/kitchen ⏫ ➕ 2026-12-15 📅 2026-12-18');
+  assert.deepEqual([r.body.touched.text, r.body.touched.due, r.body.touched.agenda], ['Order the tiles', '2026-12-18', ['mira']]);
+  for (let i = 0; i < 4; i += 1) await call('POST', '/api/undo', {});
+  assert.equal(await file('Inbox.md'), '- [ ] A #p/kitchen #agenda/mira\n- [ ] B\n');
+});
+
+test('typed in one go: someone new only with create, nothing written otherwise', async () => {
+  const { call, file } = await setup({ 'Inbox.md': '- [ ] A\n' });
+  const add = (set) => call('POST', '/api/capture', { text: 'Ask Nina', set });
+  assert.equal((await add([{ kind: 'person', value: 'nina' }])).status, 400);
+  assert.equal((await add([{ kind: 'due', value: 'soon' }])).status, 400);
+  assert.equal((await add([{ kind: 'colour', value: 'red' }])).status, 400);
+  assert.equal(await file('Inbox.md'), '- [ ] A\n');
+  assert.equal((await add([{ kind: 'person', value: 'nina', create: true }])).status, 200);
+  assert.match(await file('Inbox.md'), /- \[ \] Ask Nina #agenda\/nina ➕/);
+});
