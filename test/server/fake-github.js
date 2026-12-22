@@ -3,6 +3,7 @@ import { createServer } from 'node:http';
 
 export const pr = (x) => ({ __typename: 'PullRequest', state: 'OPEN', isDraft: false, closedAt: null, reviewDecision: null, mergeable: 'MERGEABLE', statusCheckRollup: null, headRefOid: 'c1', ...x });
 export const issue = (x) => ({ __typename: 'Issue', state: 'OPEN', stateReason: null, closedAt: null, ...x });
+// hidden: the rules of its branch can not be read, which is an error beside the rest.
 // news: comments and reviews, given as a node's `news`; the answer has those since the time asked for.
 export const comment = (id, login, at, more) => ({ __typename: 'IssueComment', id, createdAt: at, url: `https://github.com/x#${id}`, author: { login, __typename: 'User' }, ...more });
 export const merged = (closedAt = '2026-12-14T10:00:00Z') => pr({ state: 'MERGED', closedAt });
@@ -37,9 +38,10 @@ export async function fakeGithub(t, { nodes, tokens, now = Date.now }) {
       else {
         data[r] = {};
         for (const [, alias, n, since] of numbers) {
-          const { news = [], ...node } = nodes[`${repo}#${n}`] ?? {};
+          const { news = [], hidden = false, ...node } = nodes[`${repo}#${n}`] ?? {};
           const nodesSince = news.filter((x) => Date.parse(x.createdAt ?? x.submittedAt) >= Date.parse(since));
           data[r][alias] = node.__typename ? { ...node, timelineItems: { pageInfo: { hasPreviousPage: false }, nodes: nodesSince } } : null;
+          if (hidden) errors.push({ type: 'FORBIDDEN', path: [r, alias, 'baseRef', 'branchProtectionRule'], message: 'Resource not accessible by personal access token' });
           if (!data[r][alias]) errors.push({ type: 'NOT_FOUND', path: [r, alias], message: 'Could not resolve to an issue or pull request' });
         }
       }

@@ -117,3 +117,12 @@ test('several at once: the most important first, over all links; done needs all 
   // Comments on several links add up in the word.
   assert.deepEqual(reasons(since(at(5)), [{ ref, known: a }, { ref: two, known: a }], { comments: true }).map((r) => [r.word, r.text]), [['2 comments', '1 comment by leo'], ['2 comments', '1 comment by leo']]);
 });
+
+test('back as approved under the first rule of 1.2 with too few approvals: it waits again, and the real approval is news', () => {
+  const few = (n) => pr({ reviewDecision: 'APPROVED', baseRef: { branchProtectionRule: { requiredApprovingReviewCount: 2 } }, latestOpinionatedReviews: { nodes: ['leo', 'mira'].slice(0, n).map((l, i) => review(l, l, at(1 + i * 9), 'APPROVED')) } });
+  const old = { ...rounds(few(2)).known, verdict: { is: 'approved', by: 'leo', at: at(1), url: null, found: at(1) } };
+  delete old.approvals;
+  const next = learn(old, few(1), { time: at(5), server: at(5), mine: [] });
+  assert.deepEqual([[...next.fresh], next.known.review, next.known.verdict], [[], 'required', undefined]);
+  assert.deepEqual([...learn(next.known, few(2), { time: at(11), server: at(11), mine: [] }).fresh], ['approved']);
+});

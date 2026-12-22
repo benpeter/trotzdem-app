@@ -50,6 +50,55 @@ test('states in GitHub\'s meaning, in words', () => {
   assert.equal(issue({ stateReason: 'DUPLICATE' }), 'Closed as duplicate');
 });
 
+// base: what GitHub lets the account read of the rules of the branch; by: the last review of each, with the commit it was for.
+const reviews = (...states) => ({ latestOpinionatedReviews: { nodes: states.map((x) => { const [state, oid = 'c1'] = x.split('@'); return { state, commit: { oid } }; }) } });
+const base = ({ classic = null, mine = null, rules = [] } = {}) => ({ baseRef: { branchProtectionRule: classic, refUpdateRule: mine, rules: { nodes: rules } } });
+const count = (n, more) => ({ requiredApprovingReviewCount: n, ...more });
+const rule = (n, more, enforcement = 'ACTIVE') => ({ repositoryRuleset: { enforcement }, parameters: count(n, more) });
+const review = (...x) => { const s = statusOf(pr({ headRefOid: 'c1', ...Object.assign({}, ...x) })); return [s.review, statusWords(s)]; };
+const APPROVED = { reviewDecision: 'APPROVED' };
+
+test('approved: the approvals the branch asks for are there, whoever may merge without them', () => {
+  // The user may merge without: GitHub gives no decision, and says 0 for them.
+  const bypass = base({ classic: count(1), mine: count(0) });
+  assert.deepEqual(review(bypass), ['required', 'Open, 0 of 1 approvals']);
+  assert.deepEqual(review(bypass, reviews('APPROVED')), ['approved', 'Open, approved']);
+  assert.deepEqual(review(bypass, { statusCheckRollup: { state: 'SUCCESS' }, mergeStateStatus: 'CLEAN' }), ['required', 'Open, checks passed, 0 of 1 approvals']);
+  // Two, by the rules of the branch, and one given.
+  const two = base({ classic: count(1), rules: [rule(2), rule(1), rule(4, {}, 'EVALUATE'), { repositoryRuleset: { enforcement: 'ACTIVE' }, parameters: {} }, { parameters: null }] });
+  assert.deepEqual(review(two, reviews('APPROVED')), ['required', 'Open, 1 of 2 approvals']);
+  assert.deepEqual(review(two, reviews('APPROVED', 'APPROVED')), ['approved', 'Open, approved']);
+  assert.deepEqual(review(two, reviews('APPROVED'), APPROVED), ['required', 'Open, 1 of 2 approvals']);
+  // A dismissed approval is none, and a request for changes stands in the way.
+  assert.deepEqual(review(bypass, reviews('DISMISSED')), ['required', 'Open, 0 of 1 approvals']);
+  assert.deepEqual(review(bypass, reviews('APPROVED', 'CHANGES_REQUESTED')), ['changes', 'Open, changes requested']);
+});
+
+test('approved: a branch without a rule takes one approval, one with unknown rules only GitHub\'s own word', () => {
+  assert.deepEqual(review(base()), [null, 'Open']);
+  assert.deepEqual(review(base(), reviews('APPROVED')), ['approved', 'Open, approved']);
+  assert.deepEqual(review(base({ classic: count(null) }), reviews('APPROVED')), ['approved', 'Open, approved']);
+  // Rules the account may not read: 0 is only what they ask of the user.
+  const hidden = base({ mine: count(0) });
+  assert.deepEqual(review(hidden, reviews('APPROVED')), [null, 'Open']);
+  assert.deepEqual(review(hidden, APPROVED, reviews('APPROVED')), ['approved', 'Open, approved']);
+  assert.deepEqual(review({ baseRef: null }, reviews('APPROVED')), [null, 'Open']);
+  assert.deepEqual(review(base({ mine: count(2) }), { reviewDecision: 'REVIEW_REQUIRED' }, reviews('APPROVED')), ['required', 'Open, 1 of 2 approvals']);
+  assert.deepEqual(review(hidden, { reviewDecision: 'REVIEW_REQUIRED' }), ['required', 'Open, review required']);
+  // Enough, but not from the ones it takes.
+  assert.deepEqual(review(base({ mine: count(1) }), { reviewDecision: 'REVIEW_REQUIRED' }, reviews('APPROVED')), ['required', 'Open, review required']);
+});
+
+test('approved: whether a code owner approved is GitHub\'s to say; an approval of the last push is one of the last commit', () => {
+  for (const owners of [base({ classic: count(1, { requiresCodeOwnerReviews: true }) }), base({ rules: [rule(1, { requireCodeOwnerReview: true })] })]) {
+    assert.deepEqual(review(owners, reviews('APPROVED')), [null, 'Open']);
+    assert.deepEqual(review(owners, reviews('APPROVED'), APPROVED), ['approved', 'Open, approved']);
+  }
+  const last = base({ rules: [rule(1, { requireLastPushApproval: true })] });
+  assert.deepEqual(review(last, reviews('APPROVED@c0')), ['required', 'Open, review required']);
+  assert.deepEqual(review(last, reviews('APPROVED@c1')), ['approved', 'Open, approved']);
+});
+
 test('finished: merged or closed, whatever the reason', () => {
   const s = (state) => ({ state });
   assert.deepEqual(['open', 'draft', 'merged', 'closed', 'completed', 'not_planned', 'duplicate'].filter((x) => finished(s(x))), ['merged', 'closed', 'completed', 'not_planned', 'duplicate']);

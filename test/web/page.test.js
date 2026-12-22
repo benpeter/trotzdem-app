@@ -28,6 +28,13 @@ test('the App Store edition and the page say nothing of GitHub CLI unless the ga
   assert.match(js, /if \(g\.github\.cli\) github\('cli', 'Use the accounts from GitHub CLI'\)/);
 });
 
+test('a green check is an approval: passed checks have no symbol in the row and no green word', () => {
+  const js = readFileSync(new URL('../../web/app.js', import.meta.url), 'utf8');
+  assert.match(js, /const CHECK_ICONS = \{ failed: \['x', 'closed'\], running: \['dot-fill', 'running'\] \};/);
+  const css = readFileSync(new URL('../../web/app.css', import.meta.url), 'utf8');
+  assert.match(css, /\.back\.approved \{ color: var\(--gh-open\); \}/);
+});
+
 test('every state GitHub can give has an icon', async () => {
   const js = readFileSync(new URL('../../web/app.js', import.meta.url), 'utf8');
   const { OCTICONS } = await import('../../web/octicons.js');

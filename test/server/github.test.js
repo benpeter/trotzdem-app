@@ -586,3 +586,32 @@ test('without an account and without a link in the tasks the view says nothing',
   assert.equal((await s.view()).noAccount, false);
   assert.deepEqual((await s.github.info()).offer, []);
 });
+
+const byPriya = (submittedAt, state = 'APPROVED') => ({ latestOpinionatedReviews: { nodes: [{ state, submittedAt, url: 'https://github.com/x#p', commit: { oid: 'c1' }, author: { login: 'leo' } }] } });
+const rules = (n, mine = 0) => ({ baseRef: { branchProtectionRule: n === null ? null : { requiredApprovingReviewCount: n }, refUpdateRule: { requiredApprovingReviewCount: mine }, rules: { nodes: [] } } });
+
+test('approved by the branch\'s own number: word and symbol agree, also for someone who may merge without', async (t) => {
+  const s = await setup(t, `- [ ] Header ${link('acme/web#1')} #wf\n`, { nodes: { 'acme/web#1': pr(rules(2)) }, tokens: { [PRIYA]: reads('acme/web') } });
+  const now = async () => { const x = await s.find('Header'); return [x.back, x.refs[0].review, x.refs[0].approvals]; };
+  assert.deepEqual(await now(), [null, 'required', { given: 0, required: 2 }]);
+  Object.assign(s.fake.nodes['acme/web#1'], byPriya('2026-12-15T09:01:00Z'));
+  await s.later(5);
+  assert.deepEqual(await now(), [null, 'required', { given: 1, required: 2 }]);
+  Object.assign(s.fake.nodes['acme/web#1'], rules(1));
+  await s.later(5);
+  assert.deepEqual(await now(), ['approved', 'approved', { given: 1, required: 1 }]);
+  Object.assign(s.fake.nodes['acme/web#1'], byPriya('2026-12-15T09:01:00Z', 'DISMISSED'));
+  await s.later(5);
+  assert.deepEqual(await now(), [null, 'required', { given: 0, required: 1 }]);
+});
+
+test('rules that can not be read are no refusal: the account works, the rest is read', async (t) => {
+  const s = await setup(t, `- [ ] Header ${link('acme/web#1')} #wf\n`, { nodes: { 'acme/web#1': pr({ ...rules(null), hidden: true, ...byPriya('2026-12-15T08:00:00Z') }) }, tokens: { [PRIYA]: reads('acme/web') } });
+  const x = await s.find('Header');
+  assert.deepEqual([x.back, x.refs[0].state, x.refs[0].review, x.refs[0].missed], [null, 'open', null, null]);
+  assert.deepEqual((await s.accounts()).map((a) => [a.state, a.refusedBy]), [['works', []]]);
+  // Nothing at all of them, with the error: not "no rule".
+  s.fake.nodes['acme/web#1'].baseRef.refUpdateRule = null;
+  await s.later(5);
+  assert.deepEqual([(await s.find('Header')).back, (await s.find('Header')).refs[0].review], [null, null]);
+});
