@@ -61,7 +61,7 @@ async function setup(t, note, { nodes, tokens, on = true, add = Object.keys(toke
     find: async (text) => (await all()).find((x) => x.text.startsWith(text)),
     sections: async () => Object.fromEntries((await view()).sections.map((x) => [x.id, x.tasks.map((y) => y.text.split(' ')[0])])),
     accounts: async () => (await call('GET', '/api/settings')).body.github.accounts,
-    states: async () => (await all()).flatMap((x) => x.refs.map((r) => `${r.key} ${r.state}`)),
+    states: async () => (await all()).flatMap((x) => x.refs.filter((r) => r.state).map((r) => `${r.key} ${r.state}`)),
     later: async (minutes, opts = { all: true }) => { clock.now += minutes * 60_000; fake.requests.length = 0; await github.check(opts); },
     act: async (text, action, value) => {
       const x = await s.find(text);

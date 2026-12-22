@@ -51,7 +51,8 @@ function check(patch) {
     if (typeof v !== 'boolean') throw new RangeError(`github.back.${k} must be true or false`);
   }
   // Their tokens are in the keychain (mac/keychain.swift).
-  const isAccount = (a) => typeof a?.id === 'string' && typeof a.login === 'string' && Object.keys(a).length === 2;
+  const isAccount = (a) => typeof a?.id === 'string' && typeof a.login === 'string'
+    && (a.kind === undefined || ['classic', 'fine-grained'].includes(a.kind)) && Object.keys(a).every((k) => ['id', 'login', 'kind'].includes(k));
   if (github.accounts !== undefined && !(Array.isArray(github.accounts) && github.accounts.every(isAccount))) throw new RangeError('github.accounts must list ids and logins');
   const { areas = {} } = patch ?? {};
   if (typeof areas !== 'object' || areas === null || Array.isArray(areas)) throw new RangeError('areas must map folders to areas');

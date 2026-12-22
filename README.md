@@ -348,7 +348,7 @@ date; the rest brings it back on the day. Trotzdem never finishes it for you and
 Trotzdem asks GitHub every minute, 5 minutes (the default), 15 minutes or hour, or only when it opens, and
 when you open the full window, at most once a minute. "Check now" asks at once. When GitHub can't be
 reached, the last known state stays, and the tooltip says from when it is. Merged and closed ones are asked for once
-an hour.
+an hour. A link no account can read has a crossed-out eye in front of it; the settings name its repository.
 
 It needs an account: without one it can't ask, and the settings and the top of the list say so. It takes as many as
 you have; for each repository it finds the one that can read it:
@@ -359,10 +359,16 @@ you have; for each repository it finds the one that can read it:
 
 | token | rights | reads |
 |---|---|---|
-| fine-grained | read-only for Pull requests, Issues and Commit statuses | the repositories of one owner, and public ones; GitHub may leave out the checks, and how many approvals a branch asks for |
+| fine-grained | read-only for Pull requests, Issues and Commit statuses | the repositories you choose of one owner, and public ones; GitHub may leave out the checks, and how many approvals a branch asks for |
 | classic | `repo` | all your repositories, in every organisation that allows such tokens; it could also write |
 
-The settings open GitHub's page for either, filled in. An organisation with single sign-on has to approve a classic
+The settings open GitHub's page for either, filled in. For a token that only reads they offer one for each owner in
+your tasks that no account can read yet, with that owner chosen. Two things GitHub leaves to you: under "Repository
+access" choose "All repositories" or the ones you need, and the organisation may have to approve the token; until then
+it reads only public repositories. An organisation that doesn't allow such tokens isn't offered as the owner on
+GitHub's page; a classic token or GitHub CLI may still work there. Right after you add a token, the settings say how
+many of your links it reads and which repositories it can't. A new token takes the place of an older one of the same
+login that reads nothing more; tokens for different owners stay side by side. An organisation with single sign-on has to approve a classic
 token first; the settings say when. Tokens are kept in this Mac's keychain, and `⌫` on an account removes its token.
 
 ## Shortcuts and Spotlight
