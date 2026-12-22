@@ -16,6 +16,7 @@ jobs:
           persist-credentials: false
       - run: npm ci --ignore-scripts
       - run: npm test
+      - run: npm run test:mac
       # Both editions, signed ad hoc, each run once with a vault of its own. Building them type-checks the Swift.
       - name: Full edition
         run: mac/build.sh full && APP=mac/build/full/Trotzdem.app npm run test:app

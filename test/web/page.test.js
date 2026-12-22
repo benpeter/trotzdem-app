@@ -12,6 +12,16 @@ test('the help of the App Store edition says nothing of Slack or a download', ()
   assert.match(shown('slack-only'), /open the task's link: its mail \(✉ on the row\) or web page/);
 });
 
+test('the help has the keys for the text size', () => {
+  assert.match(page, /<dt>⌘\+ ⌘− ⌘0<\/dt><dd>larger text, smaller, back to normal<\/dd>/);
+});
+
+// WebKit takes container units (cqw, cqh) for zoomed pixels when the page is zoomed, as the app does for ⌘+.
+test('the floater sizes its text by the window, not by a container', () => {
+  const css = readFileSync(new URL('../../web/app.css', import.meta.url), 'utf8');
+  assert.doesNotMatch(css, /\dcq[wh]|@container|container-type/);
+});
+
 test('the help of the download names Slack', () => {
   assert.match(shown('store-only'), /the mail selected in Mail, the page open in Chrome or Safari, or the Slack message or thread you're on, linking to it/);
   assert.match(shown('store-only'), /its mail \(✉ on the row\), Slack message \(the bubble\) or web page/);
