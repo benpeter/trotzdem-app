@@ -6,7 +6,8 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { ymd } from '../core/dates.js';
-import { finished, githubRefs } from '../core/github.js';
+import { finished } from '../core/github.js';
+import { githubRefs } from '../core/mentions.js';
 import { KINDS, STANDING, learn, reasons } from '../core/news.js';
 import { WF_TAG } from '../core/views.js';
 
@@ -79,7 +80,8 @@ const lineOf = (t) => t.raw.replace(/ \^[a-zA-Z0-9-]+\s*$/, '');
 // tasks: () => the open tasks; settings: () => { enabled, every, cli, accounts: [{ id, login }] }; save: (patch) => kept.
 // keychain: { get(id), set(id, token), remove(id) }, or null without the Mac app; cli: the accounts of GitHub CLI
 // (server/gh.js), or null. onChange: after a round.
-export function createGithub({ api = GITHUB, tasks, settings, save, state, keychain = null, cli = null, now = Date.now, log = () => {}, onChange = () => {} }) {
+export function createGithub({ api = GITHUB, tasks, repos, settings, save, state, keychain = null, cli = null, now = Date.now, log = () => {}, onChange = () => {} }) {
+  const refsOf = (t) => githubRefs(t, repos());
   // What is known of each account since the start: { state, sso, refusedBy, expires, fails, until, limited }.
   const known = new Map();
   // Why a reference could not be read the last time it was asked for: unreachable or unreadable.
@@ -181,7 +183,7 @@ export function createGithub({ api = GITHUB, tasks, settings, save, state, keych
     if (!settings().enabled) return;
     tried = now();
     noticed();
-    const wanted = [...new Set(tasks().flatMap((t) => githubRefs(t).map((r) => r.key)))];
+    const wanted = [...new Set(tasks().flatMap((t) => refsOf(t).map((r) => r.key)))];
     const left = new Set(wanted.filter((key) => all || !finished(state.refs[key]) || now() - Date.parse(state.refs[key].read) > FINISHED_EVERY - SLACK));
     const list = await accounts({ fresh: all });
     // No account: the settings offer GitHub CLI's by name. Their tokens stay where they are.
@@ -275,7 +277,7 @@ export function createGithub({ api = GITHUB, tasks, settings, save, state, keych
   }
 
   const kindsOn = () => KINDS.filter((k) => settings().back[k]);
-  const waiting = () => tasks().filter((t) => t.tags.includes(WF_TAG)).map((t) => ({ line: lineOf(t), keys: githubRefs(t).map((r) => r.key) })).filter((x) => x.keys.length);
+  const waiting = () => tasks().filter((t) => t.tags.includes(WF_TAG)).map((t) => ({ line: lineOf(t), keys: refsOf(t).map((r) => r.key) })).filter((x) => x.keys.length);
 
   // A kind that was switched on: how things are counts at once, unless the task was sent back to waiting with it.
   // Comments, checks and commits count from the next one.
@@ -297,7 +299,7 @@ export function createGithub({ api = GITHUB, tasks, settings, save, state, keych
   function noticed() {
     if (!on()) return;
     const time = new Date(now()).toISOString();
-    const lines = tasks().filter((t) => t.tags.includes(WF_TAG) && starts(t) && githubRefs(t).length).map(lineOf);
+    const lines = tasks().filter((t) => t.tags.includes(WF_TAG) && starts(t) && refsOf(t).length).map(lineOf);
     const asleep = Object.fromEntries(lines.map((line) => [line, state.asleep[line] ?? time]));
     if (Object.keys(asleep).join('\n') === Object.keys(state.asleep).join('\n')) return;
     state.asleep = asleep;
@@ -308,7 +310,7 @@ export function createGithub({ api = GITHUB, tasks, settings, save, state, keych
   function newsFor(t) {
     const entry = on() && t.tags.includes(WF_TAG) && state.back[lineOf(t)];
     if (!entry) return [];
-    return reasons(entry, githubRefs(t).map((ref) => ({ ref, known: state.refs[ref.key] ?? null })), settings().back, starts(t) ? state.asleep[lineOf(t)] : null);
+    return reasons(entry, refsOf(t).map((ref) => ({ ref, known: state.refs[ref.key] ?? null })), settings().back, starts(t) ? state.asleep[lineOf(t)] : null);
   }
 
   // What no open task has had for a while. Kept that long for undo, and for a task that moves between notes.
@@ -338,7 +340,7 @@ export function createGithub({ api = GITHUB, tasks, settings, save, state, keych
     check: (options) => (on() ? check(options) : Promise.resolve()),
     noticed,
     // On, with links in the tasks and nobody to ask as.
-    noAccount: () => Boolean(on() && !settings().accounts.length && !(settings().cli && cli && (logins.list.length || logins.at === -Infinity)) && tasks().some((t) => githubRefs(t).length)),
+    noAccount: () => Boolean(on() && !settings().accounts.length && !(settings().cli && cli && (logins.list.length || logins.at === -Infinity)) && tasks().some((t) => refsOf(t).length)),
     idle: async () => { while (running) await running; },
     // Once a minute. By the clock, so hours asleep are one round.
     tick() {
@@ -352,7 +354,7 @@ export function createGithub({ api = GITHUB, tasks, settings, save, state, keych
     refs(t) {
       if (!on()) return [];
       const news = newsFor(t);
-      return githubRefs(t).filter((r) => state.refs[r.key]).map((r) => {
+      return refsOf(t).filter((r) => state.refs[r.key]).map((r) => {
         const { type, state: is, checks, review, conflicts, read } = state.refs[r.key];
         const comments = news.find((x) => x.key === r.key && x.kind === 'comments');
         const commits = news.some((x) => x.key === r.key && x.kind === 'commits');
@@ -432,7 +434,7 @@ export function createGithub({ api = GITHUB, tasks, settings, save, state, keych
     async info() {
       const base = { tokens: Boolean(keychain), cli: Boolean(cli) };
       if (!on()) return { ...base, offer: [], accounts: [], links: 0, read: 0, checked: null, running: false };
-      const wanted = new Set(tasks().flatMap((t) => githubRefs(t).map((r) => r.key)));
+      const wanted = new Set(tasks().flatMap((t) => refsOf(t).map((r) => r.key)));
       const list = await accounts();
       return {
         ...base,

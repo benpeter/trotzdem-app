@@ -1,45 +1,4 @@
-// Pull requests and issues on GitHub that a task links to, what GitHub says about them, and that in words.
-import { REF } from './links.js';
-import { displayText } from './task.js';
-
-const PAGE = String.raw`https?:\/\/(?:www\.)?github\.com\/([\w-]+)\/([\w.-]+)\/(pull|issues)\/(\d+)(?!\w)`;
-const URL_RE = new RegExp(`^${PAGE}`);
-const PLAIN_RE = new RegExp(`${PAGE}|${REF}`, 'g');
-// A markdown link, or a link to a note, which is no reference whatever it reads.
-const LINK_RE = /\[\[[^\]]+\]\]|\[((?:\\.|[^\]\\])+)\]\(([^)]*)\)/g;
-// In front of each reference while the text turns into what the list shows; no text has this character.
-const MARK = '\uFDD0';
-
-// The references of a task, each once: { key, name: 'acme/web-shop#12', url, at: where it starts in the shown text }.
-export function githubRefs({ description }) {
-  const refs = new Map();
-  const mark = (owner, repo, kind, number) => {
-    const name = `${owner}/${repo}#${number}`;
-    const key = name.toLowerCase();
-    if (refs.has(key)) return '';
-    refs.set(key, { key, name, url: `https://github.com/${owner}/${repo}/${kind}/${number}` });
-    return MARK;
-  };
-  const plain = (text) => text.replace(PLAIN_RE, (m, o1, r1, kind, n1, o2, r2, n2) => (o1 ? mark(o1, r1, kind, n1) : mark(o2, r2, 'issues', n2)) + m);
-  let marked = '';
-  let from = 0;
-  for (const m of description.matchAll(LINK_RE)) {
-    marked += plain(description.slice(from, m.index));
-    const [, label, target] = m;
-    const hit = target?.match(URL_RE);
-    marked += label === undefined ? m[0] : `${hit ? mark(...hit.slice(1)) : ''}[${plain(label)}](${target})`;
-    from = m.index + m[0].length;
-  }
-  marked += plain(description.slice(from));
-  if (!refs.size) return [];
-  const parts = displayText({ description: marked }).split(MARK);
-  let at = 0;
-  return [...refs.values()].map((r, i) => {
-    at += parts[i].length;
-    return { ...r, at };
-  });
-}
-
+// What GitHub says about a pull request or an issue, and that in words.
 const CHECKS = { SUCCESS: 'passed', FAILURE: 'failed', ERROR: 'failed', PENDING: 'running', EXPECTED: 'running' };
 const REVIEWS = { APPROVED: 'approved', CHANGES_REQUESTED: 'changes', REVIEW_REQUIRED: 'required' };
 const REASONS = { NOT_PLANNED: 'not_planned', DUPLICATE: 'duplicate' };

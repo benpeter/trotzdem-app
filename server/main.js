@@ -93,6 +93,7 @@ const standIn = process.env.TRO_GITHUB_API;
 const github = createGithub({
   ...(/^http:\/\/127\.0\.0\.1:\d+\//.test(standIn ?? '') ? { api: standIn } : { api: GITHUB }),
   tasks: () => vault.tasks(),
+  repos: () => vault.repos(),
   settings: () => settings.get().github,
   save: (patch) => settings.set({ github: patch }),
   state: await openState(join(dirname(settingsFile), 'github.json')),

@@ -1,20 +1,4 @@
-// GitHub references (org/repo#123) in task text, as text and link segments any surface can draw.
-// /issues/<n> also reaches a pull request: GitHub redirects it.
-export const REF = String.raw`(?<![\w./-])([A-Za-z0-9][A-Za-z0-9-]*)\/([\w.-]+)#(\d+)(?!\w)`;
-const REF_RE = new RegExp(REF, 'g');
-
-export function linkify(text) {
-  const out = [];
-  let at = 0;
-  for (const m of text.matchAll(REF_RE)) {
-    if (m.index > at) out.push({ text: text.slice(at, m.index) });
-    out.push({ text: m[0], url: `https://github.com/${m[1]}/${m[2]}/issues/${m[3]}` });
-    at = m.index + m[0].length;
-  }
-  if (at < text.length) out.push({ text: text.slice(at) });
-  return out;
-}
-
+// Links in task text: to tasks, mails, Slack and web pages.
 // A link to a task: tro://task/<block id>?file=<path>. The block id (^id at the end of the line,
 // what Obsidian links to as well) names the task; the file is a hint, so a link still finds a task
 // that moved to another note as long as its id is the only one of its kind. A surface on the web

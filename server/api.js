@@ -85,7 +85,7 @@ export function createApi({
   };
   const view = (name, filter = {}) => {
     need(!filter.group || GROUPS.includes(filter.group), `group by one of: ${GROUPS.join(', ')}`);
-    const v = groupView(views[viewName(name)](vault.tasks(), today(), { pins: pins(), filter, github }), filter.group, today());
+    const v = groupView(views[viewName(name)](vault.tasks(), today(), { pins: pins(), filter, github, repos: vault.repos() }), filter.group, today());
     if (v.review) return { ...v, review: { ...v.review, last: lastDone(v.review.kind) } };
     if (viewName(name) !== 'focus') return v;
     const last = Object.fromEntries(REVIEWS.map((k) => [k, lastDone(k)]));
@@ -94,7 +94,7 @@ export function createApi({
   // The view plus the task an action changed (null once it is done), so a surface can follow it.
   const itemOf = (id) => {
     const t = vault.tasks().find((x) => x.id === id);
-    return t ? toItem(t, today(), { pinned: resolvePins(pins(), vault.tasks()).includes(t), github }) : null;
+    return t ? toItem(t, today(), { pinned: resolvePins(pins(), vault.tasks()).includes(t), github, repos: vault.repos() }) : null;
   };
   // touched: the task an action changed, or a list of them for an action on several.
   const viewWith = (touched, name, filter) => ({
@@ -512,7 +512,7 @@ export function createApi({
       const t = taskByBlock(query?.block, query?.file);
       if (!t) throw new ApiError(404, `No task has the block id ^${query?.block ?? ''} (any more).`);
       const pinned = resolvePins(pins(), vault.tasks()).includes(t);
-      return { item: toItem(t, today(), { pinned, github }), open: vault.tasks().includes(t), status: t.status };
+      return { item: toItem(t, today(), { pinned, github, repos: vault.repos() }), open: vault.tasks().includes(t), status: t.status };
     },
     'GET /api/health': () => ({ ok: true, vaultName, slack, obsidian: vault.obsidian(), tasks: vault.tasks().length, today: today() }),
     // { id, raw, action, value }, or { items: [{ id, raw, value? }], action, value } for several tasks.

@@ -5,6 +5,7 @@ import { existsSync, watch } from 'node:fs';
 import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { dirname, join, relative, sep } from 'node:path';
 import { parseFile } from '../core/file.js';
+import { mergeRepos, reposIn } from '../core/mentions.js';
 import { isTroTask, statusTypesFromSettings, DEFAULT_STATUS_TYPES } from '../core/rules.js';
 
 const hidden = (path) => path.split('/').some((p) => p.startsWith('.'));
@@ -50,6 +51,8 @@ export class Vault extends EventEmitter {
     this.mtimes = new Map();
     this.files = new Map();
     this.texts = new Map();
+    this.named = new Map();
+    this.known = null;
     this.statusTypes = DEFAULT_STATUS_TYPES;
     this.recurrence = {};
     this.queue = Promise.resolve();
@@ -100,6 +103,13 @@ export class Vault extends EventEmitter {
     return this.all;
   }
 
+  // The repositories on GitHub that the notes name in full (core/mentions.js).
+  repos() {
+    for (const [path, text] of this.texts) if (!this.named.has(path)) this.named.set(path, reposIn(text));
+    this.known ??= mergeRepos([...this.named.values()]);
+    return this.known;
+  }
+
   async refresh(path, { quiet = false } = {}) {
     let text = null;
     try {
@@ -111,6 +121,8 @@ export class Vault extends EventEmitter {
       this.mtimes.delete(path);
     }
     if (text === this.texts.get(path) && (text !== null || !this.files.has(path))) return;
+    this.named.delete(path);
+    this.known = null;
     if (text === null) {
       this.files.delete(path);
       this.texts.delete(path);

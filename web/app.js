@@ -1,7 +1,7 @@
 import { dayKeyLabels, dueProximity, relativeLabel, resolveDate } from '/core/dates.js';
 import { hotkeyFromEvent, hotkeyLabel } from '/core/hotkeys.js';
 import { foldersText, parseFolders } from '/core/rules.js';
-import { linkify, obsidianUrl, parseTaskUrl, slackLink, taskUrl } from '/core/links.js';
+import { obsidianUrl, parseTaskUrl, slackLink, taskUrl } from '/core/links.js';
 import { setBody, setTitle, taskBody, taskTitle } from '/core/title.js';
 import { letterKeys, matchNames, movedId } from '/core/views.js';
 import { statusWords } from '/core/github.js';
@@ -38,7 +38,7 @@ const REPEAT_KEYS = { d: 'every day', b: 'every weekday', w: 'every week', m: 'e
 const FREE_CHORDS = ['review', 'filter', 'filterArea', 'group'];
 // Settings, kept in this surface: [key, label, default].
 const OPTIONS = [
-  ['ghLinks', 'Link GitHub references like acme/web-shop#123', true],
+  ['ghLinks', 'Link pull requests and issues on GitHub in the text of tasks', true],
   ['suggest', 'Suggest an area, project, tags and waiting for from similar tasks', true],
   ['where', 'Ask where you stopped when you pause or switch tasks', true],
 ];
@@ -249,20 +249,20 @@ function meta(t, { tier = false, top3 = false, pin = true, wf = true } = {}) {
   return out.join('');
 }
 
-// Task text, with GitHub references as links when that setting is on, and with the states of its pull requests and
-// issues in front of them. The floater shows only the state itself (brief), without links.
-const linksHtml = (text) => (state.prefs.ghLinks
-  ? linkify(text).map((x) => (x.url ? `<a class="gh" href="${esc(x.url)}">${esc(x.text)}</a>` : esc(x.text))).join('')
-  : esc(text));
-function textHtml({ text, refs }, { brief = false } = {}) {
-  const plain = brief ? esc : linksHtml;
+// Task text, with the pull requests and issues it names as links when that setting is on, and with their states in
+// front of them. The floater shows only the state itself (brief), without links.
+function textHtml({ text, links, refs }, { brief = false } = {}) {
+  const plain = (from, to) => esc(text.slice(from, to));
+  const shown = brief || !state.prefs.ghLinks ? [] : links;
   let html = '';
   let from = 0;
-  for (const r of refs) {
-    html += plain(text.slice(from, r.at)) + stateHtml(r, brief);
-    from = r.at;
+  for (const at of [...new Set([...refs, ...shown].map((x) => x.at))].sort((a, b) => a - b)) {
+    html += plain(from, at) + refs.filter((r) => r.at === at).map((r) => stateHtml(r, brief)).join('');
+    const link = shown.find((l) => l.at === at);
+    from = link?.end ?? at;
+    if (link) html += `<a class="gh" href="${esc(link.url)}">${plain(at, from)}</a>`;
   }
-  return html + plain(text.slice(from));
+  return html + plain(from);
 }
 
 // GitHub's icons in GitHub's meaning: [icon, colour] for the state, the checks and the review.
@@ -308,7 +308,7 @@ const BUBBLE = '<svg viewBox="0 0 12 10" aria-hidden="true"><path d="M2 0.6h8a1.
 
 // What l opens: the task's mail, Slack or web link, else its first GitHub reference when those are links.
 // A task that is back opens where its news is.
-const linkOf = (t) => (t?.news && t.news.kind !== 'done' ? t.news.url : t?.link) ?? (state.prefs.ghLinks ? linkify(t?.text ?? '').find((x) => x.url)?.url : null) ?? null;
+const linkOf = (t) => (t?.news && t.news.kind !== 'done' ? t.news.url : t?.link) ?? (state.prefs.ghLinks ? t?.links[0]?.url : null) ?? null;
 
 // The suggestions for a task, under it: placed over the next row, so nothing moves when they come.
 function suggestStrip(t, sel) {
