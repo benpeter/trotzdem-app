@@ -17,7 +17,7 @@ const names = (x) => Object.fromEntries(commandsFor(ctx(x)).map((r) => [r.id, r.
 const found = (typed, x, recent) => find(typed, ctx(x), recent).map((r) => r.name);
 
 test('every key of the page is a command, in the menu or left out on purpose, and in the help', () => {
-  assert.deepEqual(COMMANDS.filter((c) => c.key && c.menu === false).map((c) => c.id), ['suggestion', 'down', 'up', 'first', 'last', 'commands', 'back']);
+  assert.deepEqual(COMMANDS.filter((c) => c.key && c.menu === false).map((c) => c.id), ['suggestion', 'down', 'up', 'first', 'last', 'before', 'commands', 'back']);
   assert.equal(new Set(COMMANDS.map((c) => c.id)).size, COMMANDS.length);
   const keys = COMMANDS.flatMap((c) => c.keys ?? []);
   assert.equal(new Set(keys).size, keys.length);
@@ -234,4 +234,27 @@ test('names in use for a field: best match first with its letters, all of them w
   assert.deepEqual(of('ko', ['kitchen', 'kick-off']), ['kick-off']);
   assert.deepEqual(of('mint'), []);
   assert.deepEqual(ranked(['@mira'], 'mi')[0].at, [1, 2]);
+});
+
+test('⏎ says pause on the active task, in the hint bar, the menu and the key list', () => {
+  const on = { item: { active: true }, active: task({ active: true }) };
+  assert.deepEqual(hintBar(ctx(on))[0], { key: '⏎', label: 'pause' });
+  assert.deepEqual(hintBar(ctx())[0], { key: '⏎', label: 'work on' });
+  assert.equal(hintBar(ctx(on)).filter((x) => x.label === 'pause').length, 1);
+  const row = (x) => commandsFor(ctx(x)).filter((r) => ['activate', 'pause'].includes(r.id)).map((r) => [r.name, r.key]);
+  assert.deepEqual(row(on), [['Pause', '⏎ .']]);
+  assert.deepEqual(row({ active: task({ active: true }) }), [['Work on this', '⏎'], ['Pause', '.']]);
+  assert.equal(found('.', on)[0], 'Pause');
+  assert.equal(found('enter', on)[0], 'Pause');
+  assert.equal(keyList('', ctx(on)).find((r) => r.key === '⏎').id, 'pause');
+});
+
+test('! is the key for priority, u is free, ← and → are in the key list', () => {
+  assert.equal(BY_KEY.get('!'), 'priority');
+  assert.equal(BY_KEY.get('u'), undefined);
+  assert.equal(find('priority high', ctx())[0].key, '! 1');
+  assert.deepEqual([BY_KEY.get('ArrowLeft'), BY_KEY.get('ArrowRight')], ['before', 'last']);
+  assert.match(list(), /^← back to the row you were on before the cursor jumped; again: the first row$/m);
+  assert.match(list(), /^→ the last row$/m);
+  assert.doesNotMatch(list(), /\bu\b/);
 });
