@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseFile as parse } from '../../core/file.js';
 import {
-  allView, facets, focusView, groupView, inboxView, letterKeys, matchNames, reviewView, reviewsDue, toItem,
+  allView, facets, focusView, groupView, inboxView, letterKeys, matchNames, movedId, reviewView, reviewsDue, toItem,
 } from '../../core/views.js';
 
 const parseFile = (path, text) => parse(path, text, { 'Areas/Home': 'home' });
@@ -313,4 +313,15 @@ test('items carry their mail link', () => {
   const [a, b] = parseFile('a.md', '- [ ] [Budget](message://%3Cabc@x%3E) #now\n- [ ] B #now').tasks;
   assert.equal(toItem(a, today).mail, 'message://%3Cabc@x%3E');
   assert.equal(toItem(b, today).mail, null);
+});
+
+test('a row that moved because lines came or went above it is found by its line; one that was changed keeps its id', () => {
+  const at = (line, raw) => ({ id: `a.md:${line}`, path: 'a.md', raw });
+  const before = [at(0, '- [ ] A'), at(1, '- [ ] B'), at(2, '- [ ] C')];
+  const after = [at(0, '- [ ] A'), at(2, '- [ ] B'), at(3, '- [ ] C')];
+  assert.equal(movedId('a.md:2', before, after), 'a.md:3');
+  assert.equal(movedId('a.md:0', before, after), 'a.md:0');
+  assert.equal(movedId('a.md:1', before, [at(1, '- [ ] B #now')]), 'a.md:1');
+  assert.equal(movedId('a.md:9', before, after), 'a.md:9');
+  assert.equal(movedId(null, before, after), null);
 });
