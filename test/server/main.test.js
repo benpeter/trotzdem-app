@@ -98,7 +98,7 @@ test('with GitHub on, its links are read with GitHub CLI\'s accounts and the pag
   const events = (await fetch(`${at}/api/events`)).body.getReader();
   const post = async (path, body) => (await fetch(at + path, { method: 'POST', headers: { 'x-tro': '1', 'content-type': 'application/json' }, body: JSON.stringify(body) })).json();
   const view = async () => (await fetch(`${at}/api/view`)).json();
-  while (!(await view()).sections.length) await new Promise((resolve) => { setTimeout(resolve, 20); });
+  while (!JSON.stringify(await view()).includes('Header')) await new Promise((resolve) => { setTimeout(resolve, 20); });
   const { github } = await post('/api/settings', { github: { enabled: true, cli: true } });
   assert.deepEqual([github.cli, github.tokens], [true, false]);
   const { github: after } = await post('/api/github/check', {});
