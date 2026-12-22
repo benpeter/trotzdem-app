@@ -1,6 +1,7 @@
 import { dayKeyLabels, dueProximity, relativeLabel, resolveDate } from '/core/dates.js';
 import { hotkeyFromEvent, hotkeyLabel } from '/core/hotkeys.js';
 import { foldersText, parseFolders } from '/core/rules.js';
+import { BY_KEY, GROUPS, GROUP_KEYS, GROUP_LABELS, REPEAT_KEYS, REVIEW_KEYS, command, find, helpHtml, hintOf } from '/commands.js';
 import { obsidianUrl, parseTaskUrl, slackLink, taskUrl } from '/core/links.js';
 import { setBody, setTitle, taskBody, taskTitle } from '/core/title.js';
 import { letterKeys, matchNames, movedId } from '/core/views.js';
@@ -22,6 +23,10 @@ const el = {
   help: $('.help'),
   settings: $('.settings'),
   options: $('.settings .options'),
+  commands: $('.commands'),
+  commandTask: $('.commands .task'),
+  commandInput: $('.commands input'),
+  commandList: $('.commands-list'),
 };
 
 const PRIORITY_KEYS = { 1: '0', 2: '1', 3: '2', 4: '4', 5: '5', 0: '3' };
@@ -31,9 +36,6 @@ const DATE_HINT = 'fri, 3, 2w, 24.12., 2027-01-05';
 const RETAIN_MS = 30_000;
 // Screens besides the focus list: the inbox and the TRO reviews.
 const SCREENS = { all: 'All tasks', inbox: 'Inbox', daily: 'Daily review', weekly: 'Weekly review', monthly: 'Monthly review' };
-const REVIEW_KEYS = { d: 'daily', w: 'weekly', m: 'monthly' };
-// The same period letters in every chord: d day, w week, m month, y year.
-const REPEAT_KEYS = { d: 'every day', b: 'every weekday', w: 'every week', m: 'every month', y: 'every year' };
 // Chords that work without a selected task.
 const FREE_CHORDS = ['review', 'filter', 'filterArea', 'group'];
 // Settings, kept in this surface: [key, label, default].
@@ -68,6 +70,9 @@ const state = {
   prompt: null,
   chord: null,
   help: false,
+  // The menu of commands (⌘K): { sel, list, focus: what had the keyboard }.
+  commands: null,
+  hotkeys: null,
   vaultName: 'vault',
   floaterTop3: localStorage.getItem('tro.floaterTop3') !== '0',
   facets: { areas: [], projects: [], tags: [] },
@@ -407,27 +412,20 @@ function hints() {
     );
   }
   if (p) return hintLine(k('⏎', 'save'), k('esc', 'cancel'));
-  const wait = k('w', targets().some((t) => t.news) ? 'keep waiting' : 'waiting');
+  const c2 = commandContext();
+  const h = (id) => k(command(id).key, hintOf(id, c2));
+  const change = [h('done'), h('cancel'), h('top3'), k('1 2 3', 'now, next, later'), ...['wait', 'priority', 'due', 'start', 'repeat', 'area', 'project', 'tags', 'person', 'pin'].map(h)];
   if (state.marked) {
-    return hintLine(
-      lead(`${targets().length} tasks`), k('x', 'done'), k('-', 'cancel'), k('t', 'top 3'), k('1 2 3', 'now, next, later'), wait,
-      k('u', 'priority'), k('d', 'due'), k('s', 'snooze'), k('⇧R', 'repeat'), k('a', 'area'), k('+', 'project'), k('#', 'tags'), k('@', 'person'),
-      k('p', 'pin'), k('⌘C', 'copy'), k('⇧↑ ⇧↓', 'more or fewer'), k('esc', 'just one'), k('⌘Z', 'undo'),
-    );
+    return hintLine(lead(`${targets().length} tasks`), ...change, h('copy'), k('⇧↑ ⇧↓', 'more or fewer'), k('esc', 'just one'), h('undo'), h('commands'));
   }
   // One keymap for every view: the home list, all tasks, the inbox and the reviews.
-  const pinned = selected()?.pinned;
-  const review = state.view.reviewsDue?.length ? '<span class="due">review</span>' : 'review';
   const back = state.query.trim() ? 'clear search' : state.filter ? 'clear filter' : state.group ? 'ungroup' : onScreen() ? 'home' : null;
-  const suggested = state.suggest?.id === selected()?.id && state.suggest?.items?.length;
   return hintLine(
-    ...(onScreen() ? [lead(SCREENS[state.screen])] : []), ...(inReview() ? [k('⌘⏎', 'review done'), k('j', 'keep')] : []),
-    ...(suggested ? [k('4–0', 'take a suggestion')] : []),
-    k('⏎', 'work on'), k('x', 'done'), k('-', 'cancel'), k('t', 'top 3'), k('1 2 3', 'now, next, later'), wait,
-    k('u', 'priority'), k('d', 'due'), k('s', 'snooze'), k('⇧R', 'repeat'), k('a', 'area'), k('+', 'project'), k('#', 'tags'), k('@', 'person'),
-    k('p', pinned ? 'unpin' : 'pin'), ...(pinned ? [k('⇧O ⇧P', 'move pin')] : []), k('e', 'edit'), ...(linkOf(selected()) ? [k('l', 'link')] : []), k('o', state.obsidian ? 'Obsidian' : 'note'),
-    k('⇧↑ ⇧↓', 'select several'), k('.', 'pause'), k('/', 'search'), ...(inAll() ? [] : [k('⌘/', 'all tasks')]), k('n', 'new'), k('i', inInbox() ? 'home' : 'inbox'), k('r', review),
-    k('⌘F', 'filter'), k('g', 'group'), ...(back ? [k('esc', back)] : []), k('⌘Z', 'undo'), k('⌘,', 'settings'), k('?', 'keys'),
+    ...(onScreen() ? [lead(SCREENS[state.screen])] : []), ...(inReview() ? [h('finish'), k('j', 'keep')] : []),
+    ...(c2.suggestions.length ? [h('suggestion')] : []), h('activate'), ...change,
+    ...(c2.item?.pinned ? [k('⇧O ⇧P', 'move pin')] : []), h('edit'), ...(c2.link ? [h('link')] : []), h('note'),
+    k('⇧↑ ⇧↓', 'select several'), h('pause'), h('find'), ...(inAll() ? [] : [h('all')]), h('new'), h('inbox'), h('review'),
+    h('filter'), h('group'), ...(back ? [k('esc', back)] : []), h('undo'), h('commands'), h('settings'), h('keys'),
   );
 }
 
@@ -457,6 +455,7 @@ function renderFull() {
   el.hints.innerHTML = hints();
   el.help.hidden = !state.help;
   renderSettings();
+  if (state.commands) renderCommands();
 }
 
 function renderFloater() {
@@ -480,10 +479,6 @@ window.addEventListener('resize', measure);
 measure();
 
 const filterLabel = (f) => (f.area ? `area ${f.area}` : f.project ? `+${f.project}` : f.tag.replace(/^#agenda\//, '@'));
-
-// g then one of these groups the view; the same key again, or esc, ungroups it.
-const GROUP_KEYS = { d: 'due', a: 'area', '+': 'project', '#': 'tag', '@': 'person' };
-const GROUP_LABELS = { due: 'due date', area: 'area', project: 'project', tag: 'tag', person: 'person' };
 
 // The native shell shows the active task in the menu bar.
 let lastStatus = null;
@@ -658,7 +653,7 @@ function copy(text, message) {
 // ⌘C in the Mac app (its Edit menu has the key): the selected task's text, unless a field or the
 // settings have the keyboard. True when it copied.
 function copyText() {
-  if (state.mode !== 'full' || state.prompt || state.settings || !selected()) return false;
+  if (state.mode !== 'full' || state.prompt || state.settings || state.commands || !selected()) return false;
   const items = targets();
   copy(items.map((t) => t.text).join('\n'), items.length > 1 ? `Copied ${items.length} texts` : 'Copied the text');
   return true;
@@ -1545,9 +1540,98 @@ function toggleFloaterTop3() {
   render();
 }
 
+// What each command does (web/commands.js has their keys and names), with the key that was pressed.
+const RUN = {
+  down: (e) => (e.shiftKey || e.key === 'J' ? extend(1) : move(1)),
+  up: (e) => (e.shiftKey || e.key === 'K' ? extend(-1) : move(-1)),
+  first: (e) => (e.shiftKey ? extend(-Infinity) : move(-Infinity)),
+  last: (e) => (e.shiftKey ? extend(Infinity) : move(Infinity)),
+  activate: () => (selected()?.active ? toast('Already working on it') : act(selected(), 'activate')),
+  pause: () => act(state.view.active, 'pause'),
+  pin: () => toggleAll('pin', (t) => t.pinned),
+  pinUp: () => movePin(selected(), 'pinUp'),
+  pinDown: () => movePin(selected(), 'pinDown'),
+  done: () => actOn(targets(), 'done'),
+  cancel: () => actOn(targets(), 'cancel'),
+  top3: () => toggleAll('top3', (t) => t.top3),
+  now: () => actOn(targets(), 'tier', 'now'),
+  next: () => actOn(targets(), 'tier', 'next'),
+  later: () => actOn(targets(), 'tier', 'later'),
+  suggestion: (e) => takeSuggestion(e.key),
+  due: () => chord('due'),
+  start: () => chord('start'),
+  priority: () => chord('priority'),
+  repeat: () => chord('repeat'),
+  review: () => chord('review'),
+  group: () => chord('group'),
+  area: () => chord('area'),
+  filter: () => chord('filter'),
+  project: () => openProjectPrompt(targets()),
+  tags: () => openTagsPrompt(targets()),
+  person: () => openTagsPrompt(targets(), { person: true }),
+  wait: waitOn,
+  edit: () => selected() && editTask(selected()),
+  new: () => openPrompt('capture', { label: 'New', placeholder: 'Task text; #now #a/home and dates work too' }),
+  find: openFind,
+  note: () => selected() && openNote(selected()),
+  link: () => (linkOf(selected()) ? openUrl(linkOf(selected())) : toast('No link in this task')),
+  copy: copyText,
+  copyLink: () => copyLink(targets()),
+  undo,
+  home: () => setScreen('focus'),
+  all: openAll,
+  finish: finishReview,
+  floaterTop3: toggleFloaterTop3,
+  inbox: () => setScreen(inInbox() ? 'focus' : 'inbox'),
+  settings: openSettings,
+  github: () => request('/api/github/check', {}).then(() => toast('Checked GitHub'), handleError),
+  commands: toggleCommands,
+  policy: () => openUrl('https://trotzdem.dev/privacy'),
+  licences: () => (native ? native.postMessage({ type: 'licences' }) : openUrl('https://github.com/benpeter/trotzdem-app#licence')),
+  keys: () => {
+    state.help = true;
+    render();
+  },
+  back: () => {
+    if (state.marked) {
+      state.marked = null;
+      render();
+    } else if (state.query.trim()) {
+      state.query = '';
+      load();
+    } else if (state.filter) {
+      setFilter(null);
+    } else if (state.group) {
+      setGroup(null);
+    } else if (onScreen()) {
+      setScreen('focus');
+    } else if (state.picked) {
+      state.picked = null;
+      render();
+    } else {
+      collapse();
+    }
+  },
+};
+
+// The command of a key, with ⌘ (⌃ for undo as well) in front; ⇧ counts there only for letters that have both.
+function commandOf(e) {
+  const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+  if (e.metaKey) return (e.shiftKey ? BY_KEY.get(`⇧⌘${key}`) : null) ?? BY_KEY.get(`⌘${key}`);
+  if (e.ctrlKey) return key === 'z' ? 'undo' : null;
+  return e.altKey ? null : BY_KEY.get(e.key);
+}
+
 document.addEventListener('keydown', async (e) => {
-  if (state.mode !== 'full' || e.target === el.input || !state.view) return;
-  if (e.metaKey && e.key === ',') {
+  if (!state.view) return;
+  const id = commandOf(e);
+  if (id === 'commands' && !state.settings?.recording) {
+    e.preventDefault();
+    toggleCommands();
+    return;
+  }
+  if (state.mode !== 'full' || e.target === el.input || state.commands) return;
+  if (id === 'settings') {
     e.preventDefault();
     openSettings();
     return;
@@ -1563,40 +1647,18 @@ document.addEventListener('keydown', async (e) => {
     settingsKey(e.key);
     return;
   }
-  if (e.metaKey && e.key.toLowerCase() === 'f') {
-    e.preventDefault();
-    chord('filter');
-    return;
-  }
   if (e.metaKey && e.key.toLowerCase() === 'n' && state.chord === 'area') {
     e.preventDefault();
     state.chord = null;
     newArea(targets());
     return;
   }
-  // ⌘C copies the task's text, ⇧⌘C a link to it.
-  if (e.metaKey && e.key.toLowerCase() === 'c' && selected()) {
+  if (e.metaKey || e.ctrlKey || e.altKey) {
+    if (!id || (['copy', 'copyLink'].includes(id) && !selected()) || (id === 'finish' && !inReview())) return;
     e.preventDefault();
-    if (e.shiftKey) await copyLink(targets());
-    else copyText();
+    await RUN[id](e);
     return;
   }
-  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
-    e.preventDefault();
-    await undo();
-    return;
-  }
-  if (e.metaKey && e.key === '/') {
-    e.preventDefault();
-    await openAll();
-    return;
-  }
-  if (e.metaKey && e.key === 'Enter' && inReview()) {
-    e.preventDefault();
-    await finishReview();
-    return;
-  }
-  if (e.metaKey || e.ctrlKey || e.altKey) return;
   // Shift on its own is the way to + # ⇧R, not a key: it must not end a chord or close the help.
   if (e.key === 'Shift' || e.key === 'CapsLock') return;
   if (state.help) {
@@ -1610,78 +1672,142 @@ document.addEventListener('keydown', async (e) => {
     await resolveChord(e.key);
     return;
   }
-  const item = selected();
-  const items = targets();
-  // Keys for one task say so while several are selected.
-  const one = (fn) => () => (state.marked ? toast('That is for one task · esc selects just one') : fn());
-  const keys = {
-    ArrowDown: () => (e.shiftKey ? extend(1) : move(1)),
-    j: () => move(1),
-    J: () => extend(1),
-    ArrowUp: () => (e.shiftKey ? extend(-1) : move(-1)),
-    k: () => move(-1),
-    K: () => extend(-1),
-    Home: () => (e.shiftKey ? extend(-Infinity) : move(-Infinity)),
-    End: () => (e.shiftKey ? extend(Infinity) : move(Infinity)),
-    Enter: one(() => (item?.active ? toast('Already working on it') : act(item, 'activate'))),
-    '.': () => act(state.view.active, 'pause'),
-    p: () => toggleAll('pin', (t) => t.pinned),
-    O: one(() => movePin(item, 'pinUp')),
-    P: one(() => movePin(item, 'pinDown')),
-    x: () => actOn(items, 'done'),
-    '-': () => actOn(items, 'cancel'),
-    t: () => toggleAll('top3', (t) => t.top3),
-    1: () => actOn(items, 'tier', 'now'),
-    2: () => actOn(items, 'tier', 'next'),
-    3: () => actOn(items, 'tier', 'later'),
-    ...Object.fromEntries(['4', '5', '6', '7', '8', '9', '0'].map((d) => [d, one(() => takeSuggestion(d))])),
-    d: () => chord('due'),
-    s: () => chord('start'),
-    u: () => chord('priority'),
-    R: () => chord('repeat'),
-    r: () => chord('review'),
-    '+': () => openProjectPrompt(items),
-    '#': () => openTagsPrompt(items),
-    '@': () => openTagsPrompt(items, { person: true }),
-    g: () => chord('group'),
-    a: () => chord('area'),
-    w: waitOn,
-    e: one(() => item && editTask(item)),
-    n: () => openPrompt('capture', { label: 'New', placeholder: 'Task text; #now #a/home and dates work too' }),
-    '/': () => openFind(),
-    o: one(() => item && openNote(item)),
-    l: one(() => (linkOf(item) ? openUrl(linkOf(item)) : toast('No link in this task'))),
-    F: () => toggleFloaterTop3(),
-    i: () => setScreen(inInbox() ? 'focus' : 'inbox'),
-    '?': () => {
-      state.help = true;
-      render();
-    },
-    Escape: () => {
-      if (state.marked) {
-        state.marked = null;
-        render();
-      } else if (state.query.trim()) {
-        state.query = '';
-        load();
-      } else if (state.filter) {
-        setFilter(null);
-      } else if (state.group) {
-        setGroup(null);
-      } else if (onScreen()) {
-        setScreen('focus');
-      } else if (state.picked) {
-        state.picked = null;
-        render();
-      } else {
-        collapse();
-      }
-    },
-  };
-  const fn = keys[e.key];
-  if (!fn) return;
+  if (!id) return;
   e.preventDefault();
-  await fn();
+  // Keys for one task say so while several are selected.
+  if (command(id).one && state.marked) toast('That is for one task · esc selects just one');
+  else await RUN[id](e);
+});
+
+// The menu of all commands (⌘K). It lies over the window and changes nothing under it until one runs.
+const RECENT = 5;
+const recentCommands = () => JSON.parse(localStorage.getItem('tro.recent') ?? '[]');
+
+function commandContext() {
+  const items = targets();
+  const suggested = state.suggest?.id === selected()?.id ? state.suggest?.items ?? [] : [];
+  return {
+    items, item: selected(), marked: Boolean(state.marked), screen: state.screen, filter: state.filter, group: state.group, active: state.view.active,
+    link: linkOf(selected()), undo: state.view.undo, github: state.view.github, slack: state.slack, obsidian: state.obsidian, native: Boolean(native),
+    floaterTop3: state.floaterTop3, today: state.view.today, areas: areaKeys(), suggestions: state.marked ? [] : suggested, hotkeys: state.hotkeys, reviewsDue: state.view.reviewsDue ?? [],
+  };
+}
+
+function toggleCommands() {
+  if (state.commands) {
+    closeCommands();
+    return;
+  }
+  // In the floater the app makes room first, then opens it (tro.commands).
+  if (state.mode !== 'full') {
+    if (native) {
+      native.postMessage({ type: 'command', name: 'commands' });
+      return;
+    }
+    setMode('full');
+  }
+  if (!state.view || state.settings?.recording) return;
+  state.commands = { sel: 0, list: [], focus: document.activeElement };
+  native?.postMessage({ type: 'hotkeys' });
+  loadFacets();
+  el.commandInput.value = '';
+  el.commands.hidden = false;
+  renderCommands();
+  el.commandInput.focus();
+}
+
+function closeCommands() {
+  const { focus } = state.commands;
+  state.commands = null;
+  el.commands.hidden = true;
+  el.commandInput.blur();
+  if (focus === el.input && state.prompt) focus.focus();
+}
+
+const lit = (name, at) => [...name].map((ch, i) => (at.includes(i) ? `<b>${esc(ch)}</b>` : esc(ch))).join('').replaceAll('</b><b>', '');
+
+function renderCommands() {
+  const c = commandContext();
+  const m = state.commands;
+  const before = m.list[m.sel]?.id;
+  m.list = find(el.commandInput.value, c, recentCommands());
+  m.sel = Math.max(0, m.list.findIndex((r) => r.id === before));
+  el.commandTask.textContent = c.items.length > 1 ? `${c.items.length} tasks` : c.item?.text ?? 'No task selected';
+  let group = null;
+  let html = '';
+  const grouped = !el.commandInput.value.trim();
+  m.list.forEach((r, i) => {
+    if (grouped && r.group !== group) {
+      html += `${group ? '</div>' : ''}<div role="group" aria-label="${GROUPS[r.group]}"><div class="label" aria-hidden="true">${GROUPS[r.group]}</div>`;
+      group = r.group;
+    }
+    html += `<div role="option" id="command-${i}" data-n="${i}" aria-selected="${i === m.sel}"${i === m.sel ? ' class="sel"' : ''}><span class="name">${lit(r.name, r.at)}</span>${r.key ? `<kbd>${esc(r.key)}</kbd>` : ''}</div>`;
+  });
+  el.commandList.innerHTML = html ? html + (group ? '</div>' : '') : '<div class="none">No command matches</div>';
+  showCommand();
+}
+
+function showCommand() {
+  const { sel, list } = state.commands;
+  for (const x of el.commandList.querySelectorAll('[role=option]')) {
+    const on = Number(x.dataset.n) === sel;
+    x.classList.toggle('sel', on);
+    x.setAttribute('aria-selected', on);
+    if (on) x.scrollIntoView({ block: 'nearest' });
+  }
+  if (sel === 0) el.commandList.scrollTop = 0;
+  if (list.length) el.commandInput.setAttribute('aria-activedescendant', `command-${sel}`);
+  else el.commandInput.removeAttribute('aria-activedescendant');
+}
+
+async function runCommand(r) {
+  if (!r) return;
+  closeCommands();
+  localStorage.setItem('tro.recent', JSON.stringify([r.id, ...recentCommands().filter((id) => id !== r.id)].slice(0, RECENT)));
+  // What it lay over ends, as with esc.
+  if (state.settings) stopRecording();
+  state.settings = null;
+  state.help = false;
+  state.chord = null;
+  if (state.prompt) closePrompt();
+  else render();
+  if (r.of === 'suggestion') await takeSuggestion(r.press);
+  else if (r.of) {
+    state.chord = r.of;
+    await resolveChord(r.press);
+  } else if (command(r.id).native) native.postMessage({ type: 'command', name: r.id });
+  else await RUN[r.id]({ key: '' });
+}
+
+el.commandInput.addEventListener('input', () => {
+  state.commands.list = [];
+  renderCommands();
+});
+el.commandInput.addEventListener('keydown', async (e) => {
+  const m = state.commands;
+  if (!m || e.isComposing) return;
+  // Nothing typed here reaches the list; ⌘K itself goes on to the page's own handler, which closes the menu.
+  if (commandOf(e) !== 'commands') e.stopPropagation();
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    closeCommands();
+  } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault();
+    if (m.list.length) m.sel = (m.sel + (e.key === 'ArrowDown' ? 1 : m.list.length - 1)) % m.list.length;
+    showCommand();
+  } else if (e.key === 'Enter') {
+    e.preventDefault();
+    await runCommand(m.list[m.sel]);
+  } else if (e.key === 'Tab') e.preventDefault();
+});
+// The field keeps the keyboard; a click beside the card closes it.
+el.commands.addEventListener('mousedown', (e) => {
+  if (e.target !== el.commandInput) e.preventDefault();
+});
+el.commands.addEventListener('click', async (e) => {
+  const option = e.target.closest('[data-n]');
+  if (option) await runCommand(state.commands.list[Number(option.dataset.n)]);
+  else if (e.target === el.commands) closeCommands();
 });
 
 // Mouse: click selects, double-click works on it
@@ -1750,6 +1876,7 @@ function setMode(mode) {
     state.help = false;
     stopRecording();
     state.settings = null;
+    if (state.commands) closeCommands();
     if (state.prompt) closePrompt();
     if (state.mode === 'full') state.collapsedAt = Date.now();
   } else if (state.mode === 'floater' && Date.now() - state.collapsedAt > RETAIN_MS) {
@@ -1781,8 +1908,8 @@ function captureFrom(text) {
 
 // The Mac app's shortcuts, sent when the settings open and after a change: { name: { spec, default, taken } }.
 function showHotkeys(hotkeys) {
-  if (!state.settings) return;
-  state.settings.hotkeys = hotkeys;
+  state.hotkeys = hotkeys;
+  if (state.settings) state.settings.hotkeys = hotkeys;
   render();
 }
 
@@ -1803,7 +1930,7 @@ const showTextSize = (percent) => toast(`Text ${percent}%`);
 
 window.tro = {
   setMode, capture: captureFrom, settings: openSettings, open: openLink, copy: copyText, hotkeys: showHotkeys,
-  collapseDelay: showCollapseDelay, vault: showVault, textSize: showTextSize, githubAdded,
+  collapseDelay: showCollapseDelay, vault: showVault, textSize: showTextSize, githubAdded, commands: toggleCommands,
 };
 
 const events = new EventSource('/api/events');
@@ -1817,7 +1944,7 @@ request('/api/health').then((h) => {
   state.vaultName = h.vaultName;
   state.slack = h.slack;
   state.obsidian = h.obsidian;
-  document.documentElement.toggleAttribute('data-slack', h.slack);
+  el.help.querySelector('dl').innerHTML = helpHtml(h.slack);
   render();
 }, () => {});
 render();

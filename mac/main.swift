@@ -267,7 +267,7 @@ final class Panel: NSPanel {
             "x": #selector(NSText.cut(_:)), "c": #selector(Controller.copyCommand(_:)),
             "v": #selector(NSText.paste(_:)), "a": #selector(NSText.selectAll(_:)),
             "m": #selector(Controller.shrink(_:)), "w": #selector(Controller.shrink(_:)),
-            "h": #selector(NSApplication.hide(_:)),
+            "h": #selector(NSApplication.hide(_:)), "k": #selector(Controller.openCommands),
         ]
         switch key {
         case "q": NSApp.terminate(nil)
@@ -504,6 +504,8 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScr
         main.addItem(editItem)
         let viewItem = NSMenuItem()
         let view = NSMenu(title: "View")
+        view.addItem(withTitle: "Commands…", action: #selector(openCommands), keyEquivalent: "k")
+        view.addItem(.separator())
         for (title, change, key) in [("Larger Text", TextSize.Change.larger, "+"), ("Smaller Text", .smaller, "-"), ("Normal Text Size", .normal, "0")] {
             view.addItem(withTitle: title, action: #selector(textSizeCommand(_:)), keyEquivalent: key).representedObject = change.rawValue
         }
@@ -681,6 +683,30 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScr
     @objc func openSettings() {
         expand()
         js("tro.settings()")
+    }
+
+    // ⌘K: opens the page's menu of commands, or closes it.
+    @objc func openCommands() {
+        expand()
+        js("tro.commands()")
+    }
+
+    // What the page's menu of commands leaves to the app (web/commands.js, native).
+    func command(_ name: String) {
+        switch name {
+        case "commands": openCommands()
+        case "larger": changeTextSize(.larger)
+        case "smaller": changeTextSize(.smaller)
+        case "normal": changeTextSize(.normal)
+        case "privacy": togglePrivacy()
+        case "folder": chooseVault()
+        case "reload": loadPage()
+        case "quit": NSApp.terminate(nil)
+        case "minimize": shrink(nil)
+        case "hide": NSApp.hide(nil)
+        case "fill", "center", "left", "right", "top", "bottom", "return": place(name)
+        default: break
+        }
     }
 
     // ⌘C (from the panel, or Edit > Copy) never reaches the page as a key: the page copies the
@@ -1226,6 +1252,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScr
         case "vault":
             if let name = vault?.lastPathComponent, let json = quoted(name) { js("tro.vault(\(json))") }
         case "chooseVault": chooseVault()
+        case "command": command(body["name"] as? String ?? "")
         case "licences": openLicences()
         case "collapseDelay": js("tro.collapseDelay(\(collapseDelay))")
         case "setCollapseDelay":

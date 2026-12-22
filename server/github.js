@@ -344,6 +344,7 @@ export function createGithub({ api = GITHUB, tasks, repos, settings, save, state
   const account = (id) => settings().accounts.find((a) => a.id === id);
 
   return {
+    on,
     check: (options) => (on() ? check(options) : Promise.resolve()),
     noticed,
     // On, with links in the tasks and nobody to ask as.

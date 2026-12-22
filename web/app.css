@@ -313,6 +313,23 @@ html[data-mode="full"] #floater, html[data-mode="floater"] #full { display: none
 .help dl { display: grid; grid-template-columns: auto 1fr; gap: 3px 16px; margin: 0; font-size: 12.5px; }
 .help dt { font-weight: 600; text-align: right; white-space: nowrap; }
 .help dd { margin: 0; color: var(--muted); }
+.help dt.group { margin-top: 6px; color: var(--muted); font-size: 10.5px; letter-spacing: 0.05em; text-transform: uppercase; }
+
+/* The menu of commands (⌘K). */
+.commands { position: fixed; z-index: 5; inset: 0; display: flex; justify-content: center; align-items: flex-start; padding: 32px 12px 12px; box-sizing: border-box; background: rgba(20, 18, 14, 0.2); border-radius: var(--radius); }
+.commands[hidden] { display: none; }
+.commands-card { display: flex; flex-direction: column; box-sizing: border-box; width: min(520px, 100%); max-height: 100%; padding: 10px 8px 8px; border-radius: 12px; background: var(--surface); box-shadow: 0 10px 40px rgba(0, 0, 0, 0.25); }
+.commands .task { flex: none; padding: 0 8px 6px; overflow: hidden; color: var(--accent); font-size: 12px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.commands input { flex: none; box-sizing: border-box; width: 100%; padding: 7px 8px; border: 0; border-radius: 8px; outline: 0; background: var(--sel); color: var(--fg); font: inherit; user-select: text; }
+.commands input::placeholder { color: var(--muted); }
+.commands-list { flex: 1; min-height: 0; margin-top: 6px; overflow: auto; }
+.commands .label { padding: 8px 8px 3px; }
+.commands [role=option] { display: flex; align-items: baseline; gap: 12px; padding: 5px 8px; border-radius: 6px; font-size: 13px; }
+.commands [role=option].sel { background: var(--sel); box-shadow: inset 2px 0 0 var(--accent); }
+.commands .name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.commands .name b { color: var(--accent); font-weight: 700; }
+.commands kbd { flex: none; color: var(--muted); font: inherit; font-size: 12px; }
+.commands .none { padding: 10px 8px; color: var(--muted); }
 
 .settings .option { display: flex; gap: 10px; align-items: baseline; padding: 6px 8px; border-radius: 6px; font-size: 13px; }
 .settings .option.sel { background: var(--sel); }
@@ -328,7 +345,6 @@ html[data-mode="full"] #floater, html[data-mode="floater"] #full { display: none
 .meta a.mail svg { width: 12px; height: 9px; fill: none; stroke: currentColor; stroke-width: 1.1; }
 .meta a.slack svg { width: 12px; height: 10px; fill: none; stroke: currentColor; stroke-width: 1.1; stroke-linejoin: round; }
 .settings .about a { color: var(--link); }
-html[data-slack] .store-only, html:not([data-slack]) .slack-only { display: none; }
 .settings .name { min-width: 7em; }
 .settings .name.wide { min-width: 13.5em; }
 .settings .value { font-variant-numeric: tabular-nums; }
