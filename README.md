@@ -301,8 +301,11 @@ back when something happens to them. It is off until you turn on "Show the state
 in the settings (`⌘,`).
 
 GitHub's own symbols then stand in front of each link: open, draft, merged or closed, and for an open pull
-request whether its checks passed, failed or run, whether it is approved or changes are requested, and whether
-it has conflicts. The tooltip says it in words, with a missing review too. Links to `github.com` count, and
+request whether checks failed or run, whether it is approved or changes are requested, and whether it has
+conflicts. A green check means one thing: the pull request has the approvals its branch asks for (at least one),
+also when you may merge without them. Passed checks are in the tooltip, which says it all in words, like
+"Open, checks passed, 1 of 2 approvals". Where GitHub doesn't say how many approvals a branch asks for and gives no
+decision of its own, there is no green check. Links to `github.com` count, and
 `acme/web-shop#12`, `web-shop#12` and `web-shop PR 12` where these are links (see [Links to GitHub](#links-to-github)).
 The floater shows only the state itself.
 
@@ -342,7 +345,7 @@ you have; for each repository it finds the one that can read it:
 
 | token | rights | reads |
 |---|---|---|
-| fine-grained | read-only for Pull requests, Issues and Commit statuses | the repositories of one owner, and public ones; GitHub may leave out the checks |
+| fine-grained | read-only for Pull requests, Issues and Commit statuses | the repositories of one owner, and public ones; GitHub may leave out the checks, and how many approvals a branch asks for |
 | classic | `repo` | all your repositories, in every organisation that allows such tokens; it could also write |
 
 The settings open GitHub's page for either, filled in. An organisation with single sign-on has to approve a classic

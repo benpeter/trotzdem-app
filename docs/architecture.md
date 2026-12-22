@@ -91,7 +91,9 @@ task are in `github.json` next to the settings file. A task is back by its line 
 it ends that, and undo brings it back; so does something new. `keep` (`w`) moves the time from which news counts to
 what the user saw. `asleep` in that file says since when a waiting task has a start date to come: until then only what
 happened later, by GitHub's times, brings it back. Conflicts have no time there; those found at the first look are old.
-Without an account GitHub CLI is asked for the names of its accounts, to offer them, never for a token. An error keeps the last state and makes only that account
+Without an account GitHub CLI is asked for the names of its accounts, to offer them, never for a token. Whether a pull request is approved is worked out in `core/github.js`
+from GitHub's decision, the number of approvals the branch asks for (its protection and rulesets) and the current
+reviews of people who can write; never from what the user may do. An error keeps the last state and makes only that account
 wait. Finished pull requests are asked for once an hour. The rounds go by the clock, so sleep adds none.
 
 Pasted tokens are in the keychain, through `tro-keychain` (`mac/keychain.swift`): the page asks the app
