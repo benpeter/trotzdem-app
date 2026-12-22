@@ -116,9 +116,11 @@ test('capture appends to the inbox and can start the new task right away', async
 
 test('undo reverts the last change, including multi-file ones', async () => {
   const { act, call, file } = await setup({ 'a.md': '- [ ] A #now #doing', 'b.md': '- [ ] B #now' });
-  await act('B', 'activate');
+  assert.equal((await call('GET', '/api/view')).body.undo, false);
+  assert.equal((await act('B', 'activate')).body.undo, true);
   const r = await call('POST', '/api/undo');
   assert.equal(r.body.active.text, 'A');
+  assert.equal(r.body.undo, false);
   assert.equal(await file('a.md'), '- [ ] A #now #doing');
   assert.equal(await file('b.md'), '- [ ] B #now');
   assert.equal((await call('POST', '/api/undo')).status, 409);
