@@ -20,6 +20,7 @@ async function setup(files, opts = {}) {
   let n = 0;
   const api = createApi({ vault, today: () => today, inbox: 'Inbox.md', newId: () => `tro-id${++n}`, ...opts });
   const call = (method, path, body, query = {}) => api.handle({ method, path, query, body });
+  call.on = { root, vault };
   const file = (p) => readFile(join(root, p), 'utf8');
   const find = (text) => vault.tasks().find((t) => t.description.startsWith(text));
   const act = (text, action, value, extra = {}) => {
@@ -594,4 +595,66 @@ test('the store edition offers its models only, and takes nothing from Slack', a
   assert.equal(r.body.slack, false);
   assert.equal((await call('POST', '/api/settings', { suggest: { model: 'ollama' } })).status, 400);
   assert.equal((await call('POST', '/api/capture/slack', { permalink: 'https://sample-team.slack.com/archives/C1/p1', messages: ['Ana: hi 01:00.'] })).status, 404);
+});
+
+test('delete takes the line out of the note with where you stopped; undo puts both back in their place', async () => {
+  const note = '# Home\n- [ ] A #now\n- [ ] B #now #doing ^b1\n\t- ⏸️ page 4\n- [ ] C #now\nText';
+  const { call, act, file } = await setup({ 'a.md': note, '_org/tro-pins.md': '- [[a#^b1]]\n' });
+  const pins = await file('_org/tro-pins.md');
+  const r = await act('B', 'delete');
+  assert.equal(r.status, 200);
+  assert.equal(r.body.touched, null);
+  assert.equal(r.body.active, null);
+  assert.equal(await file('a.md'), '# Home\n- [ ] A #now\n- [ ] C #now\nText');
+  const u = await call('POST', '/api/undo');
+  assert.equal(await file('a.md'), note);
+  assert.equal(await file('_org/tro-pins.md'), pins);
+  assert.deepEqual(u.body.touched.map((t) => t.text), ['B']);
+});
+
+test('delete keeps what else is under the task, one level up, and says how much that is', async () => {
+  const note = '- [ ] A #now\n\t- ⏸️ page 4\n\t- [ ] sub #now\n\t\t- detail\n\n\tmore on it\n- [ ] B #now';
+  const { call, act, file, find } = await setup({ 'a.md': note });
+  assert.equal((await call('GET', '/api/view')).body.sections.flatMap((s) => s.tasks).find((t) => t.text === 'A').under, 3);
+  assert.equal(find('B').under, 0);
+  const r = await act('A', 'delete');
+  assert.equal(r.body.touched, null);
+  assert.equal(await file('a.md'), '- [ ] sub #now\n\t- detail\n\nmore on it\n- [ ] B #now');
+  await call('POST', '/api/undo');
+  assert.equal(await file('a.md'), note);
+});
+
+test('delete of a repeating task leaves no next one', async () => {
+  const { act, file } = await setup({ 'a.md': '- [ ] A #now 🔁 every week 📅 2026-12-15\n- [ ] B #now' });
+  await act('A', 'delete');
+  assert.equal(await file('a.md'), '- [ ] B #now');
+});
+
+test('delete of several tasks, a parent and its subtask among them: one undo, or none when one changed', async () => {
+  const note = '- [ ] A #now\n  - [ ] B #now\n  - note\n- [ ] C #now\n- [ ] C #now\n- [ ] D #now';
+  const { call, file, find } = await setup({ 'a.md': note });
+  const at = (id, raw) => ({ id: `a.md:${id}`, raw });
+  const items = [at(0, '- [ ] A #now'), at(1, '  - [ ] B #now'), at(3, '- [ ] C #now'), at(4, '- [ ] C #now')];
+  assert.equal((await call('POST', '/api/act', { items, action: 'delete' })).status, 200);
+  assert.equal(await file('a.md'), '- note\n- [ ] D #now');
+  await call('POST', '/api/undo');
+  assert.equal(await file('a.md'), note);
+  const stale = await call('POST', '/api/act', { items: [{ id: find('D').id, raw: find('D').raw }, at(0, '- [ ] A, but older')], action: 'delete' });
+  assert.equal(stale.status, 409);
+  assert.equal(await file('a.md'), note);
+});
+
+test('undo of a delete finds the place again when the note changed above it, and keeps the end of the file', async () => {
+  const { call, act, file } = await setup({ 'a.md': '- [ ] A #now\r\n- [ ] B #now\r\n- [ ] C #now' });
+  await act('C', 'delete');
+  assert.equal(await file('a.md'), '- [ ] A #now\r\n- [ ] B #now\r\n');
+  await call('POST', '/api/undo');
+  assert.equal(await file('a.md'), '- [ ] A #now\r\n- [ ] B #now\r\n- [ ] C #now');
+  await act('B', 'delete');
+  // Another change in the same note, not one of undo's.
+  const { root, vault } = call.on;
+  await writeFile(join(root, 'a.md'), 'New\r\nlines\r\n- [ ] A #now\r\n- [ ] C #now');
+  await vault.refresh('a.md');
+  await call('POST', '/api/undo');
+  assert.equal(await file('a.md'), 'New\r\nlines\r\n- [ ] A #now\r\n- [ ] B #now\r\n- [ ] C #now');
 });
