@@ -282,21 +282,19 @@ The Mac app's `tro-reminders` helper talks to Reminders. macOS ties the permissi
 signature; an ad-hoc build is a new app to it, so after a rebuild it asks again. Build with
 `SIGN="Apple Development: …"` to keep the permission across builds.
 
-## Shortcuts, Siri and Spotlight
+## Shortcuts and Spotlight
 
-Trotzdem brings three actions, in Shortcuts, in Spotlight and for Siri, without you building a shortcut
-first:
+Trotzdem brings three actions, in Shortcuts and in Spotlight, without you building a shortcut first:
 
-| action | say to Siri, for example | what it does |
-|---|---|---|
-| Add a Task | "Add a task in Trotzdem" | asks for the text and puts the task in the inbox |
-| What Am I On? | "What am I on in Trotzdem" | says the task you're working on |
-| Done | "Done in Trotzdem" | finishes that task, as `x` does, and says which it was; `⌘Z` in Trotzdem undoes it |
+| action | what it does |
+|---|---|
+| Add a Task | asks for the text and puts the task in the inbox |
+| What Am I On? | says the task you're working on |
+| Finish the Current Task | finishes that task, as `x` does, and says which it was; `⌘Z` in Trotzdem undoes it |
 
-They work in English and German ("Neue Aufgabe in Trotzdem", "Woran bin ich in Trotzdem", "Erledigt in
-Trotzdem"). No window opens; if Trotzdem isn't running, macOS starts it in the background. Without a
-current task the last two say so and change nothing. What Am I On? and Done need the Mac unlocked. Each
-returns the task's text, so a shortcut of your own can go on with it.
+They are there in English and German. No window opens; if Trotzdem isn't running, macOS starts it in the
+background. Without a current task the last two say so and change nothing, and both need the Mac unlocked.
+Each returns the task's text, so a shortcut of your own can go on with it.
 
 ## Reviews
 
