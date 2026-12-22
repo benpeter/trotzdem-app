@@ -116,7 +116,7 @@ and `?` for every key (both below). After a key that asks for a second one, it s
 | `@` | a person: the tags with `#agenda/` typed, so the names in use complete |
 | `w` then `1`–`9` `m` `e`, or any other key | waiting for on or off, then [until when](#waiting-for), if you like; on a task that is back from waiting: keep waiting |
 | `e` | edit the title: the text without tags, dates and link targets. `tab` switches to the whole line and back; links keep their target, tags stay where they are |
-| `n` | new task in the inbox; `⌘⏎` adds it and starts it |
+| `n` | new task in the inbox, [typed in one go](#a-task-in-one-go) if you like: `Buy bread fri @mira +kitchen`; `⌘⏎` adds it and starts it |
 | `o` | open the note the task is in: in Obsidian if the folder is a vault of it (at the task's line with its Advanced URI plugin), else in the app your Mac opens Markdown files with |
 | `/` | search the list you see (below) |
 | `⌘/` | All tasks, with the search field (below) |
@@ -179,6 +179,26 @@ has been closed for more than 30 seconds. The floater always shows everything.
 later, none), area (`a`), project (`+`), tag (`#`) or person (`@`). Tasks keep the view's order
 inside a group, waiting-for tasks at the bottom; one with two tags or people is listed under each.
 The grouping works with a filter and a search, stays on across views and goes like the filter.
+
+## A task in one go
+
+In a new task (`n`) you can type what the keys `d`, `@`, `+`, `#` and `u` would set. Under the field stands what was understood:
+
+| You type | It becomes |
+|---|---|
+| `Buy bread fri` | due Friday. As the last words: a weekday, `tomorrow`, `2w`, `24.12.`, `2027-01-05`, also German (`freitag`, `morgen`), with or without "by", "on" or "bis" |
+| `Send the numbers @mira`, `Ask @mira about the venue` | the person, if one of your tasks has them already. Inside a sentence the name stays: "Ask Mira about the venue" |
+| `Order tiles +kitchen` | the project, if it is in use |
+| `#a/home`, `#now`, `#errand` | tags, as your notes write them |
+| `!1` to `!5` | priority, highest to lowest |
+
+While you type `@`, `+` or `#`, a list shows the ones in use: `tab` takes the first, `↑` `↓` choose another, `tab` or `⏎` takes that
+one, `esc` closes the list. `⇧tab` turns the last thing understood back into plain text, and once more the one before. A person
+or project nobody has yet stays text until you press `⌘N`.
+
+What could be meant as text is only offered: a number ("Buch 3"), "next week", or a day inside a sentence ("Slides for
+today"). `tab` makes it the due date. Text that comes from elsewhere (the clipboard, a mail, a web page, Shortcuts) stays as
+it is; only what you add to it is read. The list also comes in the fields of `@`, `#`, `+`, `⌘F` and `e`.
 
 ## Waiting for
 

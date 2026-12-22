@@ -86,6 +86,9 @@ models stay on the Mac.
 and what the key list says. The key handler, the hint bar, the key list (`?`) and the menu of `⌘K` read it; the last two are one card in the page; `RUN` in `web/app.js` does
 the work, and `Controller.command` in `mac/main.swift` what only the app can. A test fails when a key has no entry.
 
+`core/quick.js` reads a new task typed in one go: what is sure, what is only offered, and what stays text. The page shows it
+and sends the text and the rest apart (`set`), so the gateway writes the line with the same functions the keys use.
+
 `server/github.js` asks GitHub about the references in open tasks (`core/mentions.js` finds them; a short mention of one the task names in full is only a link), once the settings
 turn it on: one GraphQL query per account and round. Which account read a repository is remembered; the others are
 asked when it can't any more. A round GitHub gives up on is asked in halves. `core/news.js` compares each answer with
