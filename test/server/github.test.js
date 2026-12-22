@@ -36,11 +36,12 @@ async function setup(t, note, { nodes, tokens, on = true, add = Object.keys(toke
   const clock = { now: Date.parse('2026-12-15T09:00:00Z') };
   fake.now = () => clock.now - behind;
   const said = [];
+  let s = null;
   const github = createGithub({
     api: fake.api, tasks: () => vault.tasks(), settings: () => settings.get().github, save: (patch) => settings.set({ github: patch }),
     state: await openState(join(root, '.github.json')), keychain, cli, now: () => clock.now, log: (x) => said.push(x),
   });
-  const api = createApi({ vault, settings, github, today: () => '2026-12-15', inbox: 'Inbox.md', pinsFile: 'pins.md' });
+  const api = createApi({ vault, settings, github, today: () => s?.today ?? '2026-12-15', inbox: 'Inbox.md', pinsFile: 'pins.md' });
   const call = async (method, path, body = null, query = {}) => {
     const r = await api.handle({ method, path, query, body });
     return r;
@@ -54,7 +55,8 @@ async function setup(t, note, { nodes, tokens, on = true, add = Object.keys(toke
   }
   const view = async () => (await call('GET', '/api/view')).body;
   const all = async () => { const v = await view(); return [v.active, ...v.sections.flatMap((s) => s.tasks)].filter(Boolean); };
-  const s = {
+  vault.on('change', () => github.noticed());
+  s = {
     ...fake, dir: root, vault, settings, github, call, post, clock, said, keychain, view, fake,
     find: async (text) => (await all()).find((x) => x.text.startsWith(text)),
     sections: async () => Object.fromEntries((await view()).sections.map((x) => [x.id, x.tasks.map((y) => y.text.split(' ')[0])])),
@@ -333,7 +335,8 @@ test('the accounts of GitHub CLI: all of them, tokens read when needed, only whe
     add: [], cli, nodes: { 'acme/web#1': pr(), 'leo/app#2': pr() }, tokens: { [PRIYA]: reads('acme/web'), [OSKAR]: { login: 'oskar', repos: ['leo/app'] } },
   });
   await s.later(5);
-  assert.deepEqual([calls, s.requests], [[], []]);
+  // Without an account their names are asked for, to offer them; no token.
+  assert.deepEqual([[...new Set(calls)], s.requests], [['logins'], []]);
   assert.equal((await s.post('/api/settings', { github: { cli: true } })).body.github.cli, true);
   await s.github.idle();
   assert.deepEqual((await s.accounts()).map((a) => [a.id, a.login, a.source, a.state]), [['gh:priya', 'priya', 'cli', 'works'], ['gh:oskar', 'oskar', 'cli', 'works']]);
@@ -493,4 +496,74 @@ test('a round too big for GitHub is asked in halves; when it answers nothing at 
   await s.later(5);
   assert.deepEqual(s.requests.map((r) => r.asked.length), [30, 15, 8]);
   assert.equal((await s.github.info()).accounts[0].state, 'unreachable');
+});
+
+const approvedBy = (login, at) => ({ reviewDecision: 'APPROVED', latestOpinionatedReviews: { nodes: [{ id: login, state: 'APPROVED', submittedAt: at, url: `https://github.com/x#${login}`, author: { login } }] } });
+const later = (text, n, start = '2027-01-04') => `- [ ] ${text} ${link(`acme/web#${n}`)} #wf 🛫 ${start}\n`;
+
+test('snoozed: what was true before does not bring a task back early, not after a restart either; on its start date it does', async (t) => {
+  const s = await setup(t, later('Header', 1) + later('Footer', 2), { nodes: { 'acme/web#1': pr({ ...approvedBy('leo', minute(-60)), mergeable: 'CONFLICTING' }), 'acme/web#2': merged() }, tokens: one().tokens });
+  await s.settings.set({ github: { back: { conflicts: true } } });
+  await s.later(5);
+  assert.deepEqual([(await s.find('Header')) ?? null, (await s.find('Footer')) ?? null], [null, null]);
+  const next = await setup(t, null, { dir: s.dir, gh: s.fake, keychain: s.keychain, tokens: s.tokens });
+  next.clock.now = s.clock.now;
+  await next.later(5);
+  assert.equal((await next.find('Header')) ?? null, null);
+  next.clock.now = Date.parse('2027-01-04T09:00:00Z');
+  next.today = '2027-01-04';
+  assert.deepEqual([(await next.find('Header')).back, (await next.find('Footer')).back], ['approved', 'merged']);
+});
+
+test('snoozed: a review, a merge or a comment after that brings it back, and says only that', async (t) => {
+  const s = await setup(t, later('Header', 1) + later('Footer', 2), { nodes: { 'acme/web#1': pr(approvedBy('leo', minute(-60))), 'acme/web#2': pr() }, tokens: one().tokens });
+  s.nodes['acme/web#1'].news = [comment('a', 'mira', minute(3))];
+  s.nodes['acme/web#2'] = merged(minute(4));
+  await s.later(5);
+  assert.deepEqual((await s.find('Header')).news.reasons.map((r) => r.text), ['1 comment by mira']);
+  assert.equal((await s.find('Footer')).back, 'merged');
+});
+
+test('snoozed between a comment and the check that finds it: that is no news; the next comment is', async (t) => {
+  const s = await setup(t, waiting, one());
+  s.nodes['acme/web#1'].news = [comment('a', 'leo', minute(1))];
+  s.clock.now += 2 * 60_000;
+  await s.act('Header', 'start', '2027-01-04');
+  await s.later(3);
+  assert.equal((await s.find('Header')) ?? null, null);
+  s.nodes['acme/web#1'].news.push(comment('b', 'mira', minute(6)));
+  await s.later(5);
+  assert.deepEqual((await s.find('Header')).news.reasons.map((r) => r.text), ['1 comment by mira']);
+});
+
+test('undo of keep waiting names the tasks, so they are selected again', async (t) => {
+  const s = await setup(t, waiting, { ...one(), nodes: { 'acme/web#1': merged() } });
+  const { id } = await s.find('Header');
+  await s.act('Header', 'keep');
+  assert.deepEqual((await s.post('/api/undo')).body.touched.map((x) => [x.id, x.back]), [[id, 'merged']]);
+  await s.act('Header', 'tier', 'now');
+  assert.deepEqual((await s.post('/api/undo')).body.touched, []);
+});
+
+test('without an account: the view and the settings say so, and name GitHub CLI\'s without using them', async (t) => {
+  let tokens = 0;
+  const cli = { logins: async () => ['priya', 'oskar'], token: async () => { tokens += 1; return PRIYA; } };
+  const s = await setup(t, waiting, { ...one(), cli, add: [] });
+  await s.later(5);
+  const info = async () => { const { accounts, offer } = await s.github.info(); return [accounts.length, offer]; };
+  assert.deepEqual(await info(), [0, ['priya', 'oskar']]);
+  assert.equal((await s.view()).noAccount, true);
+  assert.deepEqual([tokens, s.requests.length], [0, 0]);
+  await s.settings.set({ github: { cli: true } });
+  await s.later(5);
+  assert.deepEqual(await info(), [2, []]);
+  assert.equal((await s.view()).noAccount, false);
+  await s.settings.set({ github: { enabled: false, cli: false } });
+  assert.equal((await s.view()).noAccount, false);
+});
+
+test('without an account and without a link in the tasks the view says nothing', async (t) => {
+  const s = await setup(t, '- [ ] Header #now\n', { ...one(), add: [] });
+  assert.equal((await s.view()).noAccount, false);
+  assert.deepEqual((await s.github.info()).offer, []);
 });
