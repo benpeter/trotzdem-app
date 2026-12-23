@@ -504,8 +504,16 @@ export function createApi({
 
   // Takes back what an action did: its changes to notes, and what it changed elsewhere (undo).
   async function takeBack(patches) {
-    await vault.undo(patches.filter((p) => !p.undo));
-    for (const p of patches.filter((x) => x.undo)) await p.undo();
+    // `first`: what has to be back elsewhere before its lines go, and goes again when they can't.
+    const first = patches.filter((p) => p.first);
+    for (const p of first) await p.undo();
+    try {
+      await vault.undo(patches.filter((p) => !p.undo));
+    } catch (e) {
+      for (const p of first) await p.redo();
+      throw e;
+    }
+    for (const p of patches.filter((x) => x.undo && !x.first)) await p.undo();
   }
 
   // join: the tasks as they were changed. They go into the step that left them so, if that is the last one.
@@ -548,6 +556,34 @@ export function createApi({
     } catch (e) {
       throw e instanceof RangeError ? new ApiError(400, e.message) : e;
     }
+  };
+
+  // Undoes a confirmed list: its reminders are open again. The list is the one before first, or they would be taken again.
+  const handBack = (ids, confirmed, before) => {
+    const swap = async (from, to) => {
+      const { list, after } = settings.get().reminders;
+      if (list === from.list && after === from.after) await settings.set({ reminders: to });
+      await reminders.idle();
+    };
+    return {
+      first: true,
+      path: '',
+      before: [],
+      after: [],
+      async undo() {
+        await swap(confirmed, before);
+        try {
+          await reminders.reopen(ids);
+        } catch (e) {
+          await swap(before, confirmed);
+          throw new ApiError(502, `The reminders could not be opened again: ${e.message}`);
+        }
+      },
+      async redo() {
+        await reminders.complete(ids);
+        await swap(before, confirmed);
+      },
+    };
   };
 
   const lookAt = async (id) => {
@@ -612,9 +648,13 @@ export function createApi({
       need(['complete', 'delete'].includes(after), 'after must be complete or delete');
       need(Number.isInteger(open), 'open must say how many reminders were asked about');
       if ((await lookAt(list)).open > open) throw new ApiError(409, 'There are more reminders in the list by now.');
+      const { list: hadList, after: hadAfter } = settings.get().reminders;
+      const before = { list: hadList, after: hadAfter };
       await refused(() => settings.set({ reminders: { list, after } }));
       const harvested = await reminders.harvestAfresh('list confirmed');
-      return { ...(await settingsBody()), harvested };
+      const taken = reminders.taken();
+      if (taken) remember([taken.patch, handBack(taken.ids, { list, after }, before)]);
+      return { ...(await settingsBody()), harvested, undo: Boolean(taken) };
     },
     // The full view opened: both ways with Reminders now, instead of within the minute.
     'POST /api/reminders/harvest': () => {
@@ -791,7 +831,13 @@ export function createApi({
       viewName(body?.view);
       const patches = undoStack.pop();
       if (!patches) throw new ApiError(409, 'Nothing to undo.');
-      await takeBack(patches);
+      try {
+        await takeBack(patches);
+      } catch (e) {
+        // Reminders may answer the next time.
+        if (patches.some((p) => p.first)) undoStack.push(patches);
+        throw e;
+      }
       // The tasks that left the list to wait and the ones that were deleted, so the page selects them again.
       const was = patches.some((p) => p.undo || p.follow || p.raw) ? patches.flatMap((p) => (p.raw ? [p.raw] : p.before).map((raw) => ({ path: p.path, raw }))) : [];
       const back = was.map((p) => vault.tasks().find((t) => t.path === p.path && t.raw === p.raw)?.id).filter(Boolean);

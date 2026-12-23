@@ -1751,6 +1751,14 @@ function onSettingsKey(e) {
     render();
     return;
   }
+  // The list confirmed just now; anything before that is undone from the list of tasks.
+  if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key === 'z' && state.settings.confirmed && !(inField && el.find.value)) {
+    e.preventDefault();
+    if (e.repeat) return;
+    state.settings.confirmed = false;
+    undo().then(() => request('/api/settings')).then(showSettings, handleError);
+    return;
+  }
   if (e.metaKey || e.key === 'Shift' || e.isComposing) return;
   if (inField && !['Escape', 'ArrowDown', 'ArrowUp', 'Enter'].includes(e.key)) {
     // Space on its own finds nothing.
@@ -1784,8 +1792,9 @@ async function confirmChoice() {
     } else if (yes) {
       const g = await request('/api/reminders/confirm', { list: c.list, after: c.after, open: c.asked.open });
       const { added, error } = g.harvested;
-      toast(error ?? (added ? `${added} ${added === 1 ? 'reminder' : 'reminders'} moved to the inbox` : 'Confirmed. The list has nothing to move now'));
+      toast(error ?? (added ? `${added} ${added === 1 ? 'reminder' : 'reminders'} moved to the inbox${g.undo ? '. ⌘Z takes them back' : ''}` : 'Confirmed. The list has nothing to move now'));
       if (here()) s.choice = null;
+      s.confirmed = g.undo;
       showSettings(g);
       load();
       return;
