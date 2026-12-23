@@ -15,13 +15,28 @@ export function headline(m, { now, running = false, time }) {
 
 export const withThings = (meetings) => meetings.find((m) => m.count) ?? null;
 
+// One that only asks who someone is, while that is to be seen outside the window.
+export const asking = (meetings) => meetings.find((m) => m.ask) ?? null;
+
 export function inShort(meetings) {
   const m = withThings(meetings);
-  return m && `${people(m.names)}: ${things(m.count)}`;
+  if (m) return `${people(m.names)}: ${things(m.count)}`;
+  const a = asking(meetings);
+  return a && `${a.title || (a.source === 'slack' ? 'Huddle' : 'Meeting')}: who is who?`;
 }
 
-// unnamed: the text in privacy mode, which says nothing but how much.
-export const notice = (m, now) => ({
-  title: `${titleOf(m)}: ${things(m.count)}`, text: `${m.phase === 'now' ? 'Now' : `In ${minutes(m, now)} min`} · ${m.names.join(', ')}`,
-  unnamed: `${things(m.count)} for ${m.phase === 'now' || m.start <= now ? 'this' : 'your next'} meeting`,
-});
+// unnamed, unnamedText: what it says in privacy mode, without names and title.
+export function notice(m, now) {
+  const runs = m.phase === 'now' || m.start <= now;
+  if (m.ask) {
+    const what = m.title || (m.source === 'slack' ? 'A huddle' : 'A meeting');
+    return {
+      title: runs ? `Now: ${what}` : `${what} in ${minutes(m, now)} min`, text: 'Do you have tasks for these people?',
+      unnamed: `${runs ? 'This' : 'Your next'} meeting`, unnamedText: 'Do you have tasks for the people in it?',
+    };
+  }
+  return {
+    title: `${titleOf(m)}: ${things(m.count)}`, text: `${m.phase === 'now' ? 'Now' : `In ${minutes(m, now)} min`} · ${m.names.join(', ')}`,
+    unnamed: `${things(m.count)} for ${runs ? 'this' : 'your next'} meeting`,
+  };
+}

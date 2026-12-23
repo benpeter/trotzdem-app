@@ -1,0 +1,16 @@
+{
+  "name": "trotzdem-release",
+  "private": true,
+  "description": "Works out the version of a release from the commits (docs/release.md). Not part of the app",
+  "type": "module",
+  "engines": {
+    "node": "^26.13.0"
+  },
+  "scripts": {
+    "test": "node --test --test-timeout=120000 version.test.js"
+  },
+  "devDependencies": {
+    "conventional-changelog-conventionalcommits": "10.4.2",
+    "semantic-release": "26.0.3"
+  }
+}

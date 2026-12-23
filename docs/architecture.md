@@ -53,6 +53,7 @@ note), so it is two patches that undo together.
 | `POST /api/reminders/confirm` | `{ list, after, open }`: the list to harvest from now on, and `complete` or `delete`; `open` is the number the question said, with more by now it fails with 409. Harvests at once; answers like `GET /api/settings`, with `harvested` |
 | `POST /api/reminders/harvest` | moves the open reminders of the confirmed list to the inbox now, and syncs the top 3; `{ added, skipped, error? }` |
 | `POST /api/github/check` | asks GitHub now; with `{ opened }` at most once a minute. Answers like `GET /api/settings`, whose `github` has the accounts and their states |
+| `POST /api/presence` | `{ away }` from the Mac app: whether someone is at the computer, for how often GitHub is asked |
 | `POST /api/github/accounts` | `{ token }`: adds the account it belongs to, in the place of tokens of the same login that read nothing more; the token goes to the keychain, and `github.added` of the settings says what it reads of the links |
 | `POST /api/github/remove` | `{ id }`: removes an account and its token |
 | `POST /api/act` | `{ id, raw, action, value, view, filter }`, or `items: [{ id, raw, value? }]` instead of `id` and `raw` for one action on several tasks: one undo, and a task that fails puts the ones before it back (`view` and `filter` pick the view the reply carries; also on capture, review and undo); actions: `activate`, `pause`, `done`, `cancel`, `delete` (takes the line out, with where you stopped; other lines under it move one level up), `top3`, `tier`, `due`, `start`, `scheduled`, `priority`, `wf`, `area`, `project`, `tags`, `repeat`, `title` (the text without tags, dates and link targets), `line` (all after the checkbox), `pin`, `pinUp`, `pinDown`, `link` (gives the task a block id if it has none), `where` (where you stopped on it, one line under the task). After `activate`, `pause` and a capture with `activate` the reply's `left` is the task that stopped being the active one, or null. An area, project or tag no open task has yet needs `create: true` |
@@ -110,6 +111,15 @@ Without an account GitHub CLI is asked for the names of its accounts, to offer t
 from GitHub's decision, the number of approvals the branch asks for (its protection and rulesets) and the current
 reviews of people who can write; never from what the user may do. An error keeps the last state and makes only that account
 wait. Finished pull requests are asked for once an hour. The rounds go by the clock, so sleep adds none.
+
+`github.away` is the interval while nobody is at the computer, never shorter than `github.every`. Who knows that is the Mac
+app: `mac/presence.swift` asks macOS for the seconds since the last input (`CGEventSource.secondsSinceLastEventType`, no
+permission, also in the sandbox) when five minutes without input could be over, and every 3 seconds only while the Mac is
+idle with its screen on. Locked, dark, asleep or with another user in front it waits for macOS to say that this ended. It
+posts each change to `/api/presence`, one at a time and until it is heard, again to a new gateway, and only while GitHub is
+on (`presence` of the view). Without a word from it, as in a gateway of its own, someone is there. A return checks at once when a
+round is due; when GitHub could not be reached, as right after waking up, it is tried once more after a minute. An account
+that has to wait still does. Nothing of this is stored or logged.
 
 Pasted tokens are in the keychain, through `tro-keychain` (`mac/keychain.swift`): the page asks the app
 (`githubToken`), the app posts what is on the clipboard to the gateway, and the gateway hands it to the helper on
@@ -232,7 +242,11 @@ ends. It sets a timer for the next such moment and looks at least every 30 secon
 soon. The calendar is asked every 5 minutes, after a sleep and on a change.
 
 Who is who is in one note (`core/people.js`): an address, a Slack id or a meeting's title decides. How well a name fits a
-tag only decides what is asked.
+tag only decides what is asked. Of the people in a meeting, those with the most open tasks are asked about first: the calendar gives
+them in no fixed order. Two addresses with the same full name are one question (`also`).
+
+`ask` in the view says that a meeting only has questions and is to say so outside the window: before it starts, or while it runs where
+there is no time before (a huddle, or "at the start").
 
 The view has the meetings of the moment (`meetings`) and, on the home view, their tasks as sections with `meeting` set. The
 page hands the notification to the Mac app with two texts; in privacy mode it takes the one without names (`mac/notice.swift`). Nothing of a meeting is logged.

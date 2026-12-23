@@ -10,6 +10,7 @@ enum MeetingNotice {
         content.categoryIdentifier = category
         if privacy {
             content.title = said["unnamed"] as? String ?? "Tasks for a meeting"
+            content.body = said["unnamedText"] as? String ?? ""
         } else {
             content.title = said["title"] as? String ?? ""
             content.body = said["text"] as? String ?? ""

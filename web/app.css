@@ -262,6 +262,8 @@ html[data-mode="full"] #floater, html[data-mode="floater"] #full { display: none
 .meta .guess { opacity: 0.6; font-style: italic; }
 .meta .tier { font-size: 11px; text-transform: lowercase; opacity: 0.85; }
 
+.met.top { position: sticky; top: 0; z-index: 2; background: var(--bg); }
+.met.on { border-radius: 8px; background: linear-gradient(var(--sel), var(--sel)), var(--bg); box-shadow: inset 2px 0 0 var(--accent); }
 .meet { margin: 0; padding: 14px 12px 4px; color: var(--accent); font-size: 14px; font-weight: 650; overflow-wrap: anywhere; }
 .who { margin: 0; padding: 2px 12px 6px; line-height: 1.7; }
 .who button { margin: 0 0 0 10px; padding: 0; border: 0; background: none; color: var(--muted); font: inherit; font-size: 12px; }

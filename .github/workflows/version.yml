@@ -1,0 +1,41 @@
+# A push to main: the tests, then semantic-release works out from the commits since the last version whether there is a new
+# one and tags it. The release itself runs on the tag (release.yml), the only place with secrets: docs/release.md
+name: Version
+on:
+  push:
+    branches: [main]
+permissions: {}
+# Runs may overlap: semantic-release does nothing on a commit that is no longer the newest one of main, so the newest releases
+# all of them. A concurrency group would drop waiting runs, the newest too.
+jobs:
+  test:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml
+
+  version:
+    needs: test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write # the tag
+      actions: write # starts release.yml
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: scripts/release/package.json
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts
+        working-directory: scripts/release
+      - name: Work out the version and tag it
+        run: scripts/release/node_modules/.bin/semantic-release
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - name: Start its release
+        run: node scripts/release/start.js
+        env:
+          GH_TOKEN: ${{ github.token }}
