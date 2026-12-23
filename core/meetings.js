@@ -89,7 +89,7 @@ function joined(meetings, people) {
   return out.filter((m) => !taken.has(m));
 }
 
-// What each meeting has: { …meeting, groups: [{ tag, name, tasks }], count, questions: [{ name, address?, slack?, tag } or
+// What each meeting has: { …meeting, groups: [{ tag, name, tasks }], count, questions: [{ name, address?, also?: more addresses, slack?, tag } or
 // { meeting, tag }] }; those without anything are left out. meetings: from inWindow; people: the note (core/people.js); own: one's own
 // names, whose tags are offered for nobody.
 export function meetingViews(current, { tasks, people, today, own = [] }) {
@@ -99,28 +99,47 @@ export function meetingViews(current, { tasks, people, today, own = [] }) {
   const entryOf = (p) => people.find((e) => known(e, p));
   const settled = (tag) => people.find((e) => e.tag === tag);
 
+  const openFor = (tag) => open.filter((t) => agenda(t).includes(tag)).length;
+  // Someone invited with two addresses is one person: by the full name, never by the first alone.
+  function onePerPerson(unknown) {
+    const out = [];
+    for (const p of unknown) {
+      const was = /\S\s+\S/.test(p.name ?? '') && p.address && out.find((x) => x.address && plain(x.name) === plain(p.name));
+      if (was) was.also = [...(was.also ?? []), p.address];
+      else out.push({ ...p });
+    }
+    return out;
+  }
+  function fitOf(p, tag) {
+    const entry = settled(tag);
+    if (p.name && entry?.names.some((n) => plain(n) === plain(p.name))) return 9;
+    return !entry || (!entry.names.length && !entry.meetings.length) ? fits(p.name, tag) : 0;
+  }
+
   function questionsOf(m) {
+    if (m.size > CROWD) return [];
     const out = [];
     const mine = [m.me, ...own].filter(Boolean);
     const rest = new Set(tags.filter((tag) => !mine.some((name) => fits(name, tag))));
-    for (const p of m.size > CROWD ? [] : m.people.filter((x) => !entryOf(x))) {
-      const [best] = [...rest].map((tag) => {
-        const entry = settled(tag);
-        const itself = Boolean(p.name && entry?.names.some((n) => plain(n) === plain(p.name)));
-        return { tag, fit: itself ? 9 : !entry || (!entry.names.length && !entry.meetings.length) ? fits(p.name, tag) : 0 };
-      }).filter(({ fit }) => fit)
-        .sort((a, b) => b.fit - a.fit);
-      if (!best) continue;
-      rest.delete(best.tag);
-      out.push({ ...p, tag: best.tag });
+    const unknown = onePerPerson(m.people.filter((x) => !entryOf(x)));
+    const pairs = unknown.flatMap((p) => [...rest].map((tag) => ({ p, tag, fit: fitOf(p, tag) }))).filter(({ fit }) => fit);
+    // The best fit first, and of those the tag with more: each person and each tag once.
+    pairs.sort((a, b) => b.fit - a.fit || openFor(b.tag) - openFor(a.tag));
+    const having = new Set();
+    for (const { p, tag } of pairs) {
+      if (having.has(p) || !rest.has(tag)) continue;
+      having.add(p);
+      rest.delete(tag);
+      out.push({ ...p, tag });
     }
     // A tag can be the meeting itself, a team: its title says so.
-    if (m.people.length && m.size <= CROWD && !people.some((e) => named(e, m.title))) {
+    if (m.people.length && !people.some((e) => named(e, m.title))) {
       const said = plain(m.title).split(/[^\p{L}\p{N}-]+/u);
       const tag = [...rest].find((x) => said.includes(x) && !settled(x) && !m.people.some((p) => fits(p.name, x)));
       if (tag) out.push({ meeting: m.title, tag });
     }
-    return out.slice(0, QUESTIONS);
+    // Who one has most for is asked about first: the calendar gives the people in any order.
+    return out.sort((a, b) => openFor(b.tag) - openFor(a.tag) || a.tag.localeCompare(b.tag)).slice(0, QUESTIONS);
   }
 
   const all = meetings.map((m) => {

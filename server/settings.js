@@ -14,7 +14,7 @@ const DEFAULTS = {
   suggest: { model: 'e5-small', bars: { ...DEFAULT_BARS } },
   reminders: { enabled: false, list: null, after: 'complete', top3: { enabled: false, list: null, items: {} } },
   slack: { workspaces: {} },
-  github: { enabled: false, every: 5, cli: false, accounts: [], back: { done: true, approved: true, changes: true, comments: true, commits: false, checks: false, conflicts: false } },
+  github: { enabled: false, every: 5, away: 60, cli: false, accounts: [], back: { done: true, approved: true, changes: true, comments: true, commits: false, checks: false, conflicts: false } },
   areas: {},
   waiting: { since: null },
   tour: { folders: [] },
@@ -23,6 +23,8 @@ const DEFAULTS = {
 };
 // Minutes between two looks at GitHub; 0 looks only when Trotzdem opens.
 export const GITHUB_EVERY = [1, 5, 15, 60, 0];
+// The same while nobody is at the computer: as often as otherwise, minutes, or 0 for not at all.
+export const GITHUB_AWAY = ['same', 30, 60, 120, 240, 0];
 export const BEFORE_MEETING = [0, 2, 5, 10, 15, 30];
 const SLACK_DOMAIN_RE = /^[a-z0-9-]+$/;
 const SLACK_TEAM_RE = /^[ET][A-Z0-9]+$/;
@@ -51,6 +53,7 @@ function check(patch) {
   const { github = {} } = patch ?? {};
   for (const k of ['enabled', 'cli']) if (github[k] !== undefined && typeof github[k] !== 'boolean') throw new RangeError(`github.${k} must be true or false`);
   if (github.every !== undefined && !GITHUB_EVERY.includes(github.every)) throw new RangeError(`github.every must be one of ${GITHUB_EVERY.join(', ')} minutes`);
+  if (github.away !== undefined && !GITHUB_AWAY.includes(github.away)) throw new RangeError(`github.away must be one of ${GITHUB_AWAY.join(', ')}`);
   // What brings a waiting task back (core/news.js).
   for (const [k, v] of Object.entries(github.back ?? {})) {
     if (!(k in DEFAULTS.github.back)) throw new RangeError(`github.back has no ${k}`);

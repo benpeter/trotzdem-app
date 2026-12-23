@@ -38,12 +38,13 @@ export function parsePeople(text) {
 
 // What an answer changes: { line, before, after } for a tag that has a line, else { append: lines }. tag null: nobody, a line
 // for each.
-export function addToPeople(text, tag, { name, address, slack, meeting }) {
+export function addToPeople(text, tag, { name, address, also = [], slack, meeting }) {
   const quoted = (s) => (/,/.test(s) ? `"${s}"` : s);
   const clean = (s) => s.replaceAll('"', "'").replace(/\s+/g, ' ').trim();
   const has = tag ? parsePeople(text).find((p) => p.tag === tag.toLowerCase()) : null;
   const parts = [
-    name && !has?.names.includes(clean(name)) && quoted(clean(name)), address && !has?.addresses.includes(address) && address,
+    name && !has?.names.includes(clean(name)) && quoted(clean(name)),
+    ...[address, ...also].filter((x) => x && !has?.addresses.includes(x)),
     slack && !has?.slack.includes(slack) && `slack ${slack}`, meeting && `meeting "${clean(meeting)}"`,
   ].filter(Boolean).join(', ');
   if (has) {

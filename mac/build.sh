@@ -114,7 +114,7 @@ iconutil -c icns "$iconset" -o "$res/AppIcon.icns"
 
 target=arm64-apple-macos14.0
 swift=(swiftc -O -swift-version 5 -target "$target")
-sources=("$PWD/main.swift" "$PWD/intents.swift" "$PWD/text-size.swift" "$PWD/notice.swift")
+sources=("$PWD/main.swift" "$PWD/intents.swift" "$PWD/text-size.swift" "$PWD/notice.swift" "$PWD/presence.swift")
 if [ "$edition" = store ]; then define=(-D STORE); else define=(); sources+=("$PWD/slack.swift" "$PWD/huddle.swift"); fi
 values="$(mktemp -d)"
 # The compiler writes down what intents.swift declares, and Xcode's tools make of it what Shortcuts, Spotlight

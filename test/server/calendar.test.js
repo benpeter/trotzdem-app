@@ -73,7 +73,7 @@ test('the tasks for the people come first and leave their usual place; the view 
   assert.deepEqual(sections(v), [['Mira', ['Ask Mira about the oven', 'Mira sends the plan']], ['Now', ['Leo', 'Buy bread']]]);
   const [m] = v.meetings;
   assert.equal(v.sections[0].meeting, m.id);
-  assert.deepEqual({ ...m, id: null }, { id: null, source: 'calendar', title: 'Weekly with Mira', start: at('10:00'), end: at('10:30'), phase: 'soon', count: 2, names: ['Mira'], notify: true, questions: [] });
+  assert.deepEqual({ ...m, id: null }, { id: null, source: 'calendar', title: 'Weekly with Mira', start: at('10:00'), end: at('10:30'), phase: 'soon', count: 2, names: ['Mira'], ask: false, notify: true, questions: [] });
   // Other views keep their own order, but know of it.
   const all = await t.view({ view: 'all' });
   assert.equal(all.meetings.length, 1);
@@ -117,8 +117,42 @@ test('one notification per meeting, while it has not started; at the start when 
   assert.equal((await (await setup({ meetings: { before: 0 }, now: '10:00' })).view()).meetings[0].notify, true);
   assert.equal((await (await setup({ meetings: { before: 0 }, now: '10:05' })).view()).meetings[0].notify, false);
   assert.equal((await (await setup({ meetings: { notify: false } })).view()).meetings[0].notify, false);
-  // A question alone is no news.
-  assert.equal((await (await setup({ people: null })).view()).meetings[0].notify, false);
+});
+
+test('a meeting that only has a question says so outside the window too: in the lead time, with one notification', async () => {
+  const t = await setup({ people: null });
+  const now = async () => { const [m] = (await t.view()).meetings; return [m.ask, m.notify]; };
+  assert.deepEqual(await now(), [true, true]);
+  await t.call('POST', '/api/meetings', { step: 'notified', id: (await t.view()).meetings[0].id });
+  assert.deepEqual(await now(), [true, false]);
+  t.clock.now = at('10:01');
+  assert.deepEqual(await now(), [false, false], 'it runs');
+  // Without a lead time, while it runs.
+  const late = (await (await setup({ people: null, meetings: { before: 0 }, now: '10:05' })).view()).meetings[0];
+  assert.deepEqual([late.ask, late.notify], [true, false]);
+  // Some are known: how much there is for them is all it says.
+  const some = (await (await setup({ people: '- @leo: Leo Example, leo@example.com', events: [event({ people: [priya, mira, leo] })] })).view()).meetings[0];
+  assert.deepEqual([some.count, some.questions.length, some.ask], [1, 1, false]);
+  assert.equal((await (await setup({ people: null, meetings: { notify: false } })).view()).meetings[0].notify, false);
+});
+
+test('one answer after the other; both addresses of one person go to the note; put away silences the rest', async () => {
+  const nick = [{ name: 'Nicholas Example', address: 'nick@example.com' }, { name: 'Nicholas Example', address: 'nick@example.org' }];
+  const t = await setup({ people: null, events: [event({ title: 'Sync', people: [priya, leo, ...nick, mira] })], note: `${NOTE}\n- [ ] N #now #agenda/nick\n- [ ] N2 #now #agenda/nick\n- [ ] N3 #now #agenda/nick` });
+  let [m] = (await t.view()).meetings;
+  const tags = () => m.questions.map((q) => q.tag);
+  const answer = async (tag) => { [m] = (await t.call('POST', '/api/meetings', { step: 'answer', id: m.id, question: m.questions[0], tag })).body.meetings; };
+  assert.deepEqual(tags(), ['nick', 'mira']);
+  await answer('nick');
+  assert.match(await t.people(), /^- @nick: Nicholas Example, nick@example\.com, nick@example\.org$/m);
+  assert.deepEqual([m.names, m.count, m.ask, tags()], [['Nick'], 3, false, ['mira', 'leo']]);
+  await answer(null);
+  assert.deepEqual(tags(), ['leo']);
+  await answer('leo');
+  assert.deepEqual([tags(), m.count], [[], 4]);
+  const other = await setup({ people: null });
+  const { id } = (await other.view()).meetings[0];
+  assert.deepEqual((await other.call('POST', '/api/meetings', { step: 'away', id })).body.meetings, []);
 });
 
 test('the notification for the next meeting comes on time while one runs', async () => {

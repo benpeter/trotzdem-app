@@ -82,7 +82,7 @@ const ownerOf = (key) => key.slice(0, key.indexOf('/'));
 // A task as it was: a block id, which a link or a pin adds, is no change to it.
 const lineOf = (t) => t.raw.replace(/ \^[a-zA-Z0-9-]+\s*$/, '');
 
-// tasks: () => the open tasks; settings: () => { enabled, every, cli, accounts: [{ id, login }] }; save: (patch) => kept.
+// tasks: () => the open tasks; settings: () => { enabled, every, away, cli, accounts: [{ id, login }] }; save: (patch) => kept.
 // keychain: { get(id), set(id, token), remove(id) }, or null without the Mac app; cli: the accounts of GitHub CLI
 // (server/gh.js), or null. onChange: after a round.
 export function createGithub({ api = GITHUB, tasks, repos, settings, save, state, keychain = null, cli = null, now = Date.now, log = () => {}, onChange = () => {} }) {
@@ -95,6 +95,10 @@ export function createGithub({ api = GITHUB, tasks, repos, settings, save, state
   let logins = { at: -Infinity, list: [], error: null };
   let tried = -Infinity;
   let running = null;
+  // What the Mac app said last: 'active', 'away', or null for nothing, which counts as active.
+  let presence = null;
+  // Someone just came back: a Mac that wakes up may have no network yet, so that is tried once more.
+  let returned = false;
   let said = null;
   // What the token added last can see of the links.
   let added = null;
@@ -364,6 +368,13 @@ export function createGithub({ api = GITHUB, tasks, repos, settings, save, state
   }
 
   const on = () => settings().enabled;
+  // Minutes until the next round, Infinity for none. Away never more often than otherwise.
+  function pause() {
+    const { every, away } = settings();
+    const [here, gone] = [every || Infinity, away === 'same' ? 0 : away || Infinity];
+    return presence === 'away' ? Math.max(here, gone) : here;
+  }
+  const due = () => on() && now() - tried >= pause() * MINUTE - SLACK;
   const account = (id) => settings().accounts.find((a) => a.id === id);
 
   return {
@@ -375,8 +386,17 @@ export function createGithub({ api = GITHUB, tasks, repos, settings, save, state
     idle: async () => { while (running) await running; },
     // Once a minute. By the clock, so hours asleep are one round.
     tick() {
-      const { every } = settings();
-      return on() && every && now() - tried >= every * MINUTE - SLACK ? check() : Promise.resolve();
+      if (returned && now() - tried >= MINUTE - SLACK) {
+        returned = false;
+        if (on() && pause() < Infinity && [...known.values()].some((k) => k.state === 'unreachable')) return check();
+      }
+      return due() ? check() : Promise.resolve();
+    },
+    // Someone left the computer, or is back at it: then at once if it is time.
+    presence(away) {
+      returned = !away && presence === 'away';
+      presence = away ? 'away' : 'active';
+      return returned && due() ? check() : Promise.resolve();
     },
     // The full window opened: at most once a minute.
     opened: () => (on() && now() - tried >= MINUTE ? check({ force: true }) : Promise.resolve()),
@@ -486,7 +506,7 @@ export function createGithub({ api = GITHUB, tasks, repos, settings, save, state
 
     // For the settings.
     async info() {
-      const base = { tokens: Boolean(keychain), cli: Boolean(cli) };
+      const base = { tokens: Boolean(keychain), cli: Boolean(cli), presence };
       if (!on()) return { ...base, offer: [], accounts: [], links: 0, read: 0, unreadable: [], absent: [], missing: [], added: null, checked: null, running: false };
       const names = named();
       const wanted = new Set(names.keys());

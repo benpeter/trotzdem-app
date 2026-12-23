@@ -166,3 +166,27 @@ test('someone known by address is asked about once before the id from Slack coun
   assert.deepEqual(ask(inSlack('Mira Other', 'U0SAMPLE1')), []);
   assert.deepEqual(ask(inSlack('', 'U0SAMPLE1')), [], 'only the id');
 });
+
+test('those with the most open tasks are asked about first, whatever order they were invited in; the third after an answer', () => {
+  const some = parseFile('d.md', [...Array(5).fill('- [ ] N #now #agenda/nick'), ...Array(3).fill('- [ ] A #now #agenda/anna'), '- [ ] M #now #agenda/mike'].join('\n')).tasks;
+  const invited = [person('Anna Example', 'anna@example.com'), person('Michael Example', 'mike@example.com'), person('Nicholas Example', 'nick@example.com')];
+  const asks = (people, note = '') => views(cal({ title: 'Sync', people: [me, ...people] }), { tasks: some, people: parsePeople(note) }).flatMap((m) => m.questions.map((q) => q.tag));
+  for (const [a, b, c] of [[0, 1, 2], [2, 1, 0], [1, 0, 2], [1, 2, 0]]) assert.deepEqual(asks([invited[a], invited[b], invited[c]]), ['nick', 'anna']);
+  assert.deepEqual(asks(invited, '- @nick: Nicholas Example, nick@example.com'), ['anna', 'mike']);
+  assert.deepEqual(asks(invited, '- nobody: Nicholas Example, nick@example.com'), ['anna', 'mike']);
+});
+
+test('a tag goes to the name that fits it best, not to the first', () => {
+  const asks = (people) => views(cal({ title: 'Sync', people: [me, ...people] }), { people: [] })[0].questions.map((q) => [q.name, q.tag]);
+  const [exact, near] = [person('Mira Example', 'mira@example.com'), person('Mirabel Other', 'mirabel@example.com')];
+  assert.deepEqual(asks([near, exact]), [['Mira Example', 'mira']]);
+  assert.deepEqual(asks([exact, near]), [['Mira Example', 'mira']]);
+});
+
+test('one person with two addresses in a meeting is one question, with both', () => {
+  const twice = cal({ title: 'Sync', people: [me, mira, person('Example, Mira', 'mira@example.org')] });
+  const [m] = views(twice, { people: [] });
+  assert.deepEqual(m.questions, [{ name: 'Mira Example', address: 'mira@example.com', also: ['mira@example.org'], tag: 'mira' }]);
+  // Never by a first name alone.
+  assert.equal(views(cal({ title: 'Sync', people: [me, person('Mira', 'mira@example.com'), person('Mira', 'mira@example.org')] }), { people: [] })[0].questions[0].also, undefined);
+});

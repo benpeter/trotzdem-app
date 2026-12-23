@@ -311,4 +311,7 @@ test('a question about someone in a meeting is answered with one key, and the me
   assert.equal(names({ question: { meeting: 'Team weekly', tag: 'team' } }).personYes, 'Yes, the meeting is @team');
   assert.equal(found('meeting', q)[0], 'Put the meeting away');
   assert.equal(bar({ back: 'put away' }).at(-3), 'esc put away');
+  assert.deepEqual(bar(q).slice(0, 3), ['y yes', '⇧Y another tag', '⇧N nobody']);
+  assert.deepEqual(bar({ question: { meeting: 'Team weekly', tag: 'team' } }).slice(0, 3), ['y yes', '⇧Y another tag', '⇧N no']);
+  assert.deepEqual(bar({ ...q, item: null, back: 'put away' }).slice(3), ['esc put away', '⌘K commands', '? keys']);
 });
