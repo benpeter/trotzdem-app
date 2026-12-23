@@ -217,6 +217,11 @@ In a new task (`n`) you can type what the keys `d`, `@`, `+`, `#` and `!` would 
 | `Order tiles +kitchen` | the project, if it is in use |
 | `#a/home`, `#now`, `#errand` | tags, as your notes write them |
 | `!1` to `!5` | priority, highest to lowest |
+| `📅 fri`, `🛫 mon`, `🔁 every week` | due date, start date (hidden until then), repeat; anywhere in the text, with the days from above |
+
+You don't have to know the signs. In the empty field, and when you pause at the start of a word, a list shows `📅` `🛫` `@` `#` `+` `!` `🔁`
+with what they mean. Typing a meaning finds its sign, too (`due`, `person`, `repeat`). `tab` or `↓` takes one, and its values come next: days for
+the dates, people for `@`. `⏎` still adds the task, and `esc` sends the signs away until the next task.
 
 While you type `@`, `+` or `#`, a list shows the ones in use: `tab` takes the first, `↑` `↓` choose another, `tab` or `⏎` takes that
 one, `esc` closes the list. `⇧tab` turns the last thing understood back into plain text, and once more the one before. A person

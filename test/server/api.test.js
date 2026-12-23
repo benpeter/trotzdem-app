@@ -735,7 +735,7 @@ test('a new task takes the start date and the repeat rule that were typed with i
   const { call, file } = await setup({ 'a.md': '- [ ] A #now' });
   const add = (set) => call('POST', '/api/capture', { text: 'Water the plants', set });
   assert.equal((await add([{ kind: 'repeat', value: 'every week' }, { kind: 'due', value: '2026-12-18' }, { kind: 'start', value: '2026-12-17' }])).status, 200);
-  assert.match(await file('_org/Inbox/_Tasks.md'), /- \[ \] Water the plants ➕ \S+ 🔁 every week 📅 2026-12-18 🛫 2026-12-17/);
+  assert.match(await file('Inbox.md'), /- \[ \] Water the plants ➕ \S+ 🔁 every week 📅 2026-12-18 🛫 2026-12-17/);
   assert.equal((await add([{ kind: 'repeat', value: 'sometimes' }])).status, 400);
   assert.equal((await add([{ kind: 'start', value: 'soon' }])).status, 400);
 });
