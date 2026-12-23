@@ -522,7 +522,7 @@ It works like this, all on this Mac:
    open tasks use count.
 
 The model runs in the gateway, with transformers.js. multilingual-e5-small is in the app. Another model comes
-from Hugging Face into `~/Library/Caches/TRO/models` when you pick it; until it is there, the line under
+from Hugging Face into `~/Library/Caches/TRO/models` when you choose it with `⏎` (`←` `→` only look); until it is there, the line under
 the task says how far the download is.
 
 `⌘,` opens the settings, on the page you were on last. There are six: General, Tasks, Meetings, Reminders, GitHub and Shortcuts,

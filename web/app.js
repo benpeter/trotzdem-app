@@ -5,7 +5,7 @@ import { BY_KEY, GROUPS, GROUP_KEYS, GROUP_LABELS, REPEAT_KEYS, REVIEW_KEYS, com
 import { createCursor } from '/cursor.js';
 import { createDelete } from '/delete.js';
 import { linkStep, linkStops, linkWords } from '/links.js';
-import { browse, questionOf, shown as shownChoice } from '/choice.js';
+import { browse, modelNote, questionOf, shown as shownChoice, shownModel } from '/choice.js';
 import { LINKS, OPTIONS, PAGES, noteOf, pageName, pageRows, search as findSettings, settingRows } from '/settings.js';
 import { headline, inShort, notice, withThings } from '/meetings.js';
 import { obsidianUrl, parseTaskUrl, slackLink, taskUrl } from '/core/links.js';
@@ -1687,7 +1687,8 @@ function onSettingsKey(e) {
 }
 
 // A Reminders list, and what becomes of its reminders: ← → look, ⏎ asks and ⏎ again confirms (choice.js).
-const isChoice = (row) => row?.kind === 'reminders' && !row.needs && ['list', 'after'].includes(row.key);
+// And the suggestion model: ⏎ takes it.
+const isChoice = (row) => Boolean(row) && !row.needs && (row.kind === 'model' || (row.kind === 'reminders' && ['list', 'after'].includes(row.key)));
 async function confirmChoice() {
   const s = state.settings;
   const c = s.choice;
@@ -1697,9 +1698,9 @@ async function confirmChoice() {
   const here = () => state.settings === s && s.choice === c;
   c.busy = true;
   try {
-    // Nothing is taken without a list, so then there is nothing to ask.
+    // Nothing is taken without a list, so then there is nothing to ask; nor about a model.
     if (!c.list) {
-      await saveSettings({ reminders: { after: c.after } });
+      await saveSettings(c.key === 'model' ? { suggest: { model: c.model } } : { reminders: { after: c.after } });
       if (here()) s.choice = null;
     } else if (yes) {
       const g = await request('/api/reminders/confirm', { list: c.list, after: c.after, open: c.asked.open });
@@ -1757,7 +1758,7 @@ function changeSetting(row, step) {
     changeMeetings(row, step);
     return;
   }
-  const { settings, models } = state.settings.gateway;
+  const { settings } = state.settings.gateway;
   if (row.kind === 'reminders') {
     const r = settings.reminders;
     if (row.key === 'top3') {
@@ -1772,8 +1773,7 @@ function changeSetting(row, step) {
     return;
   }
   if (row.kind === 'model') {
-    const i = models.findIndex((m) => m.key === settings.suggest.model);
-    saveSettings({ suggest: { model: models[(i + step + models.length) % models.length].key } });
+    state.settings.choice = browse(state.settings.choice, 'model', state.settings.gateway, step);
   } else {
     const bar = clamp(Math.round((settings.suggest.bars[row.key] + step * BAR_STEP) * 100) / 100, 0, 1);
     saveSettings({ suggest: { bars: { [row.key]: bar } } });
@@ -1908,8 +1908,12 @@ async function saveSettings(patch) {
 const TICK = '<svg viewBox="0 0 12 12"><path d="M2.5 6.3 5 8.8 9.6 3.6"/></svg>';
 
 // Under the row: what is still to be confirmed, or the question.
-function choiceHtml({ key, list, after, asked }, g) {
+function choiceHtml({ key, list, after, asked, model }, g) {
   const button = (does, text) => `<button type="button" data-choice="${does}">${text}</button>`;
+  if (key === 'model') {
+    const name = (x) => `“${esc(g.models.find((m) => m.key === x)?.label ?? '')}”`;
+    return `<div class="note ask"><p>${esc(modelNote(model, g))}</p>${button('Enter', `<kbd>⏎</kbd> Use ${name(model)}`)}${button('Escape', `<kbd>esc</kbd> Keep ${name(g.settings.suggest.model)}`)}</div>`;
+  }
   const title = (id) => esc(g.reminders.lists.find((l) => l.id === id)?.title ?? '');
   const has = g.settings.reminders.list;
   const keep = button('Escape', `<kbd>esc</kbd> ${key === 'after' ? 'Keep completing them' : has ? `Keep “${title(has)}”` : 'Take none'}`);
@@ -1935,7 +1939,7 @@ function renderSettings() {
     if (row.kind === 'areas') return esc(foldersText(g.settings.areas)) || 'none';
     if (row.kind === 'delay') return `‹ ${delayLabel(state.settings.collapseDelay)} ›`;
     if (row.kind === 'model') {
-      const m = g.models.find((x) => x.key === g.settings.suggest.model);
+      const m = g.models.find((x) => x.key === shownModel(state.settings.choice, g));
       return `‹ ${esc(m.label)} › <span class="size">${esc(m.size)}</span>`;
     }
     if (row.kind === 'github') {

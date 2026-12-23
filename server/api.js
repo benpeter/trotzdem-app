@@ -590,7 +590,7 @@ export function createApi({
         throw new ApiError(400, e.message);
       }
       if (body?.areas) vault.setFolders(settings.get().areas);
-      suggester?.warm?.().catch(() => {});
+      if (body?.suggest?.model) suggester?.warm?.().catch(() => {});
       if (body?.reminders?.top3) await top3?.sync();
       if (body?.meetings) await meetings?.changed();
       // Which news brings tasks back is decided here; the rest asks GitHub again.
