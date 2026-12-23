@@ -105,6 +105,26 @@ test('an item is one line; comments, trailers and whatever else is there stay ou
   assert.deepEqual(whatsNew('## What is new\n- x').items, []);
 });
 
+test('an item that GitHub wrapped when it squashed stays whole, and what GitHub adds stays out', () => {
+  // As viewerMergeBodyText(mergeType: SQUASH) gives it: no indent, about 72 characters a line.
+  const squashed = [
+    'Two fixes, tested together:', '', '- GitHub: an interval of its own while nobody is at the computer. The', 'Mac app only asks macOS how long ago the last input was.', '', '## What\'s new', '',
+    '- Before a meeting with people Trotzdem doesn\'t know yet, the small', 'window, the menu bar and a notification now ask who is who. A click', 'takes you to the question, `y` answers it, and the next one follows.',
+    '- Trotzdem asks first about the people you have the most tasks for.',
+    '- Trotzdem asks GitHub less often while you\'re away, once an hour. Away', 'means 5 minutes without input, a locked screen, or the display or Mac', 'asleep. “While you\'re', 'away” under GitHub changes this, up to not at all. **Download', 'only**',
+  ];
+  const items = [
+    'Before a meeting with people Trotzdem doesn\'t know yet, the small window, the menu bar and a notification now ask who is who. A click takes you to the question, `y` answers it, and the next one follows.',
+    'Trotzdem asks first about the people you have the most tasks for.',
+    'Trotzdem asks GitHub less often while you\'re away, once an hour. Away means 5 minutes without input, a locked screen, or the display or Mac asleep. “While you\'re away” under GitHub changes this, up to not at all. **Download only**',
+  ];
+  const by = 'Co-authored-by: Priya Example <priya@example.com>';
+  for (const end of [['', '---------', '', by], ['---------', by], ['', by], [by], ['Signed-off-by: Priya <priya@example.com>', by]]) assert.deepEqual(whatsNew([...squashed, ...end].join('\n')).items, items, end.join('|'));
+  assert.deepEqual(itemsOf([`fix: two things (#5)\n\n${[...squashed, '', '---------', '', by].join('\n')}`]), items);
+  // A paragraph of its own is no item.
+  assert.deepEqual(whatsNew([...squashed, '', 'More about it.'].join('\n')).other, ['More about it.']);
+});
+
 test('the contract with the website: the items stand between "## What\'s new" and the next "## "', () => {
   const messages = [`feat: a\n\n${section('One, over', 'Two **Download only**')}\n## Evil\n- x`, 'fix: ## b'];
   const text = notesOf({ messages, tag: 'v1.3.0', previous: 'v1.2.0', repo: 'acme/web' });
