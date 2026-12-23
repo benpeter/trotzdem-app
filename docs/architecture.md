@@ -179,7 +179,9 @@ in between can leave a reminder in both places but never loses one; ones already
 added again. The app starts the gateway, so macOS asks Trotzdem for the permission.
 
 `server/top3.js` keeps today's top 3 in a list of their own, with five more commands of the helper
-(`create-list`, `delete-list`, `all`, `add`, `rename`). It runs in the same round, when the full view
+(`create-list`, `delete-list`, `all`, `add`, `rename`). `mac/places.swift` chooses the account of the
+new list: with access to the calendar too, macOS offers iCloud twice, and only one of the two takes
+reminders. The sync runs in the same round, when the full view
 opens, and 300 ms after the top 3 or their titles change. The settings file remembers the list's id
 and, for each reminder Trotzdem made, the link to its task (`tro://task/<block id>?file=…`, also in the
 reminder's URL field, so one that was added right before a crash is recognised). Trotzdem only ever removes

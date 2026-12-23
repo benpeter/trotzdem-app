@@ -132,7 +132,7 @@ xcrun appintentsmetadataprocessor --output "$res" --toolchain-dir "$(xcode-selec
   --compile-time-extraction --deployment-aware-processing --force
 xcrun appintentsnltrainingprocessor --infoplist-path "$app/Contents/Info.plist" --temp-dir-path "$values/ssu" --bundle-id "$id" \
   --product-path "$res" --extracted-metadata-path "$res/Metadata.appintents" --archive-ssu-assets
-"${swift[@]}" reminders.swift -o "$macos/tro-reminders"
+"${swift[@]}" -parse-as-library reminders.swift places.swift -o "$macos/tro-reminders"
 "${swift[@]}" calendar.swift -o "$macos/tro-calendar"
 "${swift[@]}" keychain.swift -o "$macos/tro-keychain"
 

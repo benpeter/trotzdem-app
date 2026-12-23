@@ -5,7 +5,7 @@
 //   tro-reminders complete <id>...    marks reminders completed
 //   tro-reminders delete <id>...      deletes reminders
 // and for the top 3, which Trotzdem keeps in a list of its own (server/top3.js):
-//   tro-reminders create-list <title>          a new list, in iCloud or else on this Mac: { id }
+//   tro-reminders create-list <title>          a new list, in iCloud, or on this Mac without one: { id }
 //   tro-reminders delete-list <list id>        deletes a list that is empty
 //   tro-reminders all <list id>                the list's reminders, completed ones too
 //   tro-reminders add <list id> <title> <url>  a new reminder: { id }
@@ -77,14 +77,24 @@ struct Item: Encodable {
     let completed: Bool
 }
 
-func isICloud(_ source: EKSource?) -> Bool { source?.sourceType == .calDAV && source?.title == "iCloud" }
+// The accounts, as places.swift chooses among them.
+func places(in s: EKEventStore) -> [Place] {
+    let lists = s.calendars(for: .reminder)
+    let usual = s.defaultCalendarForNewReminders()?.source?.sourceIdentifier
+    return s.sources.map { source in
+        Place(id: source.sourceIdentifier, type: source.sourceType, title: source.title,
+              lists: lists.filter { $0.source?.sourceIdentifier == source.sourceIdentifier }.count,
+              isDefault: source.sourceIdentifier == usual)
+    }
+}
 
 func lists() {
     let s = store()
     let fallback = s.defaultCalendarForNewReminders()?.calendarIdentifier
+    let icloud = Set(places(in: s).filter(\.isICloud).map(\.id))
     output(s.calendars(for: .reminder).map {
         List(id: $0.calendarIdentifier, title: $0.title, default: $0.calendarIdentifier == fallback,
-             icloud: isICloud($0.source))
+             icloud: $0.source.map { icloud.contains($0.sourceIdentifier) } ?? false)
     })
 }
 
@@ -140,16 +150,21 @@ func finish(_ ids: [String], delete: Bool) {
     output(["done": done])
 }
 
-// In iCloud, so it reaches the iPhone, or else on this Mac: never in another account.
 func createList(_ title: String) {
-    let s = store()
-    guard let source = s.sources.first(where: isICloud) ?? s.sources.first(where: { $0.sourceType == .local })
-    else { fail("Reminders has neither iCloud nor a place on this Mac for a new list") }
-    let list = EKCalendar(for: .reminder, eventStore: s)
-    list.title = title
-    list.source = source
-    do { try s.saveCalendar(list, commit: true) } catch { fail(error.localizedDescription) }
-    output(["id": list.calendarIdentifier])
+    let id: String
+    do {
+        id = try Place.first(of: places(in: store())) { place in
+            let s = store() // a new one each time, so nothing of a refused list is left in it
+            let list = EKCalendar(for: .reminder, eventStore: s)
+            list.title = title
+            list.source = s.source(withIdentifier: place)
+            try s.saveCalendar(list, commit: true)
+            return list.calendarIdentifier
+        }
+    } catch {
+        fail(error.localizedDescription)
+    }
+    output(["id": id])
 }
 
 func deleteList(_ id: String) {
@@ -178,18 +193,22 @@ func rename(_ id: String, title: String) {
     output(["done": 1])
 }
 
-let args = Array(CommandLine.arguments.dropFirst())
-switch (args.first, args.count) {
-case ("lists", 1): lists()
-case ("items", 2): items(list: args[1])
-case ("complete", 2...): finish(Array(args.dropFirst()), delete: false)
-case ("delete", 2...): finish(Array(args.dropFirst()), delete: true)
-case ("create-list", 2): createList(args[1])
-case ("delete-list", 2): deleteList(args[1])
-case ("all", 2): items(list: args[1], completed: true)
-case ("add", 4): add(list: args[1], title: args[2], url: args[3])
-case ("rename", 3): rename(args[1], title: args[2])
-default:
-    fail("usage: tro-reminders lists | items <list id> | complete <id>... | delete <id>... | create-list <title>"
-        + " | delete-list <list id> | all <list id> | add <list id> <title> <url> | rename <id> <title>")
+@main struct Helper {
+    static func main() {
+        let args = Array(CommandLine.arguments.dropFirst())
+        switch (args.first, args.count) {
+        case ("lists", 1): lists()
+        case ("items", 2): items(list: args[1])
+        case ("complete", 2...): finish(Array(args.dropFirst()), delete: false)
+        case ("delete", 2...): finish(Array(args.dropFirst()), delete: true)
+        case ("create-list", 2): createList(args[1])
+        case ("delete-list", 2): deleteList(args[1])
+        case ("all", 2): items(list: args[1], completed: true)
+        case ("add", 4): add(list: args[1], title: args[2], url: args[3])
+        case ("rename", 3): rename(args[1], title: args[2])
+        default:
+            fail("usage: tro-reminders lists | items <list id> | complete <id>... | delete <id>... | create-list <title>"
+                + " | delete-list <list id> | all <list id> | add <list id> <title> <url> | rename <id> <title>")
+        }
+    }
 }

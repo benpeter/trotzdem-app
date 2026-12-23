@@ -341,7 +341,8 @@ Reminders, because completing one makes the next.
 "Show today's top 3 in Reminders" in the same settings puts the open `#top3` tasks into a list of their
 own, "Trotzdem Top 3", by title and without alarms. It is off until you turn it on. The list is
 in iCloud, so it shows on every device you use Reminders on; when this Mac has no iCloud for Reminders,
-the list is on this Mac only, and the settings say so.
+the list is on this Mac only, and the settings say so. If iCloud refuses the list, the settings say why,
+and Trotzdem tries again within a minute.
 
 Tick a task there and it is done here, as `x` does it: a repeating task gets its next occurrence, and
 `⌘Z` undoes it. The reminder then leaves the list, as it does when you finish or cancel the task here

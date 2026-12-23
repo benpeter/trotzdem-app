@@ -18,6 +18,7 @@ export function createTop3({ bridge, settings, save, top3, link, find, finish })
   let next = null;
   let seen = null;
   let cleared = false;
+  let refused = null; // why the list could not be made
 
   const signature = () => top3().map((t) => `${t.blockId}\n${displayText(t)}`).sort().join('\n');
 
@@ -30,7 +31,13 @@ export function createTop3({ bridge, settings, save, top3, link, find, finish })
     try {
       let list = known;
       if (!list) {
-        list = (await bridge.createList(LIST_TITLE)).id;
+        try {
+          list = (await bridge.createList(LIST_TITLE)).id;
+          refused = null;
+        } catch (e) {
+          refused = e.message;
+          throw e;
+        }
         await save({ list });
       }
       let found;
@@ -128,7 +135,8 @@ export function createTop3({ bridge, settings, save, top3, link, find, finish })
         const lists = await bridge.lists();
         const l = lists.find((x) => x.id === list);
         if (l) return { title: l.title, icloud: l.icloud, error: null };
-        return { title: null, icloud: null, error: list ? 'The list is gone from Reminders. Turn this off and on to make a new one.' : 'The list could not be made in Reminders.' };
+        const unmade = `The list could not be made in Reminders${refused ? `: ${refused}` : '.'}`;
+        return { title: null, icloud: null, error: list ? 'The list is gone from Reminders. Turn this off and on to make a new one.' : unmade };
       } catch (e) {
         return { title: null, icloud: null, error: e.message };
       }
