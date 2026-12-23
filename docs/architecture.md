@@ -95,7 +95,8 @@ and the mail or Slack icon), for `→` `←` and for the frame `web/app.js` draw
 and what the key list says. The key handler, the hint bar, the key list (`?`) and the menu of `⌘K` read it; the last two are one card in the page; `RUN` in `web/app.js` does
 the work, and `Controller.command` in `mac/main.swift` what only the app can. A test fails when a key has no entry.
 
-`core/quick.js` reads a new task typed in one go: what is sure, what is only offered, and what stays text. The page shows it
+`core/quick.js` reads a new task typed in one go: what is sure, what is only offered, and what stays text. It also has the signs the
+field offers (`SIGNS`) and the values after each, so nothing is offered that isn't understood. The page shows it
 and sends the text and the rest apart (`set`), so the gateway writes the line with the same functions the keys use.
 
 `server/github.js` asks GitHub about the references in open tasks (`core/mentions.js` finds them; a short mention of one the task names in full is only a link), once the settings

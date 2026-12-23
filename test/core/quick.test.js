@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { quick, tokenAt } from '../../core/quick.js';
+import { SIGNS, quick, signsAt, tokenAt, valuesAt } from '../../core/quick.js';
 
 // Tuesday.
 const today = '2026-12-15';
@@ -112,4 +112,80 @@ test('the word at the cursor that starts with @, # or +', () => {
   assert.equal(tokenAt('C#', 2), null);
   assert.equal(tokenAt('Ask @mira ', 10), null);
   assert.equal(tokenAt('Call +49', 8), null);
+});
+
+test('a sign with its value: due, start, repeat, wherever it stands', () => {
+  assert.deepEqual(line('Buy bread 📅 fri'), ['Buy bread', 'due Fri 18 Dec']);
+  assert.deepEqual(read('Buy bread 🛫 tomorrow').found, [{ kind: 'start', value: '2026-12-16', src: '🛫 tomorrow', label: 'hidden until Wed 16 Dec' }]);
+  assert.deepEqual(line('📅 2027-01-05 Renew the pass'), ['Renew the pass', 'due Tue 5 Jan']);
+  assert.deepEqual(line('Renew 📅2w the pass'), ['Renew the pass', 'due Tue 29 Dec']);
+  assert.deepEqual(line('Plan the trip 📅 next week'), ['Plan the trip', 'due Mon 21 Dec']);
+  assert.deepEqual(line('Brot kaufen 📅 Freitag'), ['Brot kaufen', 'due Fri 18 Dec']);
+  assert.deepEqual(line('Buy bread 📅 Friday'), ['Buy bread', 'due Fri 18 Dec']);
+  assert.deepEqual(read('Water the plants 🔁 every week').found, [{ kind: 'repeat', value: 'every week', src: '🔁 every week', label: 'repeats every week' }]);
+  for (const rule of ['every day', 'every weekday', 'every 2 weeks', 'every week when done', 'every month on the 1st', 'every week on Monday, Friday', 'every monday']) {
+    assert.deepEqual(line(`Water 🔁 ${rule} the plants`), ['Water the plants', `repeats ${rule}`]);
+  }
+  assert.deepEqual(line('Water the plants 🔁 every week 📅 fri 🛫 thu @mira !2 +kitchen'), ['Water the plants', 'repeats every week', 'due Fri 18 Dec', 'hidden until Thu 17 Dec', '@mira', 'high priority', '+kitchen']);
+});
+
+test('with 📅 the last word stays a word; one due date at most, the last', () => {
+  assert.deepEqual(line('📅 fri Drinks on monday'), ['Drinks on monday', 'due Fri 18 Dec']);
+  assert.deepEqual(line('Plan 📅 mon the trip 📅 fri'), ['Plan 📅 mon the trip', 'due Fri 18 Dec']);
+  // A start date is no due date.
+  assert.deepEqual(line('Buy bread 🛫 thu fri'), ['Buy bread', 'hidden until Thu 17 Dec', 'due Fri 18 Dec']);
+});
+
+test('a sign without a value: text inside, dropped at the end; and back to text as a whole', () => {
+  plain('Put 📅 on the wall');
+  plain('Draw 🔁 for Leo');
+  assert.equal(read('Buy bread 📅').text, 'Buy bread');
+  assert.equal(read('Buy bread @mira 🔁 ').text, 'Buy bread');
+  assert.equal(read('📅').text, '📅');
+  assert.deepEqual(line('Buy bread 📅 fri', { plain: ['📅 fri'] }), ['Buy bread 📅 fri']);
+  // A title takes no dates.
+  assert.deepEqual(line('Buy bread 📅 fri', { day: false }), ['Buy bread 📅 fri']);
+});
+
+test('the signs on offer: in an empty field, at the start of a word, by what they mean, and each only while it can be added', () => {
+  const at = (text, i = text.length) => signsAt(text, i, read(text).found)?.list.map((x) => x.sign).join(' ') ?? null;
+  assert.equal(at(''), '📅 🛫 @ # + ! 🔁');
+  assert.equal(at('Buy bread '), '📅 🛫 @ # + ! 🔁');
+  assert.equal(at('Buy bread'), null);
+  assert.equal(at('b'), null, 'one letter is no question');
+  assert.equal(at('Buy bread du'), '📅');
+  assert.equal(at('Buy bread hid'), '🛫');
+  assert.equal(at('Buy bread date'), '📅 🛫');
+  assert.equal(at('Buy bread person'), '@');
+  assert.equal(at('Buy bread rep'), '🔁');
+  assert.equal(at('Buy bread 📅 fri '), '🛫 @ # + ! 🔁');
+  assert.equal(at('Buy bread fri @mira +kitchen !1 '), '🛫 @ # 🔁');
+  assert.equal(at('Buy bread', 4), null, 'in front of a word');
+  assert.equal(at('Buy  bread', 4), '📅 🛫 @ # + ! 🔁');
+  assert.deepEqual(signsAt('Buy bread du', 12, []), { from: 10, to: 12, list: [SIGNS[0]] });
+  assert.ok(SIGNS.every((x) => x.sign && x.meaning));
+});
+
+test('each sign that is offered is understood with the first value it leads to', () => {
+  for (const { sign } of SIGNS.filter((x) => !'@#+'.includes(x.sign))) {
+    const text = `Buy bread ${sign}`;
+    const v = valuesAt(text, text.length, today);
+    assert.ok(v.list.length > 2, sign);
+    for (const x of v.list) assert.equal(read(`${text.slice(0, v.from)}${x.name}`).found.length, 1, `${sign} ${x.name}`);
+  }
+});
+
+test('the values after a sign narrow as they are typed', () => {
+  const at = (text) => valuesAt(text, text.length, today)?.list.map((x) => x.name) ?? null;
+  assert.deepEqual(at('Buy bread 📅'), ['today', 'tomorrow', 'thu', 'fri', 'sat', 'sun', 'mon', 'next week']);
+  assert.deepEqual(valuesAt('Buy bread 📅 fr', 15, today), { from: 13, to: 15, list: [{ name: 'fri', label: 'Fri 18 Dec' }] });
+  assert.deepEqual(at('Buy bread 📅 to'), ['today', 'tomorrow']);
+  assert.deepEqual(valuesAt('Buy bread 🛫 24.12.', 19, today).list, [{ name: '24.12.', label: 'Thu 24 Dec' }]);
+  assert.deepEqual(at('Buy bread 📅 fri '), null);
+  assert.deepEqual(at('Buy bread 📅 xyz'), null);
+  assert.deepEqual(at('Water 🔁 every m'), ['every month', 'every month on the 1st']);
+  assert.deepEqual(at('Pay !'), ['!1', '!2', '!3', '!4', '!5']);
+  assert.equal(at('Pay !1'), null);
+  assert.equal(at('Wow!'), null);
+  assert.equal(at('Buy bread'), null);
 });

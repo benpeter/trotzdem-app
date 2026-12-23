@@ -275,7 +275,7 @@ export const HELP = [
   { group: 'task', keys: 'merged approved 2 comments', text: 'why a waiting task is back under Today: something happened on GitHub (⌘, turns this on and says for what)' },
   { group: 'task', keys: '⌫', text: 'in d, s, ⇧R, !, a: clear the value' },
   { group: 'find', id: 'commands', text: 'all commands: type part of a name, or its first letters, and ⏎ runs it' },
-  { group: 'find', id: 'new', text: 'new task (⌘⏎ adds and starts it), in one go if you like: Buy bread fri @mira +kitchen #a/home !1. tab takes a suggestion, ⇧tab turns the last thing understood back into text' },
+  { group: 'find', id: 'new', text: 'new task (⌘⏎ adds and starts it), in one go if you like: Buy bread fri @mira +kitchen #a/home !1; the list shows the signs and what they mean. tab takes a suggestion, ⇧tab turns the last thing understood back into text' },
   { group: 'find', id: 'find', text: 'search the list you see (⌘⏎ makes what you typed a new task)' },
   { group: 'find', id: 'filter', text: 'filter any view: a area, + project, # tag, @ person (⌘F esc clears)' },
   { group: 'find', id: 'group', text: 'group any view: d due date, a area, + project, # tag, @ person (the same key or g esc ungroups)' },
