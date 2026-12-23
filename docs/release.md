@@ -31,6 +31,9 @@ an item says that the App Store edition doesn't have it. The check "Pull request
 these types and refuses it for the others. It also refuses `BREAKING CHANGE:` without a `!` in the title, and
 `[skip ci]` or `[skip release]`, with which a change would be left out unseen.
 
+GitHub wraps the description at about 72 characters when it squashes. The notes join such lines again, so a merge with GitHub's
+button needs nothing more. What a merge would write is the field `viewerMergeBodyText(mergeType: SQUASH)` of a pull request in GitHub's GraphQL API.
+
 ## What happens then
 
 1. `version.yml` runs the tests on `main`. Then semantic-release looks at the commits since the last version tag. If one of

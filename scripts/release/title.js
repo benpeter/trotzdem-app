@@ -13,6 +13,7 @@ export function problems(title, body) {
   if (change.releases && !items.length) found.push('This releases a version, so the description needs a section "## What\'s new" with a list: one item for each thing a user notices.');
   if (!change.releases && items.length) found.push(`A "${change.type}" change releases nothing, so its "What's new" would never be shown. Take the section out, or change the type.`);
   if (change.releases && other.length) found.push(`In "What's new" only list items are shown. This is none: ${other[0]}`);
+  for (const x of items) if (/ [-*+] /.test(x)) found.push(`GitHub wraps this text, and a line that starts with -, * or + would be an item of its own. Write it without: ${x}`);
   for (const x of items) if (/download[ -]only\W*$/i.test(x) && !x.endsWith(` ${DOWNLOAD_ONLY}`)) found.push(`An item for the download ends in ${DOWNLOAD_ONLY}: ${x}`);
   return found;
 }

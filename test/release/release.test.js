@@ -244,7 +244,11 @@ test('the text of a pull request: a conventional title, and what is new exactly 
   assert.deepEqual(problems('fix!: x', `${items}\nBREAKING CHANGE: y`), []);
   for (const word of ['[skip release]', '[skip ci]', '[no ci]', 'skip-checks: true']) for (const title of ['fix: x', 'docs: x']) assert.equal(problems(title, `${word}\n\n${title === 'fix: x' ? items : ''}`).length, 1, word);
   assert.match(problems('fix: x', section('One').replace('- One', 'One'))[0], /list/);
-  assert.match(problems('fix: x', `${items}Prose`)[0], /Prose/);
+  assert.match(problems('fix: x', `${items}\nProse`)[0], /Prose/);
+  // Right under an item it is part of it, as GitHub shows it.
+  assert.deepEqual(problems('fix: x', `${items}and more.`), []);
+  // GitHub could wrap in front of it, and the rest would be an item of its own.
+  for (const x of ['One - or two', 'One + two', 'One * two']) assert.match(problems('fix: x', section(x))[0], /of its own/, x);
   assert.deepEqual(problems('fix: x', section('One. **Download only**')), []);
   for (const x of ['One. Download only', 'One. **download only**', 'One **Download only**.']) assert.match(problems('fix: x', section(x))[0], /Download only/, x);
   // The template: to be filled in for a fix, fine as it is for the rest, and nothing in it breaks.
