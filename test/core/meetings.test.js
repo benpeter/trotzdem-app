@@ -1,0 +1,126 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { parseFile } from '../../core/file.js';
+import { fromCalendar, inWindow, meetingViews, nextChange } from '../../core/meetings.js';
+import { parsePeople } from '../../core/people.js';
+
+const today = '2026-12-15';
+const at = (hm) => Date.parse(`2026-12-15T${hm}:00Z`);
+const person = (name, address, more = {}) => ({ name, address, ...more });
+const me = person('Priya Example', 'priya@example.com', { me: true });
+const mira = person('Mira Example', 'mira@example.com');
+const leo = person('Leo Example', 'leo@example.com');
+const event = (x) => ({ id: 'e1', title: 'Weekly with Mira', start: at('10:00'), end: at('10:30'), allDay: false, cancelled: false, declined: false, calendar: 'work', people: [me, mira], ...x });
+const cal = (...events) => fromCalendar(events.map(event));
+const tasks = parseFile('a.md', [
+  '- [ ] Ask Mira about the oven #now #agenda/mira', '- [ ] Mira sends the plan #wf #agenda/mira 🛫 2027-01-04', '- [ ] Later with Mira #now #agenda/mira 🛫 2027-01-04',
+  '- [ ] Both #next #agenda/leo #agenda/mira', '- [ ] Leo #agenda/leo', '- [ ] Team lunch #now #agenda/team', '- [ ] Nothing #now', '- [ ] Working #now #doing #agenda/mira',
+].join('\n')).tasks;
+const known = parsePeople('- @mira: Mira Example, mira@example.com\n- @leo: Leo Example, leo@example.com');
+const views = (meetings, x = {}) => meetingViews(inWindow(meetings, { now: at('09:55'), before: 10, ...x }), { tasks, people: known, today, ...x });
+const brief = (v) => v.map((m) => [m.title, m.phase, m.groups.map((g) => [g.name, g.tasks.map((t) => t.description.split(' #')[0])])]);
+
+test('what counts as a meeting: not all day, declined, cancelled or alone; rooms and oneself are no people', () => {
+  assert.equal(cal({}).length, 1);
+  assert.deepEqual(cal({})[0], { source: 'calendar', id: `calendar:e1:${at('10:00')}`, title: 'Weekly with Mira', start: at('10:00'), end: at('10:30'), size: 2, people: [{ name: 'Mira Example', address: 'mira@example.com' }] });
+  for (const x of [{ allDay: true }, { declined: true }, { cancelled: true }, { end: at('10:00') + 13 * 3600e3 }]) assert.deepEqual(cal(x), [], JSON.stringify(x));
+  assert.deepEqual(cal({ people: [me, mira, person('Room 4', 'room@example.com', { room: true })] })[0].people.length, 1);
+  assert.deepEqual(cal({ people: [mira, { ...mira, name: '' }] })[0].people, [{ name: 'Mira Example', address: 'mira@example.com' }]);
+});
+
+test('a forwarded copy and the original are one meeting, others at the same time are two', () => {
+  const one = cal({}, { id: 'e2', title: 'FW: Weekly with Mira', people: [me, leo] });
+  assert.deepEqual(one.map((m) => [m.title, m.people.map((p) => p.name)]), [['Weekly with Mira', ['Mira Example', 'Leo Example']]]);
+  assert.equal(cal({}, { id: 'e2', title: 'WG: weekly with mira ' }).length, 1);
+  assert.equal(cal({}, { id: 'e2', title: 'Another name' }).length, 1, 'the same people');
+  assert.equal(cal({}, { id: 'e2', title: 'Lunch', people: [me, leo] }).length, 2);
+  assert.equal(cal({}, { id: 'e1', start: at('12:00'), end: at('12:30') }).length, 2, 'the next of a series');
+});
+
+test('from the lead time before the start until the end, for each choice', () => {
+  for (const before of [0, 2, 5, 10, 15, 30]) {
+    const phase = (now) => inWindow(cal({}), { now, before })[0]?.phase ?? null;
+    assert.equal(phase(at('10:00') - before * 60e3 - 1), null, `${before}: too early`);
+    assert.equal(phase(at('10:00') - before * 60e3), before ? 'soon' : 'now', `${before}: lead`);
+    assert.equal(phase(at('10:00')), 'now');
+    assert.equal(phase(at('10:30') - 1), 'now');
+    assert.equal(phase(at('10:30')), null);
+  }
+  // A huddle has no end and no lead.
+  assert.equal(inWindow([{ source: 'slack', id: 's', title: '', start: at('10:00'), end: null, size: 2, people: [] }], { now: at('18:00'), before: 10 })[0].phase, 'now');
+});
+
+test('when it changes next: lead, start and end', () => {
+  const next = (now) => nextChange(cal({}), { now, before: 10 });
+  assert.equal(next(at('09:00')), at('09:50'));
+  assert.equal(next(at('09:50')), at('10:00'));
+  assert.equal(next(at('10:00')), at('10:30'));
+  assert.equal(next(at('10:30')), null);
+});
+
+test('the open tasks for the people, by person, waiting ones too; what sleeps stays asleep unless it waits', () => {
+  const [m] = views(cal({ people: [me, mira, leo] }));
+  assert.deepEqual(brief([m]), [['Weekly with Mira', 'soon', [['Mira', ['Ask Mira about the oven', 'Both', 'Mira sends the plan']], ['Leo', ['Leo']]]]]);
+  assert.equal(m.count, 4);
+  assert.deepEqual(m.questions, []);
+});
+
+test('nothing for a meeting without anything for its people', () => {
+  assert.deepEqual(views(cal({ people: [me, person('Oskar Example', 'oskar@example.com')] })), []);
+  assert.deepEqual(views(cal({ people: [me, mira] }), { tasks: [] }), []);
+});
+
+test('back to back and overlapping: the running one first, then the next; two at once, the one with things first', () => {
+  const two = cal({}, { id: 'e2', title: 'Leo', start: at('10:30'), end: at('11:00'), people: [me, leo] });
+  assert.deepEqual(brief(views(two, { now: at('10:25') })).map((x) => x.slice(0, 2)), [['Weekly with Mira', 'now'], ['Leo', 'soon']]);
+  assert.deepEqual(brief(views(two, { now: at('10:30') })).map((x) => x.slice(0, 2)), [['Leo', 'now']]);
+  const same = cal({ id: 'a', title: 'A', people: [me, leo] }, { id: 'b', title: 'B', people: [me, mira] });
+  assert.deepEqual(views(same, { now: at('10:05') }).map((m) => m.title), ['B', 'A'], 'more for Mira');
+  const over = cal({ people: [me, leo] }, { id: 'e2', title: 'Late', start: at('10:15'), people: [me, mira] });
+  assert.deepEqual(views(over, { now: at('10:10') }).map((m) => [m.title, m.phase]), [['Weekly with Mira', 'now'], ['Late', 'soon']]);
+  assert.deepEqual(views(over, { now: at('10:20') }).map((m) => m.title), ['Late', 'Weekly with Mira'], 'started last');
+  // A task shows once.
+  const all = views(cal({ people: [me, mira] }, { id: 'e2', title: 'Late', start: at('10:15'), people: [me, mira, leo] }), { now: at('10:20') });
+  assert.equal(new Set(all.flatMap((m) => m.groups.flatMap((g) => g.tasks))).size, all.reduce((n, m) => n + m.count, 0));
+});
+
+test('only the address decides; a name that fits a tag with open tasks is asked about, at most two', () => {
+  const asks = (people, note = '', more = {}) => views(cal({ people: [me, ...people], ...more }), { people: parsePeople(note) }).flatMap((m) => m.questions.map((q) => [q.name ?? q.meeting, q.tag]));
+  assert.deepEqual(asks([mira]), [['Mira Example', 'mira']]);
+  assert.deepEqual(asks([mira, leo, person('Team Example', 't@example.com')]), [['Mira Example', 'mira'], ['Leo Example', 'leo']]);
+  assert.deepEqual(asks([person('Oskar Example', 'oskar@example.com')], '', { title: 'Sync' }), []);
+  // Someone else has that tag already; the same person with another address is asked once more.
+  assert.deepEqual(asks([person('Mira Other', 'mira@example.org')], '- @mira: Mira Example, mira@example.com', { title: 'Sync' }), []);
+  assert.deepEqual(asks([person('Mira Example', 'mira@example.org')], '- @mira: Mira Example, mira@example.com'), [['Mira Example', 'mira']]);
+  // Answered with nobody.
+  assert.deepEqual(asks([mira], '- nobody: Mira Example, mira@example.com', { title: 'Sync' }), []);
+  // The best tag for one person; a tag for one of two people that fit is asked for each.
+  const v = views(cal({ people: [me, mira] }), { people: [] });
+  assert.deepEqual([v[0].count, v[0].groups], [0, []]);
+  assert.deepEqual(v[0].questions[0], { name: 'Mira Example', address: 'mira@example.com', tag: 'mira' });
+});
+
+test('a tag can be a meeting: by its title, also asked about', () => {
+  const team = { title: 'Team weekly', people: [me, person('Oskar Example', 'oskar@example.com')] };
+  assert.deepEqual(brief(views(cal(team), { people: parsePeople('- @team: meeting "team  Weekly"') })), [['Team weekly', 'soon', [['Team', ['Team lunch']]]]]);
+  assert.deepEqual(views(cal(team))[0].questions, [{ meeting: 'Team weekly', tag: 'team' }]);
+  assert.deepEqual(views(cal(team), { people: [...known, ...parsePeople('- nobody: meeting "Team weekly"')] }), []);
+  assert.deepEqual(views(cal({ ...team, title: 'Teamwork' })), [], 'whole words only');
+  // An event of one's own is no meeting to ask about, unless the note names it.
+  assert.deepEqual(views(cal({ ...team, people: [] })), []);
+  assert.equal(views(cal({ ...team, people: [] }), { people: parsePeople('- @team: meeting "Team weekly"') }).length, 1);
+});
+
+test('above fifteen invited only those known by address count, without questions', () => {
+  const crowd = Array.from({ length: 15 }, (_, i) => person(`Guest${i} Example`, `g${i}@example.com`));
+  const v = views(cal({ people: [me, leo, mira, ...crowd] }), { people: parsePeople('- @mira: mira@example.com') });
+  assert.deepEqual(brief(v), [['Weekly with Mira', 'soon', [['Mira', ['Ask Mira about the oven', 'Both', 'Mira sends the plan']]]]]);
+  assert.deepEqual(v[0].questions, []);
+});
+
+test('someone from Slack counts by the id, not by the name', () => {
+  const huddle = [{ source: 'slack', id: 'slack:1', title: 'Huddle', start: at('09:00'), end: null, size: 2, people: [{ name: 'Mira Example', slack: 'U0SAMPLE1' }] }];
+  assert.deepEqual(brief(views(huddle, { people: parsePeople('- @mira: slack U0SAMPLE1') }))[0][2][0][0], 'Mira');
+  const v = views(huddle);
+  assert.deepEqual([v[0].groups, v[0].questions], [[], [{ name: 'Mira Example', slack: 'U0SAMPLE1', tag: 'mira' }]]);
+});
