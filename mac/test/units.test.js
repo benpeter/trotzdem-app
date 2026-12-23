@@ -80,3 +80,17 @@ test('who is in a huddle: from the small tree of its window, never from the mess
   assert.equal(run.stdout, '');
   assert.equal(run.status, 0);
 });
+
+test('the notification of a meeting: in privacy mode nothing in it names anyone', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'tro-units-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const program = join(dir, 'notice');
+  const built = spawnSync('swiftc', ['-swift-version', '5', '-parse-as-library', join(mac, 'notice.swift'), join(mac, 'test/notice-checks.swift'), '-o', program], { encoding: 'utf8' });
+  assert.equal(built.status, 0, built.stderr);
+  const run = spawnSync(program, { encoding: 'utf8' });
+  assert.equal(run.stdout, '');
+  assert.equal(run.status, 0);
+  // The app makes it nowhere else.
+  const main = readFileSync(join(mac, 'main.swift'), 'utf8');
+  assert.match(main, /case "meeting":\n\s+send\(MeetingNotice\.content\(body, privacy: privacy\)\)\n/);
+});

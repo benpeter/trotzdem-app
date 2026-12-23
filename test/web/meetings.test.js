@@ -27,8 +27,8 @@ test('the small window and the menu bar: who and how much, for the first with an
 });
 
 test('the notification', () => {
-  assert.deepEqual(notice(m(), at(0)), { title: 'Weekly with Mira: 3 things', text: 'In 10 min · Mira' });
-  assert.deepEqual(notice(m({ phase: 'now', names: ['Mira', 'Leo'] }), at(10)), { title: 'Weekly with Mira: 3 things', text: 'Now · Mira, Leo' });
+  assert.deepEqual(notice(m(), at(0)), { title: 'Weekly with Mira: 3 things', text: 'In 10 min · Mira', unnamed: '3 things for your next meeting' });
+  assert.deepEqual(notice(m({ phase: 'now', names: ['Mira', 'Leo'] }), at(10)), { title: 'Weekly with Mira: 3 things', text: 'Now · Mira, Leo', unnamed: '3 things for this meeting' });
 });
 
 test('a huddle has no title: whom it is with says it', () => {
@@ -36,4 +36,13 @@ test('a huddle has no title: whom it is with says it', () => {
   assert.equal(headline(h, { now: at(1), time }), 'Now: Huddle with Mira');
   assert.equal(headline({ ...h, names: [] }, { now: at(1), time }), 'Now: a huddle');
   assert.equal(notice(h, at(0)).title, 'Huddle with Mira: 3 things');
+});
+
+test('for privacy mode, the notification comes with a text that has the number only', () => {
+  const mute = (x, now = at(0)) => notice(m(x), now).unnamed;
+  assert.equal(mute({}), '3 things for your next meeting');
+  assert.equal(mute({ count: 1 }), '1 thing for your next meeting');
+  assert.equal(mute({ phase: 'now' }, at(12)), '3 things for this meeting');
+  assert.equal(mute({}, at(10)), '3 things for this meeting', 'it starts right now');
+  assert.equal(mute({ source: 'slack', title: '', phase: 'now', start: at(0), end: null }), '3 things for this meeting');
 });
