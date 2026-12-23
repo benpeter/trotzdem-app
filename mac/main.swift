@@ -375,6 +375,9 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScr
     // The app that was active before us, to hand the keyboard back to when Trotzdem collapses.
     var previousApp: NSRunningApplication?
     var activating = false
+    // When macOS last made Trotzdem the active app, and when Trotzdem last asked it for that by opening itself.
+    var arrived = Date.distantPast
+    var asked = Date.distantPast
     let launchedAt = Date()
     // A tro:// link that came before the page could take it (opening Trotzdem with a link).
     var pendingLink: String?
@@ -404,6 +407,10 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScr
 
     // The last other app to lose activation is the one Trotzdem took it from.
     func applicationWillFinishLaunching(_ note: Notification) {
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] note in
+            guard let self else { return }
+            if note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication == .current { self.arrived = Date() }
+        }
         NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didDeactivateApplicationNotification, object: nil, queue: .main
         ) { [weak self] note in
@@ -447,7 +454,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScr
     // ⌘-Tab (or the Dock) to Trotzdem opens the full view; right after launch it stays a floater.
     func applicationDidBecomeActive(_ note: Notification) {
         guard vault == nil || Date().timeIntervalSince(launchedAt) > 2 else { return }
-        expand()
+        if ownRequest { takeKeyboard() } else { expand() }
     }
 
     func applicationWillTerminate(_ note: Notification) {
@@ -457,7 +464,12 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScr
 
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
-        expand()
+        if ownRequest {
+            takeKeyboard()
+            asked = .distantPast
+        } else {
+            expand()
+        }
         return false
     }
 
@@ -805,6 +817,19 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScr
         panel.makeFirstResponder(web)
     }
 
+    // What macOS says now may be the answer to bringForward's own request. It can come late, when the full view has been
+    // left again, so it must not make Trotzdem active once more.
+    var ownRequest: Bool { mode == "full" && Date().timeIntervalSince(asked) < 3 }
+
+    func takeKeyboard() {
+        for wait in [0, 0.2] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
+                guard let self, self.mode == "full", NSWorkspace.shared.frontmostApplication == .current else { return }
+                self.panel.makeKeyAndOrderFront(nil)
+            }
+        }
+    }
+
     // The full view in front of all windows, with the keyboard, and Trotzdem the active app.
     // What macOS says is in front decides: NSApp.isActive can be true while another app still has the menu bar.
     func bringForward() {
@@ -817,16 +842,18 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScr
         guard elsewhere, !activating else { return }
         // macOS may leave an app inactive that asks for itself, as after a shortcut: then it is opened as from the Dock.
         activating = true
+        let start = Date()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
             guard let self else { return }
-            // Not when it shrank meanwhile, or a third app was chosen.
-            guard self.mode == "full", NSWorkspace.shared.frontmostApplication == before else { self.activating = false; return }
+            // Not when it shrank meanwhile, or a third app was chosen, or it was active already and has been left again.
+            guard self.mode == "full", self.arrived < start, NSWorkspace.shared.frontmostApplication == before else { self.activating = false; return }
             // Being opened comes back here, so once: another try has to wait.
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.activating = false }
             self.gateway.note("window: opened to be active (active \(NSApp.isActive), key \(self.panel.isKeyWindow))")
             let how = NSWorkspace.OpenConfiguration()
             how.activates = true
             how.addsToRecentItems = false
+            self.asked = Date()
             NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: how) { _, error in
                 if let error { DispatchQueue.main.async { self.gateway.note("window: not opened: \(error.localizedDescription)") } }
             }
@@ -1257,7 +1284,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScr
         collapseTimer?.invalidate()
         collapseTimer = nil
         // Clicked while another app is active.
-        if mode == "full", !NSApp.isActive || NSWorkspace.shared.frontmostApplication != .current { bringForward() }
+        if mode == "full", !ownRequest, !NSApp.isActive || NSWorkspace.shared.frontmostApplication != .current { bringForward() }
     }
 
     func windowDidMove(_ note: Notification) {
