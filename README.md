@@ -28,7 +28,8 @@ suggestion model and the server are in the app.
 
 | | Download | Mac App Store |
 | --- | --- | --- |
-| `⌥⌘]` (below) | Mail, Safari, Chrome and Slack | Mail, Safari and Chrome |
+| `⌥⌘]` (below) | Mail, Safari, Chrome and Slack, and selected text in every other app | Mail, Safari and Chrome |
+| Services › Add to Trotzdem | selected text in every app | the same |
 | Models for suggestions | multilingual-e5-small, EmbeddingGemma, Ollama | multilingual-e5-small |
 | New versions | Trotzdem installs them, if you want | the App Store does |
 | Runs | with your rights | in the macOS sandbox, with access to the folder you choose |
@@ -71,6 +72,15 @@ App Store edition) it does the same for the message you point at or the thread y
 the page in the front tab: its title, linking to it. A pull request, an issue or a discussion on GitHub becomes its
 title and the reference as the link: "Faster product images acme/web-shop#12". The first time, macOS asks whether Trotzdem may
 control the browser.
+
+In every other app `⌥⌘]` takes the text you have selected, on one line, and links to the web page or the document it is in when
+the app says which (not in the App Store edition). This needs the Accessibility permission, like Slack. Trotzdem never reads a
+password field, and says so when nothing is selected. `l` on such a task opens the document; a file that could run is only shown
+in Finder.
+
+Both editions also have "Add to Trotzdem" in the Services menu, in the menu of the app you are in and with a right click on
+selected text. It needs no permission, but macOS hands over the text only, without a link. You can give it a shortcut in System
+Settings › Keyboard › Keyboard Shortcuts › Services.
 
 The Window menu has what other Mac apps have there. `⌘M` (or `⌘W`) minimizes the full view to the
 floater, and `⌘H` hides Trotzdem; the hotkeys, `⌘-Tab`, the Dock and the menu bar bring it back. Zoom
@@ -167,7 +177,7 @@ and `?` for every key (both below). After a key that asks for a second one, it s
 | `⌃🌐F` `⌃🌐C` | fill the screen, center the full view |
 | `⌃🌐←` `→` `↑` `↓` | the left, right, top or bottom half of the screen; `⌃🌐R` goes back (see above) |
 | `⌥⌘[` | new task from anywhere, filled with the clipboard (see above) |
-| `⌥⌘]` | in Mail, Slack, Chrome or Safari: a task from the selected mail, the Slack message or thread, or the page, linking to it (see above) |
+| `⌥⌘]` | in Mail, Slack, Chrome or Safari: a task from the selected mail, the Slack message or thread, or the page, linking to it; elsewhere from the selected text (see above) |
 | `l` | open the task's link: its mail, Slack message or first web link (below) |
 | `⌥⌘P` | privacy, from anywhere (see above) |
 | `?` | all keys, with a field to find one (below) |
@@ -221,6 +231,16 @@ time; emptied, the step is done. `⌘,` › Tasks turns the question off.
 In your note it is a bullet under the task, `- 👣 find the key`, in the same place as where you stopped. Waiting tasks aren't
 asked about, and neither are several snoozed at once. How often a task was snoozed is kept on this Mac, not in your notes; with the second snooze a task
 gets a block id (`^tro-…`), so the count stays with it when you edit or move it.
+
+### Back at your desk
+
+After 15 minutes or more away, the floater can say for 15 seconds where you stopped, or the first small step: "You were at: the
+prices of page 2", with the task under it. It is the task you are working on, else the one you paused last. Without such a line
+nothing changes. There is no sound, your keyboard stays where it is, and in privacy mode nothing shows. A meeting with tasks for
+its people goes first.
+
+It is off until you turn it on in Settings › General. Trotzdem then asks macOS how long ago the last input was and whether the
+screen is locked, not what you type.
 
 ### What is done
 
@@ -569,6 +589,16 @@ Trotzdem brings three actions, in Shortcuts and in Spotlight, without you buildi
 They are there in English and German. No window opens; if Trotzdem isn't running, macOS starts it in the
 background. Without a current task the last two say so and change nothing, and both need the Mac unlocked.
 Each returns the task's text, so a shortcut of your own can go on with it.
+
+## Focus
+
+A Focus of your Mac can choose the areas Trotzdem shows. In System Settings › Focus, pick one, then Add Filter › Trotzdem. Choose
+the areas; with "All but These" it shows the rest instead, so Work can show work and Personal everything else. "Privacy Mode"
+turns privacy on for as long as the Focus lasts, unless you change it yourself meanwhile.
+
+The list, the inbox and all tasks then say "Focus: work" at the top. Tasks without an area always show, and so do the task you are
+working on and those for a meeting. Reviews and what you got done stay whole. `esc` shows all areas until the Focus changes;
+`⌘K` has that too, and the way back.
 
 ## Reviews
 
