@@ -727,7 +727,7 @@ emoji fields.
 
 ## Build it
 
-It needs Node 22 or later and Xcode.
+It needs Node 22 or later and Xcode. Plugins and their tests need the Node from nodejs.org: Homebrew's is in several files, and a plugin's sandbox lets it read only one.
 
 ```sh
 npm ci
