@@ -211,6 +211,26 @@ It is a bullet under the task in your note, `- ⏸️ page 4, the table`, indent
 around it. It has no checkbox, so it is no task, and you can write, change or delete it by hand. It is an
 undo step of its own. The next occurrence of a repeating task starts without it.
 
+### The first small step
+
+When you snooze a task for the third time (`s`), Trotzdem asks once what the first small step is. `⏎` saves it, `esc` or `↓` skips, and it
+closes by itself like "Where was I". `-` in the empty line offers to give the task up, and `-` again cancels it. The step shows under the task
+in the list, and in the floater while you work on it, until you save where you stopped instead. "First small step…" in `⌘K` changes it at any
+time; emptied, the step is done. `⌘,` › Tasks turns the question off.
+
+In your note it is a bullet under the task, `- 👣 find the key`, in the same place as where you stopped. Waiting tasks aren't
+asked about, and neither are several snoozed at once. How often a task was snoozed is kept on this Mac, not in your notes; with the second snooze a task
+gets a block id (`^tro-…`), so the count stays with it when you edit or move it.
+
+### What is done
+
+`⇧X` also shows what you finished today, struck through where it was in the list, in the inbox and in All tasks. What had no place in the list
+is at its end. `x` on one opens it again; one that repeats stays done, as the next one is there already. `⇧X` again hides them, and the next day starts without.
+
+`r` `x`, or "What did I get done?" in `⌘K`, lists finished tasks by day: `1` today, `2` this week, `3` last week, `4` the last 30 days. `g` groups them
+by project, person, area or tag, `/` and `⌘F` narrow them, and `⌘C` copies the list as text without tags, or the tasks you selected. It goes by the
+date behind `✅`; cancelled tasks aren't in it.
+
 `⌘F` narrows the full view to one area (`a` then the area's letter), project (`+`), tag (`#`) or
 person (`@`, the `#agenda/…` tags), with tab completing from what is in use. Nested projects and tags count (`+kitchen` shows
 `#p/kitchen/tiles`). The filter stays on in All tasks, the inbox and the reviews, the title shows it, and
@@ -563,6 +583,10 @@ marking it.
 - Weekly: the `#next` tasks by area, then `#now` tasks older than a week without a due date. It
   notes how many `#next` tasks start later and which areas have no `#now` task.
 - Monthly: every `#later` task by area.
+
+The weekly review starts with up to three old tasks: the oldest of those open for more than 90 days that have no date to come, aren't active, pinned or in the
+top 3 and don't repeat. `j` keeps one, `1` `2` `3` or a date plans it, `-` lets it go. It asks about the same ones until the review is done or the week is
+over, and about one you kept again after 90 days.
 
 ## Suggestions
 

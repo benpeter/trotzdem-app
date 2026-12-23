@@ -457,7 +457,7 @@ const row = (t, i, sel, opts) => `<div class="row${sel ? ' sel' : ''}${marked(t)
   + `<span class="meta">${meta(t, sel && linkAt(), opts)}</span>${suggestStrip(t, sel)}</div>`;
 
 // Where you stopped, or the first small step.
-const whereText = (t) => (t.step ? `👣 ${t.where}` : t.where);
+const whereText = (t) => (t.step ? `First: ${t.where}` : t.where);
 const activeCard = (t, sel) => `<div class="active-card${sel ? ' sel' : ''}${marked(t)}" data-i="0">`
   + '<div class="eyebrow">Working on</div>'
   + `<div class="title">${textHtml(t, { at: sel && linkAt() })}</div>`
@@ -2352,7 +2352,7 @@ function toggleFloaterTop3() {
 
 // What each command does (web/commands.js has their keys and names), with the key that was pressed.
 const RUN = {
-  down: (e) => (e.key === 'j' && inOld() ? keepOld() : e.shiftKey || e.key === 'J' ? extend(1) : move(1)),
+  down: (e) => (e.key === 'j' && inOld() ? !e.repeat && keepOld() : e.shiftKey || e.key === 'J' ? extend(1) : move(1)),
   up: (e) => (e.shiftKey || e.key === 'K' ? extend(-1) : move(-1)),
   first: (e) => (e.shiftKey ? extend(-Infinity) : move(-Infinity)),
   last: (e) => (e.shiftKey ? extend(Infinity) : move(Infinity)),

@@ -100,6 +100,13 @@ the work, and `Controller.command` in `mac/main.swift` what only the app can. A 
 field offers (`SIGNS`) and the values after each, so nothing is offered that isn't understood. The page shows it
 and sends the text and the rest apart (`set`), so the gateway writes the line with the same functions the keys use.
 
+`server/memory.js` keeps what isn't in the notes in `memory.json` next to the settings: how often a task was snoozed, that it was asked for its first small step, when an old
+one was kept, and which old ones the weekly review asks about. A task is known there by its block id, if it has one, and by its note and title; changing the title
+in Trotzdem takes the entry along. `note` in `server/api.js` updates it after each action, as part of the same undo step.
+
+Finished tasks come into a view as if they were open (`finished` in `core/views.js`), so they land where they were; `done=1` asks for today's. The view `done`
+lists those of a `period` (`today`, `week`, `lastWeek`, `month`).
+
 `server/github.js` asks GitHub about the references in open tasks (`core/mentions.js` finds them; a short mention of one the task names in full is only a link), once the settings
 turn it on: one GraphQL query per account and round. Which account read a repository is remembered; the others are
 asked when it can't any more. A round GitHub gives up on is asked in halves. `core/news.js` compares each answer with
