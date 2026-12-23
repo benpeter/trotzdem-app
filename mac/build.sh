@@ -89,7 +89,7 @@ plist CFBundleIdentifier -string "$id"
 plist CFBundleShortVersionString -string "${VERSION:-0.1.0}"
 plist CFBundleVersion -string "${BUILD:-1}"
 plist CFBundleURLTypes.0.CFBundleURLName -string "$id.task"
-plist CFBundleURLTypes.0.CFBundleURLSchemes.0 -string "${TROTZDEM_SCHEME:-tro}"
+plist CFBundleURLTypes.0.CFBundleURLSchemes -json "[\"${TROTZDEM_SCHEME:-tro}\"]"
 plist BuildMachineOSBuild -string "$(sw_vers -buildVersion)"
 plist DTPlatformName -string macosx
 plist DTPlatformVersion -string "$(xcrun --sdk macosx --show-sdk-version)"

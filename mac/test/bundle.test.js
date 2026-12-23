@@ -31,6 +31,11 @@ test('the bundle holds what it runs, for Apple silicon, signed', () => {
   execFileSync('codesign', ['--verify', '--deep', '--strict', app]);
 });
 
+test('it opens links of one kind only, so a build for tests leaves tro:// alone', () => {
+  const { CFBundleURLTypes: [{ CFBundleURLSchemes }] } = JSON.parse(execFileSync('plutil', ['-convert', 'json', '-o', '-', join(contents, 'Info.plist')], { encoding: 'utf8' }));
+  assert.equal(CFBundleURLSchemes.length, 1);
+});
+
 test('macOS can say what the calendar is for', () => {
   assert.match(plist('NSCalendarsFullAccessUsageDescription'), /only reads your calendar/);
   assert.match(entitlements(app), /personal-information\.calendars/);

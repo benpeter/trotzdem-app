@@ -105,6 +105,26 @@ test('an item is one line; comments, trailers and whatever else is there stay ou
   assert.deepEqual(whatsNew('## What is new\n- x').items, []);
 });
 
+test('an item that GitHub wrapped when it squashed stays whole, and what GitHub adds stays out', () => {
+  // As viewerMergeBodyText(mergeType: SQUASH) gives it: no indent, about 72 characters a line.
+  const squashed = [
+    'Two fixes, tested together:', '', '- GitHub: an interval of its own while nobody is at the computer. The', 'Mac app only asks macOS how long ago the last input was.', '', '## What\'s new', '',
+    '- Before a meeting with people Trotzdem doesn\'t know yet, the small', 'window, the menu bar and a notification now ask who is who. A click', 'takes you to the question, `y` answers it, and the next one follows.',
+    '- Trotzdem asks first about the people you have the most tasks for.',
+    '- Trotzdem asks GitHub less often while you\'re away, once an hour. Away', 'means 5 minutes without input, a locked screen, or the display or Mac', 'asleep. “While you\'re', 'away” under GitHub changes this, up to not at all. **Download', 'only**',
+  ];
+  const items = [
+    'Before a meeting with people Trotzdem doesn\'t know yet, the small window, the menu bar and a notification now ask who is who. A click takes you to the question, `y` answers it, and the next one follows.',
+    'Trotzdem asks first about the people you have the most tasks for.',
+    'Trotzdem asks GitHub less often while you\'re away, once an hour. Away means 5 minutes without input, a locked screen, or the display or Mac asleep. “While you\'re away” under GitHub changes this, up to not at all. **Download only**',
+  ];
+  const by = 'Co-authored-by: Priya Example <priya@example.com>';
+  for (const end of [['', '---------', '', by], ['---------', by], ['', by], [by], ['Signed-off-by: Priya <priya@example.com>', by]]) assert.deepEqual(whatsNew([...squashed, ...end].join('\n')).items, items, end.join('|'));
+  assert.deepEqual(itemsOf([`fix: two things (#5)\n\n${[...squashed, '', '---------', '', by].join('\n')}`]), items);
+  // A paragraph of its own is no item.
+  assert.deepEqual(whatsNew([...squashed, '', 'More about it.'].join('\n')).other, ['More about it.']);
+});
+
 test('the contract with the website: the items stand between "## What\'s new" and the next "## "', () => {
   const messages = [`feat: a\n\n${section('One, over', 'Two **Download only**')}\n## Evil\n- x`, 'fix: ## b'];
   const text = notesOf({ messages, tag: 'v1.3.0', previous: 'v1.2.0', repo: 'acme/web' });
@@ -224,7 +244,11 @@ test('the text of a pull request: a conventional title, and what is new exactly 
   assert.deepEqual(problems('fix!: x', `${items}\nBREAKING CHANGE: y`), []);
   for (const word of ['[skip release]', '[skip ci]', '[no ci]', 'skip-checks: true']) for (const title of ['fix: x', 'docs: x']) assert.equal(problems(title, `${word}\n\n${title === 'fix: x' ? items : ''}`).length, 1, word);
   assert.match(problems('fix: x', section('One').replace('- One', 'One'))[0], /list/);
-  assert.match(problems('fix: x', `${items}Prose`)[0], /Prose/);
+  assert.match(problems('fix: x', `${items}\nProse`)[0], /Prose/);
+  // Right under an item it is part of it, as GitHub shows it.
+  assert.deepEqual(problems('fix: x', `${items}and more.`), []);
+  // GitHub could wrap in front of it, and the rest would be an item of its own.
+  for (const x of ['One - or two', 'One + two', 'One * two']) assert.match(problems('fix: x', section(x))[0], /of its own/, x);
   assert.deepEqual(problems('fix: x', section('One. **Download only**')), []);
   for (const x of ['One. Download only', 'One. **download only**', 'One **Download only**.']) assert.match(problems('fix: x', section(x))[0], /Download only/, x);
   // The template: to be filled in for a fix, fine as it is for the rest, and nothing in it breaks.
@@ -256,4 +280,13 @@ test('the workflows: secrets only in the environment for tags, the store never b
   assert.match(release, /edition:\n(?: {8}.*\n)*? {8}default: download\n/);
   assert.match(readFileSync(join(root, 'scripts/release/start.js'), 'utf8'), /edition=download/);
   assert.doesNotMatch(readFileSync(join(root, 'scripts/release/start.js'), 'utf8') + workflow('version.yml') + workflow('repeat.yml'), /edition=store/);
+});
+
+test('CI runs once for a commit, and only a newer commit of the same pull request ends a run', () => {
+  const yml = workflow('ci.yml');
+  const on = yml.match(/^on:\n((?: .*\n)+)/m)[1];
+  assert.match(on, /^ {2}pull_request:/m);
+  assert.doesNotMatch(on, /^ {2}push:/m);
+  // A run for main or a tag has no pull request: its own id keeps it apart.
+  assert.match(yml, /group: ci-\$\{\{ github\.event\.pull_request\.number \|\| github\.run_id \}\}\n {2}cancel-in-progress: true/);
 });
