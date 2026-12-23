@@ -1,16 +1,28 @@
 Trotzdem shows the task you're working on in a small window that floats above everything else. Press a shortcut and it opens into your whole list: today's top 3, what is overdue, what you're waiting for.
 
-Your tasks are lines in a folder of Markdown notes, on your Mac. Trotzdem reads and changes those lines, and they stay in your files. An empty folder is enough to start.
+Your tasks are lines in a folder of Markdown notes, on your Mac. Trotzdem reads and changes those lines, and they stay in your files. An empty folder is enough to start, and five small tasks show you the first keys.
 
-• Everything by keyboard: done, tier, due date, snooze, area, project, tags, search, undo.
+BY KEYBOARD
+• Done, tier, due date, snooze, repeat, priority, area, project, tags, search, undo: each has a key. ⌘K finds every command as you type.
+• Type a task in one go: "Buy bread fri @mira +kitchen" has its day, person and project.
+• → and ← go through the links in a task, o opens one.
 • ⌥⌘[ adds a task from any app, filled with the text on the clipboard. ⌥⌘] makes one from the mail selected in Mail or the page open in Safari or Chrome, with a link back to it.
-• A list in Reminders can empty itself into your inbox, for what you tell Siri.
-• Suggestions for area, project and tags, learned from your own tasks on your Mac.
+
+STAY WITH IT
+• Pause or switch tasks and note in one line where you stopped. The line is there when you come back.
+• Waiting for someone: say until when, and the task comes back on that day to ask again.
 • Daily, weekly and monthly reviews.
-• Privacy at a keystroke: ⌥⌘P hides the floating window and the task in the menu bar.
+• Suggestions for area, project and tags, learned from your own tasks on your Mac.
 
-It works with Obsidian but doesn't need it: a vault is such a folder, and Trotzdem writes tasks in the format of the Tasks plugin.
+WITH WHAT YOU USE ALREADY
+Each of these is off until you turn it on.
+• Meetings: shortly before one starts, see the tasks you have for the people in it, from the calendar on your Mac.
+• Today's top 3 on your iPhone and Watch, in a Reminders list. Tick one there and it is done in your notes.
+• Another Reminders list can empty itself into your inbox, for what you tell Siri.
+• GitHub: see whether the pull requests and issues in your tasks are open, merged or closed, with their checks and reviews. A waiting task comes back when they are merged, approved or commented on. Needs a GitHub account.
 
-Trotzdem collects nothing.
+Shortcuts and Spotlight can add a task, say what you're on, or finish it, without opening the window. Text goes from 80% to 200%. ⌥⌘P hides the floating window and the task in the menu bar.
 
-It is free and open source (GPL-3.0). For Macs with Apple silicon.
+Trotzdem works with Obsidian but doesn't need it: a vault is such a folder, and tasks are written in the format of its Tasks plugin.
+
+Trotzdem collects nothing. It is free and open source (GPL-3.0). For Macs with Apple silicon.
