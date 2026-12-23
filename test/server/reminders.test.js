@@ -141,11 +141,16 @@ async function gateway({ saved = null } = {}) {
   const titles = { L1: 'Inbox', L2: 'Shopping', L3: 'Shared with Mira', L4: 'Empty' };
   const taken = [];
   const said = [];
+  const broken = {};
   const take = (how) => async (ids) => { for (const id of ids) { taken.push(`${how} ${id}`); for (const k of Object.keys(lists)) lists[k] = lists[k].filter((x) => x.id !== id); } };
   const bridge = {
     lists: async () => Object.entries(titles).map(([id, title]) => ({ id, title, default: id === 'L2', icloud: true })),
     items: async (id) => { if (!lists[id]) throw new Error('there is no such list'); return lists[id]; },
     complete: take('complete'), remove: take('delete'),
+    reopen: async (ids) => {
+      if (broken.reopen) throw new Error('Reminders is busy');
+      for (const id of ids) { taken.push(`reopen ${id}`); lists[{ a: 'L1', b: 'L2', c: 'L3', d: 'L4' }[id[0]]].push(r(id)); }
+    },
   };
   const vault = new Vault(dir);
   await vault.load();
@@ -157,7 +162,7 @@ async function gateway({ saved = null } = {}) {
     await reminders.idle();
     return answer;
   };
-  return { call, post: (path, body) => call('POST', path, body), taken, said, lists, settings, vault, minute: () => reminders.harvest('every minute'), now: async () => (await call('GET', '/api/settings')).body };
+  return { broken, call, post: (path, body) => call('POST', path, body), taken, said, lists, settings, vault, minute: () => reminders.harvest('every minute'), now: async () => (await call('GET', '/api/settings')).body };
 }
 
 test('looking through the lists takes nothing, not as the page does it nor as it did', async () => {
@@ -273,4 +278,41 @@ test('looking: back at the list that is confirmed there is nothing to confirm', 
   assert.deepEqual(browse(null, 'after', g('L1'), 1), { key: 'after', list: 'L1', after: 'delete' });
   assert.equal(browse(browse(null, 'after', g('L1'), 1), 'after', g('L1'), 1), null);
   assert.deepEqual(shown(null, g('L1')), { list: 'L1', after: 'complete' });
+});
+
+const inbox = (s) => s.vault.tasks().filter((t) => t.path === 'Inbox.md').length;
+test('⌘Z after a list was confirmed: the tasks leave the inbox, the reminders are open again, and the list is the one before', async () => {
+  const s = await gateway({ saved: { reminders: { enabled: true, list: 'L4', after: 'complete' } } });
+  await s.post('/api/reminders/confirm', { list: 'L2', after: 'complete', open: 2 });
+  assert.equal(inbox(s), 2);
+  assert.equal((await s.post('/api/undo', {})).status, 200);
+  assert.deepEqual([inbox(s), s.lists.L2.map((r) => r.id).sort(), (await s.now()).settings.reminders.list], [0, ['b1', 'b2', 'b3'], 'L4']);
+  // Not taken again a minute later.
+  await s.minute();
+  assert.deepEqual([inbox(s), s.taken], [0, ['complete b1', 'complete b2', 'reopen b1', 'reopen b2']]);
+});
+
+test('⌘Z loses nothing: with Reminders refusing, the tasks stay; what was deleted there cannot come back, so its tasks stay too', async () => {
+  const s = await gateway({ saved: { reminders: { enabled: true, list: null, after: 'complete' } } });
+  await s.post('/api/reminders/confirm', { list: 'L2', after: 'complete', open: 2 });
+  s.broken.reopen = true;
+  assert.equal((await s.post('/api/undo', {})).status, 502);
+  assert.equal(inbox(s), 2);
+  s.broken.reopen = false;
+  assert.equal((await s.post('/api/undo', {})).status, 200, 'and it can be tried again');
+  assert.equal(inbox(s), 0);
+  const { body } = await s.post('/api/reminders/confirm', { list: 'L1', after: 'delete', open: 1 });
+  assert.equal(body.undo, false);
+  assert.equal((await s.post('/api/undo', {})).status, 409);
+  assert.equal(inbox(s), 1);
+});
+
+test('⌘Z leaves a list alone that was changed since, and what the minute brought in', async () => {
+  const s = await gateway({ saved: { reminders: { enabled: true, list: null, after: 'complete' } } });
+  assert.equal((await s.post('/api/reminders/confirm', { list: 'L2', after: 'complete', open: 2 })).body.undo, true);
+  s.lists.L2.push({ id: 'b9', title: 'Later' });
+  await s.minute();
+  await s.post('/api/reminders/confirm', { list: 'L4', after: 'complete', open: 0 });
+  await s.post('/api/undo', {});
+  assert.deepEqual([inbox(s), (await s.now()).settings.reminders.list], [1, 'L4']);
 });
