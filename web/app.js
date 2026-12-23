@@ -7,7 +7,7 @@ import { createDelete } from '/delete.js';
 import { linkStep, linkStops, linkWords } from '/links.js';
 import { browse, questionOf, shown as shownChoice } from '/choice.js';
 import { LINKS, OPTIONS, PAGES, noteOf, pageName, pageRows, search as findSettings, settingRows } from '/settings.js';
-import { headline, inShort, notice, withThings } from '/meetings.js';
+import { asking, headline, inShort, notice, withThings } from '/meetings.js';
 import { obsidianUrl, parseTaskUrl, slackLink, taskUrl } from '/core/links.js';
 import { quick, tokenAt } from '/core/quick.js';
 import { setPriority, setProject, setTag } from '/core/task.js';
@@ -27,6 +27,7 @@ const el = {
   label: $('.prompt label'),
   input: $('.prompt input'),
   list: $('.list'),
+  scroll: $('.scroll'),
   hints: $('.hints'),
   floater: $('#floater'),
   toast: $('.toast'),
@@ -172,6 +173,7 @@ function syncSelection() {
   const list = rows();
   const items = list.map((r) => r.item);
   const follow = (id) => movedId(id, state.shown, items);
+  const on = onQuestion();
   state.selId = follow(state.selId);
   state.anchorId = follow(state.anchorId);
   if (state.link) state.link.id = follow(state.link.id);
@@ -183,6 +185,7 @@ function syncSelection() {
   if (i < 0) i = clamp(state.selIndex, 0, list.length - 1);
   state.selIndex = Math.max(0, i);
   state.selId = list[state.selIndex]?.item.id ?? null;
+  if (on) state.asking = { id: state.selId };
   if (state.marked) {
     const listed = new Set(list.map((r) => r.item.id));
     state.marked = new Set([...state.marked].filter((id) => listed.has(id)));
@@ -190,7 +193,10 @@ function syncSelection() {
   }
 }
 
-const selected = () => rows()[state.selIndex]?.item ?? null;
+// The question of a meeting is selected in place of a task (state.asking: { id: the task to go back to }): then no key
+// changes a task. It ends when another task is selected, and with the last question.
+const onQuestion = () => Boolean(state.asking && state.asking.id === state.selId && asked());
+const selected = () => (onQuestion() ? null : rows()[state.selIndex]?.item ?? null);
 
 // The tasks the keys change: the selected ones in list order, else the one the cursor is on.
 function targets() {
@@ -203,9 +209,18 @@ const forTasks = (label) => (state.marked ? `${label} · ${targets().length} tas
 
 function move(delta) {
   const list = rows();
+  const on = onQuestion();
+  // ↑ from the first task is the question over it, ↓ comes back.
+  if (asked() && delta < 0 && state.selIndex === 0) {
+    Object.assign(state, { asking: { id: state.selId }, marked: null, link: null });
+    render();
+    return;
+  }
+  state.asking = null;
   if (!list.length) return;
   state.marked = null;
   state.link = null;
+  if (on) delta = delta === 1 ? -list.length : delta;
   if (Math.abs(delta) === 1) cursor.step();
   state.selIndex = clamp(state.selIndex + delta, 0, list.length - 1);
   state.selId = list[state.selIndex].item.id;
@@ -217,6 +232,7 @@ const cursor = createCursor();
 const listKey = () => JSON.stringify([state.screen, state.filter, state.group, state.query.trim()]);
 function back() {
   const list = rows();
+  state.asking = null;
   if (!list.length) return;
   state.marked = null;
   state.link = null;
@@ -429,11 +445,11 @@ function sectionTitle(id) {
 const meetingsHere = () => (onScreen() || state.group ? [] : (state.view?.meetings ?? []).filter((m) => m.questions.length || state.view.sections.some((s) => s.meeting === m.id)));
 const clock = (t) => new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 const headlineOf = (m) => headline(m, { now: Date.now(), running: state.view.meetings.some((x) => x.phase === 'now' && x !== m), time: clock });
-function meetingHead(m) {
+// One of them stays in view while the list scrolls (top): the one that asks, else the first.
+function meetingHead(m, top) {
   const [q] = m.questions;
   const answers = [['yes', 'y', 'yes'], ['other', '⇧Y', 'another tag'], ['none', '⇧N', q?.meeting ? 'no' : 'nobody']];
-  return `<h2 class="meet" data-meeting="${esc(m.id)}">${esc(headlineOf(m))}</h2>`
-    + (q ? `<p class="who">Is ${q.meeting ? `“${esc(q.meeting)}” about` : esc(q.name)} <b>@${esc(q.tag)}</b>? ${q === asked() ? answers.map(([a, key, label]) => `<button data-who="${a}"><b>${key}</b> ${label}</button>`).join('') : ''}</p>` : '');
+  return `<div class="${['met', top && 'top', q && q === asked() && onQuestion() && 'on'].filter(Boolean).join(' ')}"><h2 class="meet" data-meeting="${esc(m.id)}">${esc(headlineOf(m))}</h2>${q ? `<p class="who">Is ${q.meeting ? `“${esc(q.meeting)}” about` : esc(q.name)} <b>@${esc(q.tag)}</b>? ${q === asked() ? answers.map(([a, key, label]) => `<button data-who="${a}"><b>${key}</b> ${label}</button>`).join('') : ''}</p>` : ''}</div>`;
 }
 // The minutes until it starts go on while nothing else changes.
 setInterval(() => {
@@ -454,11 +470,15 @@ async function meeting(body, message) {
     handleError(e);
   }
 }
-function answerWho(tag) {
+async function answerWho(tag) {
   const question = asked();
+  const on = onQuestion();
   const m = meetingsHere().find((x) => x.questions.includes(question));
   if (!m) return null;
-  return meeting({ step: 'answer', id: m.id, question, tag }, `Noted: ${question.name ?? `“${question.meeting}”`} ${tag ? `is @${tag}` : 'has no tag'} · ⌘Z undoes`);
+  await meeting({ step: 'answer', id: m.id, question, tag }, `Noted: ${question.name ?? `“${question.meeting}”`} ${tag ? `is @${tag}` : 'has no tag'} · ⌘Z undoes`);
+  // After the last question, the tasks it was about.
+  if (on && !asked()) toMeeting();
+  return null;
 }
 const putAway = (m) => meeting({ step: 'away', id: m.id }, 'Put away for this meeting · ⌘Z brings it back');
 // The Mac app shows the notification; the gateway hears that it did.
@@ -478,8 +498,23 @@ function tellMeetings() {
 }
 // From the notification, the small window and the menu bar: the first task of the meeting.
 async function showMeeting() {
-  Object.assign(state, { screen: 'focus', filter: null, group: null, query: '', picked: null, marked: null });
+  if (state.settings) stopRecording();
+  state.settings = null;
+  if (state.commands) closeCommands();
+  if (state.prompt?.kind === 'find') closePrompt();
+  Object.assign(state, { screen: 'focus', filter: null, group: null, query: '', picked: null, marked: null, link: null, asking: null });
   await load();
+  state.reveal = 'top';
+  // What it asks comes first where there is nothing else yet.
+  if (asked() && !withThings(state.view.meetings)) {
+    Object.assign(state, { selIndex: 0, selId: rows()[0]?.item.id ?? null });
+    state.asking = { id: state.selId };
+    render();
+    return;
+  }
+  toMeeting();
+}
+function toMeeting() {
   const first = state.view.sections.find((s) => s.meeting)?.tasks[0];
   if (first) {
     state.selId = first.id;
@@ -492,24 +527,25 @@ function renderList() {
   syncSelection();
   if (rows().length) cursor.settle(listKey(), state.selIndex);
   if (!linkAt()) state.link = null;
-  if (!state.link) el.said.textContent = '';
+  if (!state.link && !onQuestion()) el.said.textContent = '';
   if (deleting.asked() && !deleting.asked(deleteKey())) deleting.cancel();
   const v = state.view;
   const list = rows();
   let html = '';
   if (v.review?.notes.length) html += `<div class="notes">${v.review.notes.map(esc).join('<br>')}</div>`;
   if (!onScreen()) {
-    html = v.active ? activeCard(v.active, state.selIndex === 0)
+    html = v.active ? activeCard(v.active, state.selIndex === 0 && !onQuestion())
       : `<div class="active-card empty"><div class="eyebrow">Working on</div><div class="title">${v.sections.length ? 'Nothing yet. Pick a task and press ⏎' : 'Nothing yet'}</div></div>`;
   }
   if (offered()) html = FIRST;
   let section = null;
   const heads = meetingsHere();
+  const top = heads.find((m) => m.questions.includes(asked())) ?? heads[0];
   // The meetings up to this one; without one, all that are left: some only ask something.
   const headsTo = (id = null) => {
     while (heads.length) {
       const m = heads.shift();
-      html += meetingHead(m);
+      html += meetingHead(m, m === top);
       if (m.id === id) break;
     }
   };
@@ -521,7 +557,7 @@ function renderList() {
       if (heads.length && section !== 'picked' && !(meeting && !heads.some((m) => m.id === meeting))) headsTo(meeting);
       if (!meeting || state.group || v.meetings.find((m) => m.id === meeting)?.names.length > 1) html += `<div class="label">${esc(sectionTitle(section))}</div>`;
     }
-    html += row(r.item, i, i === state.selIndex, {
+    html += row(r.item, i, i === state.selIndex && !onQuestion(), {
       tier: section === 'picked', pin: section !== 'pinned', wf: section !== 'waiting', top3: state.screen === 'daily',
     });
   }
@@ -533,6 +569,10 @@ function renderList() {
   else if (list.length === (v.active ? 1 : 0)) html += offered() ? '' : `<div class="empty-list">${emptyHome(v.counts)}</div>`;
   if (!onScreen() && v.tour?.left?.length) html += '<div class="empty-list">These first tasks show the keys. <button data-tour="end">Remove them all</button></div>';
   el.list.innerHTML = html;
+  if (onQuestion()) {
+    const says = `${el.list.querySelector('.met.on .meet').textContent}. ${el.list.querySelector('.met.on .who').firstChild.textContent}${asked().tag}? y yes, Shift Y another tag, Shift N ${asked().meeting ? 'no' : 'nobody'}.`;
+    if (el.said.textContent !== says) el.said.textContent = says;
+  }
 }
 
 const k = (key, label) => `<b>${key}</b> ${label}`;
@@ -580,6 +620,21 @@ function hints() {
   return hintLine(...where, ...hintBar(commandContext()).map(({ key, label }) => k(key, label)));
 }
 
+// Scrolls to what is selected, when that changed or a key was pressed; what comes in meanwhile leaves the list where the
+// reader has it. With the first row, and when the window opens, everything over it shows too.
+let revealed = null;
+function reveal() {
+  // The meeting that stays on top covers the rows under it.
+  el.scroll.style.scrollPaddingTop = `${el.list.querySelector('.met.top')?.offsetHeight ?? 0}px`;
+  const at = JSON.stringify([listKey(), state.selId, linkAt()?.key ?? null, onQuestion(), deleting.asked()]);
+  const how = state.reveal ?? (at !== revealed && 'near');
+  Object.assign(state, { reveal: null });
+  revealed = at;
+  if (!how) return;
+  if (how === 'top' || state.selIndex === 0) el.scroll.scrollTop = 0;
+  for (const x of ['.sel', '.ask', '.at']) el.list.querySelector(x)?.scrollIntoView({ block: 'nearest' });
+}
+
 function renderFull() {
   const v = state.view;
   const c = v.counts;
@@ -602,7 +657,7 @@ function renderFull() {
       .concat(due).join(' · ');
   }
   renderList();
-  for (const x of ['.sel', '.ask', '.at']) el.list.querySelector(x)?.scrollIntoView({ block: 'nearest' });
+  reveal();
   renderPrompt();
   el.hints.innerHTML = hints();
   renderSettings();
@@ -2106,6 +2161,8 @@ const RUN = {
     if (linkAt()) {
       state.link = null;
       render();
+    } else if (onQuestion()) {
+      putAway(meetingsHere().find((m) => m.questions.includes(asked())));
     } else if (state.marked) {
       state.marked = null;
       render();
@@ -2204,6 +2261,7 @@ document.addEventListener('keydown', async (e) => {
   }
   if (!id) return;
   e.preventDefault();
+  state.reveal = 'near';
   // Keys for one task say so while several are selected.
   if (command(id).one && state.marked) toast('That is for one task · esc selects just one');
   else await RUN[id](e);
@@ -2221,7 +2279,7 @@ function commandContext() {
     items, item: selected(), marked: Boolean(state.marked), screen: state.screen, filter: state.filter, group: state.group, active: state.view.active,
     link: linkOf(selected()), links: selected() ? stopsOf(selected()).length : 0, at: linkAt(), undo: state.view.undo, github: state.view.github, slack: state.slack, obsidian: state.obsidian, native: Boolean(native),
     floaterTop3: state.floaterTop3, today: state.view.today, areas: areaKeys(), suggestions: state.marked ? [] : suggested, hotkeys: state.hotkeys, reviewsDue: state.view.reviewsDue ?? [], tour: state.view.tour,
-    back: linkAt() ? 'back to the task' : state.query.trim() ? 'clear search' : state.filter ? 'clear filter' : state.group ? 'ungroup' : onScreen() ? 'home' : !state.picked && meetingOf(selected()) ? 'put away' : null,
+    back: linkAt() ? 'back to the task' : onQuestion() ? 'put away' : state.query.trim() ? 'clear search' : state.filter ? 'clear filter' : state.group ? 'ungroup' : onScreen() ? 'home' : !state.picked && meetingOf(selected()) ? 'put away' : null,
     meeting: (meetingOf(selected()) ?? meetingsHere()[0])?.id ?? null, question: asked(),
   };
 }
@@ -2417,6 +2475,7 @@ el.list.addEventListener('click', (e) => {
   }
   state.marked = null;
   state.link = null;
+  state.asking = null;
   if (state.chord === 'until') state.chord = null;
   state.selIndex = Number(r.dataset.i);
   state.selId = rows()[state.selIndex]?.item.id ?? null;
@@ -2478,8 +2537,8 @@ function setMode(mode) {
     if (state.commands) closeCommands();
     if (state.prompt) closePrompt();
     if (state.mode === 'full') state.collapsedAt = Date.now();
-  } else if (state.mode === 'floater' && Date.now() - state.collapsedAt > RETAIN_MS) {
-    if (withThings(state.view?.meetings ?? [])) setTimeout(showMeeting);
+  } else if (state.mode === 'floater' && (Date.now() - state.collapsedAt > RETAIN_MS || (inShort(state.view?.meetings ?? []) && asking(state.view.meetings)))) {
+    if (inShort(state.view?.meetings ?? [])) setTimeout(showMeeting);
     state.screen = 'focus';
     state.filter = null;
     state.group = null;
@@ -2488,6 +2547,7 @@ function setMode(mode) {
     state.selId = null;
     state.selIndex = 0;
   }
+  if (mode === 'full' && state.mode !== 'full') state.reveal = 'top';
   // Opening the full view brings in what was added to Reminders since the last harvest, and what GitHub says now.
   if (mode === 'full' && state.mode !== 'full') {
     request('/api/reminders/harvest', {}).catch(() => {});

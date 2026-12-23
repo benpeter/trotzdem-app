@@ -231,7 +231,11 @@ ends. It sets a timer for the next such moment and looks at least every 30 secon
 soon. The calendar is asked every 5 minutes, after a sleep and on a change.
 
 Who is who is in one note (`core/people.js`): an address, a Slack id or a meeting's title decides. How well a name fits a
-tag only decides what is asked.
+tag only decides what is asked. Of the people in a meeting, those with the most open tasks are asked about first: the calendar gives
+them in no fixed order. Two addresses with the same full name are one question (`also`).
+
+`ask` in the view says that a meeting only has questions and is to say so outside the window: before it starts, or while it runs where
+there is no time before (a huddle, or "at the start").
 
 The view has the meetings of the moment (`meetings`) and, on the home view, their tasks as sections with `meeting` set. The
 page hands the notification to the Mac app with two texts; in privacy mode it takes the one without names (`mac/notice.swift`). Nothing of a meeting is logged.

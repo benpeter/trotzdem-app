@@ -73,7 +73,7 @@ test('the tasks for the people come first and leave their usual place; the view 
   assert.deepEqual(sections(v), [['Mira', ['Ask Mira about the oven', 'Mira sends the plan']], ['Now', ['Leo', 'Buy bread']]]);
   const [m] = v.meetings;
   assert.equal(v.sections[0].meeting, m.id);
-  assert.deepEqual({ ...m, id: null }, { id: null, source: 'calendar', title: 'Weekly with Mira', start: at('10:00'), end: at('10:30'), phase: 'soon', count: 2, names: ['Mira'], notify: true, questions: [] });
+  assert.deepEqual({ ...m, id: null }, { id: null, source: 'calendar', title: 'Weekly with Mira', start: at('10:00'), end: at('10:30'), phase: 'soon', count: 2, names: ['Mira'], ask: false, notify: true, questions: [] });
   // Other views keep their own order, but know of it.
   const all = await t.view({ view: 'all' });
   assert.equal(all.meetings.length, 1);

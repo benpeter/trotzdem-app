@@ -283,7 +283,7 @@ export const HELP = [
   { group: 'views', id: 'review', text: 'review: d daily, w weekly, m monthly' },
   { group: 'views', id: 'finish', text: 'in a review: it is done' },
   { group: 'views', id: 'all', text: 'all tasks, with the search field and the words you typed' },
-  { group: 'views', keys: 'Now: Weekly', text: 'a meeting, with the tasks for the people in it, from some minutes before it starts (⌘, turns this on). esc on one of them puts it away' },
+  { group: 'views', keys: 'Now: Weekly', text: 'a meeting, with the tasks for the people in it, from some minutes before it starts (⌘, turns this on). esc on one of them, or on its question, puts it away' },
   { group: 'views', id: 'personYes', text: 'when a meeting asks who someone is: yes, that tag' },
   { group: 'views', id: 'personOther', text: 'another tag' },
   { group: 'views', id: 'personNone', text: 'nobody I have a tag for' },
@@ -342,6 +342,9 @@ export function hintBar(c) {
   if (c.tour === 'offer' && c.screen === 'focus') return [{ key: '⏎', label: 'show me how it works' }, { key: 'esc', label: 'start empty' }, h('new'), h('commands'), h('keys')];
   if (c.marked) return [...['done', 'due', 'start', 'wait', 'area'].map(h), { key: 'esc', label: 'just one' }, h('commands'), h('keys')];
   const t = c.item;
+  if (c.question && !c.at) {
+    return [{ key: 'y', label: 'yes' }, { key: '⇧Y', label: 'another tag' }, { key: '⇧N', label: c.question.meeting ? 'no' : 'nobody' }, ...(t ? [h('activate'), h('done')] : []), ...last];
+  }
   // The name of a link has only letters, digits and signs of an address.
   const enter = c.at ? { key: '⏎ o', label: `open ${c.at.name}` } : h('activate');
   const fits = [

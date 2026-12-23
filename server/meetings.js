@@ -86,11 +86,15 @@ export function createMeetings({ calendar, settings, now = Date.now, onChange })
       stopWatch?.();
       stopWatch = null;
     },
-    // What they have for one, and whether the notification for it is due.
+    // What they have for one, whether it is to say outside the window that it asks something (ask), as long as nobody in it has
+    // anything: before it starts, or while it runs where there is no time before; and whether the notification is due.
     views({ tasks, people, today }) {
       const { notify } = settings();
       const soon = (m) => m.phase === 'soon' || (now() - m.start < JUST && (m.source !== 'calendar' || !settings().before));
-      return meetingViews(current(), { tasks, people, today, own: [...new Set(calendar.meetings().map((m) => m.me))] }).map((m) => ({ ...m, notify: Boolean(notify && m.count && soon(m) && !notified.has(m.id)) }));
+      return meetingViews(current(), { tasks, people, today, own: [...new Set(calendar.meetings().map((m) => m.me))] }).map((m) => {
+        const ask = !m.count && m.questions.length > 0 && (m.phase === 'soon' || m.source !== 'calendar' || !settings().before);
+        return { ...m, ask, notify: Boolean(notify && (m.count || ask) && soon(m) && !notified.has(m.id)) };
+      });
     },
     // ids: a meeting's, and that of the huddle it is held in.
     notified: (ids) => ids.forEach((id) => notified.add(id)),

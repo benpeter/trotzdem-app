@@ -384,9 +384,11 @@ starts soon comes below, with its time. A task with a start date to come stays h
 
 - **Small window and menu bar** say "Mira: 3 things" until the meeting ends. A click opens the list there.
 - **Notification**: one per meeting, "Weekly with Mira: 3 things", without a sound. None once the meeting runs.
-- `esc` on one of these tasks puts the meeting away for this time, as does "Put the meeting away" in `⌘K`.
+- **Nobody in it known yet**: before the meeting, the small window and the menu bar say "Weekly: who is who?", and the notification
+  asks whether you have tasks for these people. A click opens the list with the question selected.
+- `esc` on one of these tasks, or on the question, puts the meeting away for this time, as does "Put the meeting away" in `⌘K`.
 - **Privacy mode** (`⌥⌘P`) keeps all of this out of the menu bar. The notification then says only how much there is: "3 things for
-  your next meeting". Turning it on
+  your next meeting", or "Do you have tasks for the people in it?" without the title. Turning it on
   also removes those with names that are still in Notification Centre.
 - **Settings**: how long before (at the start, 2, 5, 10, 15 or 30 minutes), the notification, and which calendars to look in.
 
@@ -402,7 +404,9 @@ cancelled. Of a meeting with more than 15 invited, only people the note below kn
 ```
 
 Mail addresses decide, or the title of a meeting. When a name looks like one of your tags, the meeting asks: "Is Tobias
-Example @tobi?" `y` is yes, `⇧Y` picks another tag, `⇧N` is nobody, and the answer goes into the note. Lines of your own
+Example @tobi?" `y` is yes, `⇧Y` picks another tag, `⇧N` is nobody, and the answer goes into the note. The
+next question follows, two at most at a time, first about those you have most for. `↑` from the first task selects the question. It
+stays in view while you scroll. Lines of your own
 stay as they are.
 
 **Slack huddles** count too with "Also for Slack huddles" on (not in the App Store edition). While Slack uses the
