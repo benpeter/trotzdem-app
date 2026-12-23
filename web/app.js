@@ -4,6 +4,7 @@ import { foldersText, parseFolders } from '/core/rules.js';
 import { BY_KEY, GROUPS, GROUP_KEYS, GROUP_LABELS, REPEAT_KEYS, REVIEW_KEYS, command, deleteQuestion, find, hintBar, keyList, ranked } from '/commands.js';
 import { createCursor } from '/cursor.js';
 import { createDelete } from '/delete.js';
+import { LINKS, OPTIONS, PAGES, noteOf, pageName, pageRows, search as findSettings, settingRows } from '/settings.js';
 import { headline, inShort, notice, withThings } from '/meetings.js';
 import { obsidianUrl, parseTaskUrl, slackLink, taskUrl } from '/core/links.js';
 import { quick, tokenAt } from '/core/quick.js';
@@ -29,6 +30,9 @@ const el = {
   toast: $('.toast'),
   settings: $('.settings'),
   options: $('.settings .options'),
+  find: $('.settings input'),
+  pages: $('.settings nav'),
+  settingsKeys: $('.settings .keys-now'),
   commands: $('.commands'),
   commandTask: $('.commands .task'),
   commandInput: $('.commands input'),
@@ -44,14 +48,7 @@ const RETAIN_MS = 30_000;
 const SCREENS = { all: 'All tasks', inbox: 'Inbox', daily: 'Daily review', weekly: 'Weekly review', monthly: 'Monthly review' };
 // Chords that work without a selected task.
 const FREE_CHORDS = ['review', 'filter', 'filterArea', 'group'];
-// Settings, kept in this surface: [key, label, default].
-const OPTIONS = [
-  ['ghLinks', 'Link pull requests and issues on GitHub in the text of tasks', true],
-  ['suggest', 'Suggest an area, project, tags and waiting for from similar tasks', true],
-  ['where', 'Ask where you stopped when you pause or switch tasks', true],
-];
-// The gateway's suggestion settings: the bar each kind of label has to clear, changed in 5% steps.
-const BARS = [['area', 'Area'], ['project', 'Project'], ['tag', 'Tags'], ['wf', 'Waiting for']];
+// The bars of the suggestions change in 5% steps.
 const BAR_STEP = 0.05;
 // Wait this long on a task before asking the model about it.
 const SUGGEST_DELAY_MS = 350;
@@ -1480,10 +1477,14 @@ function emptyHome({ now, next, later, wf, inbox }) {
   return now + next + later + wf ? 'All clear. <b>⌘/</b> shows all tasks.' : 'No tasks yet. <b>n</b> adds one.';
 }
 
-// Settings: ⌘, opens them; j k move, space or ⏎ switches, ← → change a value, esc closes. The
-// switches are kept in this surface, the suggestion settings in the gateway (/api/settings).
-function openSettings() {
-  state.settings = { sel: 0, gateway: null, hotkeys: null, huddles: null, recording: null, collapseDelay: null, vault: null };
+// Settings (settings.js): ⌘, opens them on the last page, or the one that is asked for. The field on top finds one; from it
+// ↑ ↓ go to the rows, where space or ⏎ switches and ← → change a value. ⌘1 to ⌘6 and tab change the page, esc closes. on:
+// the id of the row one is on, null in the field; sel: where that row is.
+let lastPage = PAGES[0].id;
+function openSettings(page = state.view?.noAccount ? 'github' : lastPage) {
+  lastPage = page;
+  el.find.value = '';
+  state.settings = { page, on: null, sel: -1, gateway: null, hotkeys: null, huddles: null, recording: null, collapseDelay: null, vault: null };
   state.chord = null;
   native?.postMessage({ type: 'hotkeys' });
   native?.postMessage({ type: 'collapseDelay' });
@@ -1492,6 +1493,41 @@ function openSettings() {
   render();
   loadSettings();
 }
+
+// The rows that show: those of the page, or what was found.
+const said = () => ({ ...state.settings, slack: state.slack, native: Boolean(native) });
+const shownSettings = () => (el.find.value.trim() ? findSettings(el.find.value, said()) : pageRows(said(), state.settings.page));
+// A row can be gone, or have moved, since one was on it.
+function currentSetting() {
+  const s = state.settings;
+  const list = shownSettings();
+  if (s.on !== null) {
+    const i = list.findIndex((r) => r.id === s.on);
+    s.sel = i < 0 ? Math.min(s.sel, list.length - 1) : i;
+    s.on = list[s.sel]?.id ?? null;
+  }
+  return s.on === null ? null : list[s.sel];
+}
+// i: the row to be on, -1 for the field.
+function toSetting(i) {
+  const s = state.settings;
+  s.sel = Math.min(i, shownSettings().length - 1);
+  s.on = s.sel < 0 ? null : shownSettings()[s.sel].id;
+}
+function settingsPage(page, on = null) {
+  const s = state.settings;
+  s.removing = null;
+  stopRecording();
+  lastPage = page;
+  s.page = page;
+  const stay = s.on !== null;
+  el.find.value = '';
+  el.options.scrollTop = 0;
+  if (on) Object.assign(s, { on, sel: 0 });
+  else toSetting(stay ? 0 : -1);
+}
+// To a setting that was found, on its page; one that waits for a switch leads to that switch.
+const showSetting = (row) => settingsPage(row.page, row.first ?? row.id);
 
 function loadSettings() {
   request('/api/settings').then(showSettings, () => {});
@@ -1502,83 +1538,21 @@ function showSettings(g) {
   render();
 }
 
-// The Mac app's global shortcuts: what each does, by the name main.swift keeps it under.
-const HOTKEYS = [
-  ['show', 'Show or hide Trotzdem'], ['capture', 'New task from the clipboard'], ['mail', 'Task from Mail or the browser'],
-  ['privacy', 'Privacy'],
-];
-
 // How long the Mac app keeps the full view after Trotzdem loses focus, in seconds.
 const DELAYS = [0, 5, 10, 30, 60, 120, 300];
 // How often GitHub is asked, in minutes; 0 is only when Trotzdem opens (server/settings.js).
 const GITHUB_EVERY = [1, 5, 15, 60, 0];
 const EVERY_LABELS = { 1: 'every minute', 60: 'every hour', 0: 'only when Trotzdem opens' };
-// What brings a waiting task back (core/news.js).
-const BACK = [
-  ['done', 'everything it links to is merged or closed'], ['approved', 'a pull request is approved'], ['changes', 'changes are requested'], ['comments', 'someone comments'],
-  ['commits', 'someone pushes commits'], ['checks', 'the checks finish'], ['conflicts', 'there are conflicts'],
-];
 // GitHub's pages for a new token, filled in with the least that works.
 const readOnlyToken = (owner) => 'https://github.com/settings/personal-access-tokens/new?name=Trotzdem&description=Reads+the+state+of+pull+requests+and+issues'
   + `&expires_in=365&pull_requests=read&issues=read&statuses=read${owner ? `&target_name=${encodeURIComponent(owner)}` : ''}`;
 const CLASSIC_TOKEN = 'https://github.com/settings/tokens/new?description=Trotzdem&scopes=repo';
-// So many owners that need a token get a row; the page of each lets one choose another.
-const OWNER_ROWS = 3;
 // The owner the last token page was opened for: the window may close meanwhile.
 let madeFor = null;
 const inWords = (list) => new Intl.ListFormat('en-GB').format(list);
 const few = (list) => (list.length > 5 ? inWords([...list.slice(0, 4), `${list.length - 4} more`]) : inWords(list));
 
 const delayLabel = (s) => (s === 0 ? 'right away' : s < 60 ? `after ${s} s` : `after ${s / 60} min`);
-
-function settingRows() {
-  const rows = OPTIONS.map(([key, label]) => ({ kind: 'toggle', key, label }));
-  if (state.settings.hotkeys) rows.push(...HOTKEYS.map(([key, label]) => ({ kind: 'hotkey', key, label: key === 'mail' && state.slack ? 'Task from Mail, Slack or the browser' : label })));
-  if (state.settings.collapseDelay !== null) rows.push({ kind: 'delay', key: 'collapseDelay', label: 'Shrink to the floater' });
-  if (state.settings.vault !== null) rows.push({ kind: 'vault', key: 'vault', label: 'Folder' });
-  const g = state.settings.gateway;
-  if (!g) return rows;
-  rows.push({ kind: 'areas', key: 'areas', label: 'Areas by folder' });
-  rows.push({ kind: 'model', key: 'model', label: 'Model' }, ...BARS.map(([key, label]) => ({ kind: 'bar', key, label })));
-  // Reminders: only where the Mac app gives the gateway its helper; the list once macOS let Trotzdem in.
-  if (g.reminders?.available) {
-    rows.push({ kind: 'reminders', key: 'top3', label: 'Show today’s top 3 in Reminders, on iPhone and Watch too' });
-    rows.push({ kind: 'reminders', key: 'enabled', label: 'Move a Reminders list into the inbox' });
-    if (g.settings.reminders.enabled && g.reminders.lists) {
-      rows.push({ kind: 'reminders', key: 'list', label: 'List' }, { kind: 'reminders', key: 'after', label: 'In Reminders' });
-    }
-  }
-  if (g.meetings?.available) {
-    const met = (key, label, more = {}) => rows.push({ kind: 'meetings', key, label, ...more });
-    met('meetings', 'Show what I have for the people in a meeting');
-    if (g.settings.meetings.enabled) {
-      met('before', 'Show it before the meeting');
-      met('meetingNotice', 'Send a notification then');
-      if (state.settings.huddles) met('huddles', 'Also for Slack huddles');
-      for (const c of g.meetings.calendars ?? []) met('calendar', c.account && c.account !== c.title ? `${c.title} (${c.account})` : c.title, { calendar: c.id, first: c === g.meetings.calendars[0] });
-      if (g.meetings.people) met('who', 'Who is who', { act: true });
-    }
-  }
-  if (g.github) {
-    const github = (key, label, more = {}) => rows.push({ kind: 'github', key, label, ...more });
-    github('github', 'Show the state of GitHub pull requests and issues');
-    if (g.settings.github.enabled) {
-      if (g.github.cli) github('cli', 'Use the accounts from GitHub CLI');
-      for (const a of g.github.accounts) github('account', a.login, { account: a, act: true });
-      if (g.github.tokens && native) {
-        github('add', 'Add an account', { act: true });
-        const owners = g.github.missing.slice(0, OWNER_ROWS);
-        for (const owner of owners) github('readOnly', `Make a token for ${owner}`, { act: true, owner, last: owner === owners.at(-1) });
-        if (!owners.length) github('readOnly', 'Make a token that only reads', { act: true, last: true });
-        github('classic', 'Make a classic token', { act: true });
-      }
-      github('every', 'Check GitHub');
-      github('check', 'Check now', { act: true });
-      for (const [key, label] of BACK) github('back', label, { news: key });
-    }
-  }
-  return rows;
-}
 
 // Recording a shortcut: the next key with ⌘, ⌥ or ⌃ is it; ⌫ goes back to the default, esc keeps the old one.
 // The app lets go of its shortcuts meanwhile, so pressing one of them reaches the page.
@@ -1611,29 +1585,65 @@ function stopRecording() {
 
 function settingsKey(key) {
   const s = state.settings;
-  const rows = settingRows();
-  const row = rows[s.sel];
+  const row = currentSetting();
   if (key !== 'Backspace') s.removing = null;
   if (key === 'Escape') {
-    state.settings = null;
+    if (el.find.value) {
+      el.find.value = '';
+      toSetting(-1);
+    } else state.settings = null;
     deleting.closed();
-  } else if (row?.account?.source === 'token' && key === 'Backspace') removeAccount(row.account);
-  else if (row?.kind === 'hotkey' && (key === ' ' || key === 'Enter')) {
+  } else if (key === 'ArrowDown' || (row && key === 'j')) toSetting(s.sel + 1);
+  // From the first row up into the field.
+  else if (key === 'ArrowUp' || (row && key === 'k')) toSetting(Math.max(s.sel - 1, -1));
+  else if (key === '/') toSetting(-1);
+  else if (!row) {
+    const [first] = shownSettings();
+    if (key === 'Enter' && el.find.value.trim() && first) showSetting(first);
+  } else if (row.needs) {
+    if (key === ' ' || key === 'Enter') showSetting(row);
+  } else if (row.account?.source === 'token' && key === 'Backspace') removeAccount(row.account);
+  else if (row.kind === 'hotkey' && (key === ' ' || key === 'Enter')) {
     s.recording = row.key;
     native.postMessage({ type: 'recordHotkey', on: true });
-  } else if (row?.kind === 'hotkey' && key === 'Backspace') native.postMessage({ type: 'setHotkey', name: row.key, spec: null });
-  else if (key === 'j' || key === 'ArrowDown') s.sel = clamp(s.sel + 1, 0, rows.length - 1);
-  else if (key === 'k' || key === 'ArrowUp') s.sel = clamp(s.sel - 1, 0, rows.length - 1);
+  } else if (row.kind === 'hotkey' && key === 'Backspace') native.postMessage({ type: 'setHotkey', name: row.key, spec: null });
   else if (key === ' ' || key === 'Enter') changeSetting(row, 1);
   // Arrows change a value; what a row does or opens takes ⏎.
-  else if (row?.act) return;
+  else if (row.act) return;
   else if (key === 'l' || key === 'ArrowRight') changeSetting(row, 1);
   else if (key === 'h' || key === 'ArrowLeft') changeSetting(row, -1);
   render();
 }
+// While the settings are open every key is theirs. In the field they type, but for those that lead out of it.
+function onSettingsKey(e) {
+  const inField = e.target === el.find;
+  const page = e.metaKey && !e.shiftKey && !e.altKey && !e.ctrlKey ? /^[1-6]$/.exec(e.key)?.[0] : null;
+  if (page || e.key === 'Tab') {
+    const at = PAGES.findIndex((p) => p.id === state.settings.page);
+    e.preventDefault();
+    settingsPage(PAGES[page ? page - 1 : (at + (e.shiftKey ? PAGES.length - 1 : 1)) % PAGES.length].id);
+    render();
+    return;
+  }
+  if (e.metaKey || e.key === 'Shift' || e.isComposing) return;
+  if (inField && !['Escape', 'ArrowDown', 'ArrowUp', 'Enter'].includes(e.key)) {
+    // Space on its own finds nothing.
+    if (e.key === ' ' && !el.find.value) e.preventDefault();
+    return;
+  }
+  e.preventDefault();
+  // Held down, ⌫ does not answer its own question.
+  if (e.key === 'Backspace' && e.repeat) return;
+  settingsKey(e.key);
+}
 
 function changeSetting(row, step) {
   if (row.kind === 'hotkey') return;
+  if (row.kind === 'link') {
+    if (row.key === 'licences') RUN.licences();
+    else openUrl(LINKS[row.key][1]);
+    return;
+  }
   if (row.kind === 'vault') {
     native.postMessage({ type: 'chooseVault' });
     return;
@@ -1692,7 +1702,7 @@ function changeSetting(row, step) {
 
 // Minutes the tasks for a meeting show before it starts (server/settings.js).
 const BEFORE_MEETING = [0, 2, 5, 10, 15, 30];
-function changeMeetings({ key, calendar }, step) {
+function changeMeetings({ key, of: calendar }, step) {
   const g = state.settings.gateway;
   const { enabled, before, notify, skip } = g.settings.meetings;
   if (key === 'meetings') {
@@ -1821,7 +1831,10 @@ function renderSettings() {
   el.settings.hidden = !state.settings;
   if (!state.settings) return;
   const g = state.settings.gateway;
+  const typed = el.find.value.trim();
   const value = (row) => {
+    if (row.needs) return `<span class="size">${esc(row.needs)}</span>`;
+    if (row.kind === 'link') return row.key === 'licences' && native ? 'opens the list' : 'opens the browser';
     if (row.kind === 'hotkey') {
       const h = state.settings.hotkeys[row.key];
       if (state.settings.recording === row.key) return '<span class="recording">press the new shortcut</span>';
@@ -1853,79 +1866,65 @@ function renderSettings() {
   };
   const { reminders, github, meetings } = g?.settings ?? {};
   const switches = ['enabled', 'top3', 'github', 'cli', 'back', 'meetings', 'meetingNotice', 'huddles', 'calendar'];
-  const checked = (row) => (row.kind === 'toggle' ? state.prefs[row.key] : row.key === 'meetings' ? meetings.enabled : row.key === 'meetingNotice' ? meetings.notify : row.key === 'huddles' ? meetings.slack : row.key === 'calendar' ? !meetings.skip.includes(row.calendar) : row.key === 'github' ? github.enabled : row.key === 'cli' ? github.cli : row.key === 'back' ? github.back[row.news] : row.key === 'top3' ? reminders.top3.enabled : reminders.enabled);
+  const checked = (row) => (row.kind === 'toggle' ? state.prefs[row.key] : row.key === 'meetings' ? meetings.enabled : row.key === 'meetingNotice' ? meetings.notify : row.key === 'huddles' ? meetings.slack : row.key === 'calendar' ? !meetings.skip.includes(row.of) : row.key === 'github' ? github.enabled : row.key === 'cli' ? github.cli : row.key === 'back' ? github.back[row.news] : row.key === 'top3' ? reminders.top3.enabled : reminders.enabled);
   const isSwitch = (row) => row.kind === 'toggle' || switches.includes(row.key);
-  const before = (row) => {
-    if (row.kind === 'hotkey' && row.key === HOTKEYS[0][0]) return '<h3>Shortcuts, from any app</h3>';
-    if (row.kind === 'delay') return '<h3>Window</h3>';
-    if (row.kind === (state.settings.vault === null ? 'areas' : 'vault')) return '<h3>Notes</h3>';
-    if (row.key === 'meetings') return '<h3>Meetings</h3>';
-    if (row.key === 'calendar' && row.first) return '<h3>Calendars to look in</h3>';
-    if (row.key === 'github') return '<h3>GitHub</h3>';
-    if (row.news === BACK[0][0]) return '<h3>Bring a waiting task back when</h3>';
-    return row.kind === 'model' ? '<h3>Suggestions from similar tasks</h3>' : row.key === 'top3' ? '<h3>Reminders</h3>' : '';
-  };
-  const after = (row) => {
-    if (row.kind === 'hotkey' && row.key === HOTKEYS.at(-1)[0]) {
-      return `<p class="note">${state.settings.recording ? 'esc keeps the old one' : '⏎ records a new one'}, ⌫ puts the default back.</p>`;
-    }
-    if (row.kind === 'delay') return '<p class="note">After Trotzdem loses focus. Coming back in time keeps the full view; esc shrinks it at once.</p>';
-    if (row.kind === 'areas') return '<p class="note">The tasks of a folder belong to its area, without a tag of their own.</p>';
-    if (row.kind === 'bar' && row.key === BARS.at(-1)[0]) {
-      return '<p class="note">A label is offered when the similar tasks that have it carry this share of their weight. Lower offers more, and more wrong ones.</p>';
-    }
+  const plain = (text) => `<p class="note">${esc(text)}</p>`;
+  const warn = (text) => `<p class="note warn">${esc(text)}</p>`;
+  // What there is to say after a row: what is wrong, else what it is about (settings.js), once for rows that share it.
+  const about = (row, next) => {
+    if (row.kind === 'hotkey' && state.settings.recording) return next?.kind === 'hotkey' ? '' : plain('esc keeps the old one, ⌫ puts the default back.');
+    if (row.key === 'meetings' && g.meetings.error) return warn(g.meetings.error);
+    if (row.key === 'huddles' && meetings.slack && !state.settings.huddles.allowed) return warn('Trotzdem can’t see who is in a huddle yet: allow it in System Settings › Privacy & Security › Accessibility.');
     if (row.key === 'top3') {
       const { title, icloud, error } = g.reminders.top3;
-      if (error) return `<p class="note warn">${esc(error)}</p>`;
-      if (title && !icloud) return `<p class="note warn">The list “${esc(title)}” is on this Mac only, so it won’t reach your iPhone. For that, turn on Reminders for iCloud in System Settings, then turn this off and on.</p>`;
-      return `<p class="note">${title ? `In the list “${esc(title)}”` : 'In a list of its own'}, through your iCloud. Ticked there, a task is done here too.</p>`;
+      if (error) return warn(error);
+      if (title && !icloud) return warn(`The list “${title}” is on this Mac only, so it won’t reach your iPhone. For that, turn on Reminders for iCloud in System Settings, then turn this off and on.`);
+      if (title) return plain(noteOf(row, said()).replace('In a list of its own', `In the list “${title}”`));
     }
-    if (row.key === 'meetings') {
-      if (g.meetings.error) return `<p class="note warn">${esc(g.meetings.error)}</p>`;
-      return '<p class="note">Your open tasks for the people in it, on top of the list and as “Mira: 3 things” in the small window and the menu bar. It only reads the calendar, on this Mac. In privacy mode, only the notification says how much there is, without names.</p>';
-    }
-    if (row.key === 'huddles') {
-      if (meetings.slack && !state.settings.huddles.allowed) return '<p class="note warn">Trotzdem can’t see who is in a huddle yet: allow it in System Settings › Privacy &amp; Security › Accessibility.</p>';
-      return '<p class="note">Reads who is in it from the huddle’s window in the Slack app, while Slack uses the microphone. It reads no messages and hears nothing.</p>';
-    }
-    if (row.key === 'who') return '<p class="note">Which tag is which person, by mail address. Trotzdem asks once and writes it there.</p>';
-    if (row.key === 'github') {
-      if (github.enabled && !g.github.accounts.length) return noAccountHtml(g.github, github.cli);
-      return '<p class="note">Asks GitHub about the pull requests and issues your open tasks link to.</p>';
-    }
-    if (row.news === BACK.at(-1)[0]) return '<p class="note">It then shows under Today and says why. w sends it back to waiting, until something new. Your own comments and commits don’t count, nor do those of bots.</p>';
-    if (row.key === 'cli' && g.github.cliError) return `<p class="note warn">${esc(g.github.cliError)}</p>`;
-    if (row.key === 'add' && state.settings.addError) return `<p class="note warn">${esc(state.settings.addError)}</p>`;
+    if (row.key === 'github' && github.enabled && !g.github.accounts.length) return noAccountHtml(g.github, github.cli);
+    if (row.key === 'cli' && g.github.cliError) return warn(g.github.cliError);
+    if (row.key === 'add' && state.settings.addError) return warn(state.settings.addError);
     if (row.key === 'add' && state.settings.added) return addedHtml(g.github);
-    if (row.key === 'readOnly' && row.last) {
-      const { missing, cli } = g.github;
-      const who = missing.length === 1 ? missing[0] : 'The organisation';
-      return `<p class="note">On GitHub’s page, choose “All repositories” or the ones you need under Repository access. ${esc(who)} may have to approve the token; until then it reads only public ones. `
-        + `An owner the page doesn’t offer allows no such token: take a classic one${cli ? ', or GitHub CLI' : ''}.</p>`;
-    }
     if (row.key === 'check') {
       const { unreadable, absent } = g.github;
-      const lines = [unreadable.length && `No account can read ${esc(few(unreadable))}.`, absent.length && `${esc(few(absent))} ${absent.length === 1 ? 'isn’t' : 'aren’t'} there.`].filter(Boolean);
-      return lines.length ? `<p class="note warn">${lines.join(' ')}</p>` : '';
+      const lines = [unreadable.length && `No account can read ${few(unreadable)}.`, absent.length && `${few(absent)} ${absent.length === 1 ? 'isn’t' : 'aren’t'} there.`].filter(Boolean);
+      return lines.length ? warn(lines.join(' ')) : '';
     }
-    if (row.key === 'classic') {
-      return '<p class="note">Tokens are kept in this Mac’s keychain. ⏎ on an account opens its page on GitHub, for a new token or an SSO approval; ⌫ removes it. A token that only reads works for one owner, so several need one each, '
-        + 'and GitHub may not show it all checks. A classic one covers them all, but could also write. Trotzdem only reads.</p>';
-    }
-    if (row.kind !== 'reminders' || row.key !== (g?.settings.reminders.enabled && g.reminders.lists ? 'after' : 'enabled')) return '';
-    if (g.reminders.error) return `<p class="note warn">${esc(g.reminders.error)}</p>`;
-    return '<p class="note">Every minute and when this window opens, the open reminders of the list move to the inbox. Repeating ones stay in Reminders.</p>';
+    if (row.note && row.note === next?.note) return '';
+    if (row.note === 'harvest' && g.reminders.error) return warn(g.reminders.error);
+    const note = noteOf(row, said());
+    return note ? plain(note) : '';
   };
-  const all = settingRows();
-  el.options.innerHTML = all.map((row, i) => before(row)
-    + `<div class="option${i === state.settings.sel ? ' sel' : ''}" data-row="${i}" tabindex="-1" ${isSwitch(row) ? `role="checkbox" aria-checked="${checked(row)}"` : 'role="button"'}>`
-    + (isSwitch(row) ? `<span class="box" aria-hidden="true">${TICK}</span><span>${esc(row.label)}</span>`
-      : `<span class="name${['hotkey', 'delay', 'github', 'meetings'].includes(row.kind) ? ' wide' : ''}">${esc(row.label)}</span><span class="value">${value(row)}</span>`)
-    + `</div>${after(row)}`).join('');
+  // Of what was found, the page it is on, and what is said about it where that is what fits.
+  const draw = (row, i, list) => {
+    const head = !typed && row.section && row.section !== list[i - 1]?.section ? `<h3>${esc(row.section)}</h3>` : '';
+    const label = typed ? lit(row.label, row.at) : esc(row.label);
+    const tick = isSwitch(row) && !row.needs;
+    return `${head}<div class="option${i === at ? ' sel' : ''}" data-row="${i}" tabindex="-1" ${tick ? `role="checkbox" aria-checked="${checked(row)}"` : 'role="button"'}>`
+      + (tick ? `<span class="box" aria-hidden="true">${TICK}</span><span class="is">${label}</span>` : `<span class="name${typed || ['hotkey', 'delay', 'github', 'meetings', 'link'].includes(row.kind) ? ' wide' : ''}">${label}</span><span class="value">${value(row)}</span>`)
+      + (typed ? `<span class="on-page">${pageName(row.page)}</span>` : '') + '</div>'
+      + (typed ? (row.by === 'note' && noteOf(row, said()) !== noteOf(list[i + 1] ?? {}, said()) ? plain(noteOf(row, said())) : '') : about(row, list[i + 1]));
+  };
+  const selected = currentSetting();
+  const at = selected ? state.settings.sel : -1;
+  const all = shownSettings();
+  el.pages.innerHTML = PAGES.map((p, i) => `<div role="tab" aria-selected="${!typed && p.id === state.settings.page}" aria-controls="setting-rows" aria-keyshortcuts="Meta+${i + 1}" data-page="${p.id}" tabindex="-1">${p.name}<kbd aria-hidden="true">⌘${i + 1}</kbd></div>`).join('');
+  el.options.setAttribute('aria-label', typed ? 'Found' : pageName(state.settings.page));
+  el.options.innerHTML = (typed ? '' : `<h2>${pageName(state.settings.page)}</h2>`) + all.map(draw).join('')
+    + (all.length ? '' : `<p class="note">${typed ? 'No setting fits that' : 'This page has settings in the Mac app only'}</p>`);
+  el.settingsKeys.innerHTML = [
+    ...(selected?.needs ? [k('⏎', 'shows what to turn on')] : selected ? [isSwitch(selected) ? k('space', 'switches') : selected.act || selected.kind === 'vault' || selected.kind === 'areas' ? k('⏎', 'does it') : selected.kind === 'hotkey' ? k('⏎', 'records') : k('← →', 'change'),
+      ...(selected.account?.source === 'token' ? [k('⌫ ⌫', 'removes')] : [])] : typed && all.length ? [k('⏎', 'shows the first')] : []),
+    k('↑ ↓', 'move'), k('tab', 'next page'), k('esc', typed ? 'clears' : 'closes'),
+  ].map((x) => `<span>${x}</span>`).join('');
+  // The row one is on has the focus, so VoiceOver reads it and its state; else the field has it.
   const sel = el.options.querySelector('.sel');
-  // The selected row has the focus, so VoiceOver reads it and its state.
-  if (!state.commands) sel?.focus({ preventScroll: true });
+  if (!state.commands && !state.prompt) {
+    if (sel) sel.focus({ preventScroll: true });
+    else if (document.activeElement !== el.find) el.find.focus({ preventScroll: true });
+  }
   for (const x of [sel?.nextElementSibling, sel]) if (x?.matches('.note, .sel')) x.scrollIntoView({ block: 'nearest' });
+  if (at === 0) el.options.scrollTop = 0;
 }
 
 function toggleFloaterTop3() {
@@ -1995,7 +1994,13 @@ const RUN = {
   finish: finishReview,
   floaterTop3: toggleFloaterTop3,
   inbox: () => setScreen(inInbox() ? 'focus' : 'inbox'),
-  settings: openSettings,
+  settings: () => openSettings(),
+  settingsGeneral: () => openSettings('general'),
+  settingsTasks: () => openSettings('tasks'),
+  settingsMeetings: () => openSettings('meetings'),
+  settingsReminders: () => openSettings('reminders'),
+  settingsGitHub: () => openSettings('github'),
+  settingsShortcuts: () => openSettings('shortcuts'),
   github: () => request('/api/github/check', {}).then(() => toast('Checked GitHub'), handleError),
   commands: toggleCommands,
   policy: () => openUrl('https://trotzdem.dev/privacy'),
@@ -2065,11 +2070,7 @@ document.addEventListener('keydown', async (e) => {
     return;
   }
   if (state.settings) {
-    if (e.metaKey || e.key === 'Shift') return;
-    e.preventDefault();
-    // Held down, ⌫ does not answer its own question.
-    if (e.key === 'Backspace' && e.repeat) return;
-    settingsKey(e.key);
+    onSettingsKey(e);
     return;
   }
   // Any other key goes on without a day, and does what it always does.
@@ -2320,20 +2321,28 @@ el.counts.addEventListener('click', () => setScreen(inInbox() ? 'focus' : 'inbox
 
 // GitHub, mail and Slack links open in the browser, Mail or Slack; a click on one does not select its row.
 document.addEventListener('click', (e) => {
-  const a = e.target.closest?.('a.gh, a.mail, a.slack, .about a');
+  const a = e.target.closest?.('a.gh, a.mail, a.slack');
   if (!a) return;
   e.preventDefault();
   e.stopPropagation();
-  if (a.id === 'licences' && native) native.postMessage({ type: 'licences' });
-  else openUrl(a.href);
+  openUrl(a.href);
 }, true);
 
 el.settings.addEventListener('click', (e) => {
   const option = e.target.closest('[data-row]');
   if (option) {
-    state.settings.sel = Number(option.dataset.row);
-    changeSetting(settingRows()[state.settings.sel], 1);
-  } else if (!e.target.closest('.help-card')) state.settings = null;
+    toSetting(Number(option.dataset.row));
+    const row = currentSetting();
+    if (row?.needs) showSetting(row);
+    else if (row) changeSetting(row, 1);
+  } else if (e.target.closest('[data-page]')) settingsPage(e.target.closest('[data-page]').dataset.page);
+  else if (e.target === el.find) toSetting(-1);
+  else if (!e.target.closest('.help-card')) state.settings = null;
+  render();
+});
+el.find.addEventListener('input', () => {
+  toSetting(-1);
+  el.options.scrollTop = 0;
   render();
 });
 
@@ -2411,7 +2420,7 @@ function showVault(name) {
 const showTextSize = (percent) => toast(`Text ${percent}%`);
 
 window.tro = {
-  setMode, capture: captureFrom, settings: openSettings, open: openLink, copy: copyText, hotkeys: showHotkeys,
+  setMode, capture: captureFrom, settings: () => openSettings(), open: openLink, copy: copyText, hotkeys: showHotkeys,
   collapseDelay: showCollapseDelay, vault: showVault, textSize: showTextSize, githubAdded, commands: toggleCommands, meeting: showMeeting, huddles: showHuddles,
 };
 

@@ -228,3 +228,10 @@ The other source is a huddle in Slack (`mac/huddle.swift`, not in the App Store 
 when Slack uses the microphone; then the Accessibility tree of the huddle's window has who is in it, by member id. The list
 came with one of the first updates of macOS 14; without it, the setting isn't offered. A huddle of the people the calendar
 has a meeting with at that time is shown as that meeting.
+
+## Settings
+
+`web/settings.js` has the list of settings: the page of each, what is said about it, and the search over them, which matches
+as the menu of commands does. It gets what the Mac app and the gateway said so far, so an edition that lacks something has no
+row for it. What waits for a switch is found with `needs`, what to turn on first. `web/app.js` draws the rows and changes the
+values.

@@ -90,6 +90,12 @@ export const COMMANDS = [
   { id: 'keys', group: 'app', keys: ['?'], key: '?', name: 'All keys', hint: 'keys', words: 'help shortcuts keyboard', when: () => true },
   { id: 'commands', keys: ['⌘k'], key: '⌘K', hint: 'commands', menu: false },
   { id: 'policy', group: 'app', name: 'Privacy policy', when: () => true },
+  { id: 'settingsGeneral', group: 'app', after: true, name: 'Settings: General', words: 'folder areas window', when: () => true },
+  { id: 'settingsTasks', group: 'app', after: true, name: 'Settings: Tasks', words: 'suggestions model', when: () => true },
+  { id: 'settingsMeetings', group: 'app', after: true, name: 'Settings: Meetings', words: 'calendar people who', when: () => true },
+  { id: 'settingsReminders', group: 'app', after: true, name: 'Settings: Reminders', words: 'iphone list', when: () => true },
+  { id: 'settingsGitHub', group: 'app', after: true, name: 'Settings: GitHub', words: 'accounts tokens pull requests', when: () => true },
+  { id: 'settingsShortcuts', group: 'app', after: true, name: 'Settings: Shortcuts', words: 'hotkeys keys', when: () => true },
   { id: 'licences', group: 'app', name: 'Licences', words: 'open source notices license', when: () => true },
   { id: 'reload', group: 'app', key: '⌘R', name: 'Reload', words: 'refresh', native: true },
   { id: 'quit', group: 'app', key: '⌘Q', name: 'Quit Trotzdem', words: 'exit close', native: true },
@@ -119,6 +125,7 @@ export function commandsFor(c) {
     id: x.id, group: x.group, name: text(x.name, c), key: x.hotkey ? c.hotkeys?.[x.hotkey] && hotkeyLabel(c.hotkeys[x.hotkey].spec) : text(x.key, c) ?? null, words: x.words ?? '',
     // Each of several keys finds it too.
     ...(x.also && text(x.key, c) === x.also.join(' ') ? { also: x.also } : {}),
+    ...(x.after ? { after: true } : {}),
   }));
 }
 
@@ -191,13 +198,14 @@ export function ranked(list, typed) {
 const plainKey = (key) => key.toLowerCase().replace(/\bcmd\b|\bcommand\b/g, '⌘').replace(/\bshift\b/g, '⇧').replace(/\bctrl\b|\bcontrol\b/g, '⌃').replace(/\b(?:alt|opt|option)\b/g, '⌥').replace(/\benter\b|\breturn\b/g, '⏎').replace(/−/g, '-').replace(/\s+/g, '');
 
 // How well a command fits what was typed: by name, by its key, by other words for it. { score, at }, or null.
-function rate(typed, r) {
+export function rate(typed, r) {
   const word = typed.trim().toLowerCase();
   const hit = match(typed, r.name);
   const byKey = r.key && [r.key, ...(r.also ?? [])].some((key) => plainKey(key) === plainKey(typed)) ? 110 : 0;
   const byWord = word.length > 1 && ` ${r.words.toLowerCase()}`.includes(` ${word}`) ? 50 : 0;
   if (!hit && !byKey && !byWord) return null;
-  return { score: Math.max(byKey, byWord, r.of ? Math.floor(hit?.score ?? 0) - 5 : hit?.score ?? 0), at: hit?.at ?? [] };
+  // after: behind what fits as well, the pages of the settings.
+  return { score: Math.max(byKey, byWord, r.of ? Math.floor(hit?.score ?? 0) - 5 : hit?.score ?? 0) - (r.after ? 5 : 0), at: hit?.at ?? [] };
 }
 
 // What the menu lists for what was typed, best first, each with `at`: the letters that matched. Without anything typed: the
@@ -276,7 +284,7 @@ export const HELP = [
   { group: 'views', id: 'personNone', text: 'nobody I have a tag for' },
   { group: 'views', id: 'floaterTop3', text: 'show pins and top 3 in the floater' },
   { group: 'views', id: 'back', text: 'back one step: clear the search, the filter, the grouping, then home, then the floater' },
-  { group: 'app', id: 'settings', text: 'settings' },
+  { group: 'app', id: 'settings', text: 'settings: type to find one; ⌘1 to ⌘6 and tab change the page' },
   { group: 'app', id: 'keys', text: 'this list' },
   { group: 'app', id: 'larger', text: 'larger text' },
   { group: 'app', id: 'smaller', text: 'smaller text' },

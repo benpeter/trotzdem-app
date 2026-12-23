@@ -29,7 +29,7 @@ suggestion model and the server are in the app.
 | Models for suggestions | multilingual-e5-small, EmbeddingGemma, Ollama | multilingual-e5-small |
 | Runs | with your rights | in the macOS sandbox, with access to the folder you choose |
 
-On first start, choose the folder with your notes, or a new, empty one. Settings (`⌘,`) › Notes changes it
+On first start, choose the folder with your notes, or a new, empty one. Settings (`⌘,`) › General changes it
 later, as does dropping a folder on the app. If tasks belong to an area by the folder they are in, say so
 under Areas by folder, like `Areas/Home = home, Areas/Work = work`.
 
@@ -142,7 +142,7 @@ and `?` for every key (both below). After a key that asks for a second one, it s
 | `⇧⌘C` | copy a link to the task (below) |
 | `⌘Z` | undo |
 | `⌘K` | all commands (below) |
-| `⌘,` | settings |
+| `⌘,` | settings: type to find one; `⌘1` to `⌘6` and `tab` change the page |
 | `⌘+` `⌘−` `⌘0` | larger text, smaller, back to normal (below) |
 | `⌘M` `⌘W` | minimize to the floater |
 | `⌘H` | hide Trotzdem |
@@ -507,7 +507,12 @@ The model runs in the gateway, with transformers.js. multilingual-e5-small is in
 from Hugging Face into `~/Library/Caches/TRO/models` when you pick it; until it is there, the line under
 the task says how far the download is.
 
-`⌘,` holds the settings. What is on or off has a box, ticked when it is on: space, `⏎` or a click switches it; `‹ ›` marks a choice for
+`⌘,` opens the settings, on the page you were on last. There are six: General, Tasks, Meetings, Reminders, GitHub and Shortcuts,
+with `⌘1` to `⌘6`, `tab` for the next one, or "Settings: GitHub" and the others in `⌘K`. The field on top finds a setting by its
+name, its page or what is said about it, also one that waits for a switch; `⏎` then shows it on its page. `↑` `↓` go to the settings
+and back up into the field.
+
+What is on or off has a box, ticked when it is on: space, `⏎` or a click switches it; `‹ ›` marks a choice for
 `←` `→`. For the suggestions there are: on or off, the model, and the bar of each kind (`←` `→` in 5%
 steps; lower offers more, and more wrong ones). The model and the bars are kept in
 `~/Library/Application Support/TRO/settings.json`. On the 150 newest tasks, each with only the

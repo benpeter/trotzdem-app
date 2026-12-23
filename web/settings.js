@@ -1,0 +1,158 @@
+// The settings: which there are, on which page, what is said about each, and the search over all of them. app.js draws them
+// and changes their values.
+import { rate } from './commands.js';
+
+export const PAGES = [
+  { id: 'general', name: 'General' }, { id: 'tasks', name: 'Tasks' }, { id: 'meetings', name: 'Meetings' }, { id: 'reminders', name: 'Reminders' },
+  { id: 'github', name: 'GitHub' }, { id: 'shortcuts', name: 'Shortcuts' },
+];
+
+// Kept in the page: [key, label, default].
+export const OPTIONS = [
+  ['ghLinks', 'Link pull requests and issues on GitHub in the text of tasks', true],
+  ['suggest', 'Suggest an area, project, tags and waiting for from similar tasks', true],
+  ['where', 'Ask where you stopped when you pause or switch tasks', true],
+];
+// The gateway's suggestion settings: the bar each kind of label has to clear.
+const BARS = [['area', 'Area'], ['project', 'Project'], ['tag', 'Tags'], ['wf', 'Waiting for']];
+// The Mac app's global shortcuts: what each does, by the name main.swift keeps it under.
+const HOTKEYS = [
+  ['show', 'Show or hide Trotzdem'], ['capture', 'New task from the clipboard'], ['mail', 'Task from Mail or the browser'],
+  ['privacy', 'Privacy'],
+];
+// What brings a waiting task back (core/news.js).
+const BACK = [
+  ['done', 'everything it links to is merged or closed'], ['approved', 'a pull request is approved'], ['changes', 'changes are requested'], ['comments', 'someone comments'],
+  ['commits', 'someone pushes commits'], ['checks', 'the checks finish'], ['conflicts', 'there are conflicts'],
+];
+// So many owners that need a token get a row; the page of each lets one choose another.
+const OWNER_ROWS = 3;
+export const LINKS = {
+  privacy: ['Privacy policy', 'https://trotzdem.dev/privacy'], source: ['Source code', 'https://github.com/benpeter/trotzdem-app'],
+  licences: ['Licences', 'https://github.com/benpeter/trotzdem-app#licence'],
+};
+
+// Switches that others wait for, by the id of their row.
+const SWITCHES = {
+  'meetings:meetings': 'Show what I have for the people in a meeting', 'reminders:enabled': 'Move a Reminders list into the inbox',
+  'github:github': 'Show the state of GitHub pull requests and issues',
+};
+
+// What is said about a row, by its `note`; rows after each other with the same one share it.
+const NOTES = {
+  delay: 'After Trotzdem loses focus. Coming back in time keeps the full view; esc shrinks it at once.',
+  areas: 'The tasks of a folder belong to its area, without a tag of their own.',
+  bars: 'A label is offered when the similar tasks that have it carry this share of their weight. Lower offers more, and more wrong ones.',
+  hotkeys: '⏎ records a new one, ⌫ puts the default back.',
+  top3: 'In a list of its own, through your iCloud. Ticked there, a task is done here too.',
+  harvest: 'Every minute and when this window opens, the open reminders of the list move to the inbox. Repeating ones stay in Reminders.',
+  meetings: 'Your open tasks for the people in it, on top of the list and as “Mira: 3 things” in the small window and the menu bar. It only reads the calendar, on this Mac. '
+    + 'In privacy mode, only the notification says how much there is, without names.',
+  huddles: 'Reads who is in it from the huddle’s window in the Slack app, while Slack uses the microphone. It reads no messages and hears nothing.',
+  who: 'Which tag is which person, by mail address. Trotzdem asks once and writes it there.',
+  github: 'Asks GitHub about the pull requests and issues your open tasks link to.',
+  readOnly: ({ missing, cli }) => `On GitHub’s page, choose “All repositories” or the ones you need under Repository access. ${missing.length === 1 ? missing[0] : 'The organisation'} may have to approve `
+    + `the token; until then it reads only public ones. An owner the page doesn’t offer allows no such token: take a classic one${cli ? ', or GitHub CLI' : ''}.`,
+  tokens: 'Tokens are kept in this Mac’s keychain. ⏎ on an account opens its page on GitHub, for a new token or an SSO approval; ⌫ removes it. A token that only reads works for one owner, so several '
+    + 'need one each, and GitHub may not show it all checks. A classic one covers them all, but could also write. Trotzdem only reads.',
+  back: 'It then shows under Today and says why. w sends it back to waiting, until something new. Your own comments and commits don’t count, nor do those of bots.',
+};
+export function noteOf(row, s) {
+  const note = NOTES[row.note];
+  return typeof note === 'function' ? note(s.gateway.github) : note ?? null;
+}
+
+// s: what the app and the gateway said so far, null where they didn't: { hotkeys, collapseDelay, vault, huddles, gateway: the
+// answer of /api/settings, slack, native }. all: also what waits for a switch, with `needs` (what to do first) and `first`
+// (the id of the row for that).
+export function settingRows(s, { all = false } = {}) {
+  const rows = [];
+  const add = (page, kind, key, label, more = {}) => rows.push({ id: [kind, key, more.of].filter(Boolean).join(':'), page, kind, key, label, ...more });
+  const g = s.gateway;
+  // Rows that wait for a switch: there when it is on and `there` too, else only for the search.
+  const behind = (first, isOn, there, why, make) => {
+    if (isOn && there) make({});
+    else if (all) make({ first, needs: isOn ? why : `Turn on “${SWITCHES[first]}” first` });
+  };
+
+  if (s.vault !== null) add('general', 'vault', 'vault', 'Folder');
+  if (g) add('general', 'areas', 'areas', 'Areas by folder', { note: 'areas' });
+  if (s.collapseDelay !== null) add('general', 'delay', 'collapseDelay', 'Shrink to the floater', { section: 'Window', note: 'delay' });
+
+  for (const [key, label] of OPTIONS) add('tasks', 'toggle', key, label);
+  if (g) {
+    const section = 'Suggestions from similar tasks';
+    add('tasks', 'model', 'model', 'Model', { section });
+    for (const [key, label] of BARS) add('tasks', 'bar', key, label, { section, note: 'bars' });
+  }
+
+  if (g?.meetings?.available) {
+    const isOn = g.settings.meetings.enabled;
+    const { calendars, people } = g.meetings;
+    const met = (key, label, more) => add('meetings', 'meetings', key, label, more);
+    met('meetings', SWITCHES['meetings:meetings'], { note: 'meetings' });
+    behind('meetings:meetings', isOn, true, null, (more) => {
+      met('before', 'Show it before the meeting', more);
+      met('meetingNotice', 'Send a notification then', more);
+      if (s.huddles) met('huddles', 'Also for Slack huddles', { note: 'huddles', ...more });
+    });
+    behind('meetings:meetings', isOn, people, 'Comes with the first answer to who someone is', (more) => met('who', 'Who is who', { act: true, note: 'who', ...more }));
+    behind('meetings:meetings', isOn, calendars?.length, 'macOS has to allow the calendar first', (more) => {
+      if (more.needs) met('calendar', 'Calendars to look in', more);
+      else for (const c of calendars) met('calendar', c.account && c.account !== c.title ? `${c.title} (${c.account})` : c.title, { of: c.id, section: 'Calendars to look in' });
+    });
+  }
+
+  // Reminders: only where the Mac app gives the gateway its helper; the list once macOS let Trotzdem in.
+  if (g?.reminders?.available) {
+    const rem = (key, label, more) => add('reminders', 'reminders', key, label, more);
+    rem('top3', 'Show today’s top 3 in Reminders, on iPhone and Watch too', { note: 'top3' });
+    rem('enabled', SWITCHES['reminders:enabled'], { note: 'harvest' });
+    behind('reminders:enabled', g.settings.reminders.enabled, g.reminders.lists, 'macOS has to allow Reminders first', (more) => {
+      rem('list', 'List', { note: 'harvest', ...more });
+      rem('after', 'In Reminders', { note: 'harvest', ...more });
+    });
+  }
+
+  if (g?.github) {
+    const github = (key, label, more) => add('github', 'github', key, label, more);
+    const { cli, accounts, tokens, missing } = g.github;
+    github('github', SWITCHES['github:github'], { note: 'github' });
+    behind('github:github', g.settings.github.enabled, true, null, (more) => {
+      if (cli) github('cli', 'Use the accounts from GitHub CLI', more);
+      for (const a of accounts) github('account', a.login, { account: a, of: a.id, act: true, ...more });
+      if (tokens && s.native) {
+        github('add', 'Add an account', { act: true, ...more });
+        const owners = missing.slice(0, OWNER_ROWS);
+        for (const owner of owners) github('readOnly', `Make a token for ${owner}`, { act: true, owner, of: owner, note: 'readOnly', ...more });
+        if (!owners.length) github('readOnly', 'Make a token that only reads', { act: true, note: 'readOnly', ...more });
+        github('classic', 'Make a classic token', { act: true, note: 'tokens', ...more });
+      }
+      github('every', 'Check GitHub', more);
+      github('check', 'Check now', { act: true, ...more });
+      for (const [key, label] of BACK) github('back', label, { news: key, of: key, section: 'Bring a waiting task back when', note: 'back', ...more });
+    });
+  }
+
+  if (s.hotkeys) for (const [key, label] of HOTKEYS) add('shortcuts', 'hotkey', key, key === 'mail' && s.slack ? 'Task from Mail, Slack or the browser' : label, { section: 'From any app', note: 'hotkeys' });
+  for (const [key, [label]] of Object.entries(LINKS)) add('general', 'link', key, label, { section: 'About Trotzdem', act: true });
+  return rows;
+}
+
+export const pageRows = (s, page) => settingRows(s).filter((r) => r.page === page);
+export const pageName = (id) => PAGES.find((p) => p.id === id).name;
+
+const words = (text) => (text ?? '').replace(/[^\p{L}\p{N}]+/gu, ' ');
+
+// The settings that fit what was typed, best first, matched as in the menu of commands: by the label, else by the words of
+// the page, the section and what is said about it. at: the letters of the label; by: what matched (label, place or note).
+export function search(typed, s) {
+  if (!typed.trim()) return [];
+  return settingRows(s, { all: true }).flatMap((r) => {
+    const place = words(`${pageName(r.page)} | ${r.section ?? ''}`);
+    const note = words(noteOf(r, s));
+    const hit = rate(typed, { name: r.label, words: `${place} ${note}` });
+    if (!hit) return [];
+    return [{ ...r, ...hit, by: hit.at.length ? 'label' : rate(typed, { name: '', words: place }) ? 'place' : 'note' }];
+  }).sort((a, b) => b.score - a.score);
+}

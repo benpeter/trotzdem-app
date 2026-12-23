@@ -25,12 +25,14 @@
 </main>
 <main id="floater"></main>
 <div class="toast" hidden></div>
-<div class="help settings" hidden>
+<div class="help settings" role="dialog" aria-modal="true" aria-label="Settings" hidden>
   <div class="help-card">
-    <h2>Settings</h2>
-    <div class="options"></div>
-    <p class="note">space or ⏎ switches · ← → change · esc closes</p>
-    <p class="note about"><a href="https://trotzdem.dev/privacy">Privacy</a> · <a href="https://github.com/benpeter/trotzdem-app">Source code</a> · <a href="https://github.com/benpeter/trotzdem-app#licence" id="licences">Licences</a></p>
+    <input type="text" aria-label="Find a setting" aria-controls="setting-rows" placeholder="Find a setting" autocomplete="off" spellcheck="false">
+    <div class="pages">
+      <nav role="tablist" aria-label="Pages of the settings" aria-orientation="vertical"></nav>
+      <div class="options" id="setting-rows" role="tabpanel"></div>
+    </div>
+    <p class="keys-now"></p>
   </div>
 </div>
 <div class="commands" role="dialog" aria-modal="true" aria-label="Commands" hidden>

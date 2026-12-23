@@ -358,6 +358,27 @@ html[data-mode="full"] #floater, html[data-mode="floater"] #full { display: none
 .commands.keys [role=option] { padding: 2px 8px; }
 .commands .none { padding: 10px 8px; color: var(--muted); }
 
+.settings .help-card { display: flex; flex-direction: column; box-sizing: border-box; width: min(700px, calc(100% - 24px)); height: min(560px, 92%); max-height: none; padding: 14px; overflow: hidden; }
+.settings input { flex: none; box-sizing: border-box; width: 100%; padding: 8px 10px; border: 0; border-radius: 8px; outline: 0; background: var(--sel); color: var(--fg); font: inherit; user-select: text; }
+.settings input::placeholder { color: var(--muted); }
+.settings .pages { flex: 1; display: flex; gap: 14px; min-height: 0; margin-top: 10px; }
+.settings nav { flex: none; display: flex; flex-direction: column; gap: 1px; width: 158px; overflow: auto; font-size: 13px; }
+.settings [role=tab] { display: flex; justify-content: space-between; gap: 8px; padding: 6px 10px; border-radius: 6px; }
+.settings [role=tab][aria-selected=true] { background: var(--sel); box-shadow: inset 2px 0 0 var(--accent); font-weight: 600; }
+.settings nav kbd { color: var(--muted); font: inherit; font-size: 12px; font-weight: 400; }
+.settings .options { flex: 1; min-width: 0; padding-right: 6px; overflow: auto; }
+.settings .options h2 { margin: 2px 8px 6px; font-size: 16px; }
+.settings .on-page { flex: none; margin-left: auto; color: var(--muted); font-size: 12px; }
+.settings .option b { color: var(--accent); font-weight: 700; }
+.settings .keys-now { display: flex; flex-wrap: wrap; flex: none; gap: 2px 14px; margin: 10px 10px 0; color: var(--muted); font-size: 12px; }
+.settings .keys-now b { color: var(--fg); font-weight: 600; }
+@media (max-width: 560px) {
+  .settings .pages { flex-direction: column; gap: 8px; }
+  .settings nav { flex-direction: row; flex-wrap: wrap; width: auto; }
+  .settings [role=tab] { padding: 3px 8px; }
+  .settings nav kbd, .settings .options h2 { display: none; }
+}
+@media (max-height: 380px) { .settings .keys-now { display: none; } }
 .settings .option { display: flex; gap: 10px; align-items: baseline; padding: 6px 8px; border-radius: 6px; font-size: 13px; }
 .settings .option.sel { background: var(--sel); }
 .settings .option:focus { outline: 0; }
@@ -367,7 +388,7 @@ html[data-mode="full"] #floater, html[data-mode="floater"] #full { display: none
 .settings [aria-checked=true] .box svg { visibility: visible; }
 .settings .note { margin: 10px 0 0; color: var(--muted); font-size: 12px; }
 .settings h3 { margin: 12px 8px 4px; color: var(--muted); font-size: 10.5px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; }
-.settings .options .note { max-width: 46ch; margin: 6px 8px 0; }
+.settings .options .note { max-width: 66ch; margin: 6px 8px 0; }
 .settings .options .note.warn { color: var(--late); }
 .settings .warn { color: var(--late); }
 .settings .recording { color: var(--accent); }
@@ -375,7 +396,6 @@ html[data-mode="full"] #floater, html[data-mode="floater"] #full { display: none
 .meta a.mail:hover, .sel .meta a.mail, .meta a.slack:hover, .sel .meta a.slack { color: var(--link); }
 .meta a.mail svg { width: 12px; height: 9px; fill: none; stroke: currentColor; stroke-width: 1.1; }
 .meta a.slack svg { width: 12px; height: 10px; fill: none; stroke: currentColor; stroke-width: 1.1; stroke-linejoin: round; }
-.settings .about a { color: var(--link); }
 .settings .name { min-width: 7em; }
 .settings .name.wide { min-width: 13.5em; }
 .settings .value { font-variant-numeric: tabular-nums; }
