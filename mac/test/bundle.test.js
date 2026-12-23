@@ -9,7 +9,7 @@ import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { fakeGithub, merged } from '../../test/server/fake-github.js';
+import { fakeGithub, merged, pr } from '../../test/server/fake-github.js';
 
 const app = resolve(process.env.APP ?? 'mac/build/full/Trotzdem.app');
 const contents = join(app, 'Contents');
@@ -122,7 +122,7 @@ before(async () => {
   ].join('\n'));
   await rm(join(library, 'Caches', config.data), { recursive: true, force: true });
   for (const f of ['settings.json', 'github.json']) await rm(join(library, 'Application Support', config.data, f), { force: true });
-  github = await fakeGithub({ after: (f) => cleanups.push(f) }, { nodes: { 'acme/web#1': merged() }, tokens: { [TOKEN]: { login: 'priya', repos: ['acme/web'] } } });
+  github = await fakeGithub({ after: (f) => cleanups.push(f) }, { nodes: { 'acme/web#1': merged(), 'acme/web#2': pr() }, tokens: { [TOKEN]: { login: 'priya', repos: ['acme/web'] } } });
   start(vault);
 });
 after(async () => {
@@ -155,7 +155,8 @@ test('it leaves nothing running when it quits, and finds the vault again', { tim
 });
 
 test('a GitHub token is kept in the keychain over a restart, reads a waiting task back, and goes with its account', { timeout: 120_000 }, async () => {
-  await writeFile(join(vault, 'b.md'), '- [ ] Header https://github.com/acme/web/pull/1 #wf\n');
+  // The open pull request is asked for at every start, the merged one once an hour.
+  await writeFile(join(vault, 'b.md'), '- [ ] Header https://github.com/acme/web/pull/1 #wf\n- [ ] Footer https://github.com/acme/web/pull/2 #now\n');
   start();
   const { github: before } = await (await call('/api/settings', { github: { enabled: true } })).json();
   assert.deepEqual([before.tokens, before.accounts], [true, []]);
