@@ -41,7 +41,13 @@ const isFloater = (s) => s.ours?.layer === 3 && s.ours.h < 200;
 const open = (what) => execFileSync('open', what === OTHER ? ['-b', OTHER] : ['-a', app]);
 const shrinkAfter = (s) => execFileSync('defaults', ['write', id, 'collapseDelay', '-float', String(s)]);
 const inFront = () => until('the full view in front', (s) => s.front === id && isFull(s) && s.above);
-const covered = () => until('the other app in front of the full view', (s) => s.front === OTHER && isFull(s) && !s.above);
+const isCovered = (s) => s.front === OTHER && isFull(s) && !s.above;
+// It stays there, too: what Trotzdem asked macOS for when it opened must not bring it back.
+const covered = async () => {
+  await until('the other app in front of the full view', isCovered);
+  await sleep(1500);
+  return until('the other app still in front of the full view', isCovered, 1);
+};
 
 before(async () => {
   if (skip) return;
