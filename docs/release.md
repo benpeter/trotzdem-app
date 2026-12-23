@@ -73,7 +73,8 @@ gh workflow run release.yml --ref v1.2.1 -f edition=store
 This builds the store edition, signs it, has App Store Connect check it, uploads it with the texts in `fastlane/metadata`
 and submits it. Apple releases it on approval. What is new for the App Store is in
 `fastlane/metadata/en-US/release_notes.txt` and has to be in the tag, so change it in a pull request before the version you
-send (the first version has none). A version that App Review rejected needs a new one.
+send (the first version has none). A version that App Review rejected needs a new one. A version that was withdrawn before
+it was out keeps its record in App Store Connect, and the next one you send gives that record its number.
 
 The tags up to `v1.2.1` have the workflow of their time, which knows no edition and always sends the App Store
 edition: leave out `-f edition=store` for those.

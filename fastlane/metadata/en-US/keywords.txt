@@ -1,1 +1,1 @@
-tasks,todo,markdown,keyboard,focus,productivity,notes,reminders,plain text
+tasks,todo,markdown,keyboard,focus,productivity,notes,reminders,meetings,agenda,plain text
