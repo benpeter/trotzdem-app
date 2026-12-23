@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { PAGES, noteOf, pageRows, search, settingRows } from '../../web/settings.js';
+import { PAGES, noteOf, pageRows, search, settingRows, delayLabel, nextDelay } from '../../web/settings.js';
 import { COMMANDS } from '../../web/commands.js';
 
 const account = { id: 'k1', login: 'priya-example', source: 'token' };
@@ -129,4 +129,17 @@ test('the page list says to VoiceOver what it is', () => {
   assert.match(html, /<nav role="tablist" aria-label="Pages of the settings"/);
   assert.match(js, /role="tab" aria-selected="\$\{/);
   assert.match(html, /class="options" id="setting-rows" role="tabpanel"/);
+});
+
+test('the full view shrinks right away, later or never; never is the last choice', () => {
+  const seen = [0];
+  for (let i = 0; i < 9; i += 1) seen.push(nextDelay(seen.at(-1), 1));
+  assert.deepEqual(seen.map(delayLabel), ['right away', 'after 5 s', 'after 10 s', 'after 30 s', 'after 1 min', 'after 2 min', 'after 5 min', 'never', 'never', 'never']);
+  assert.equal(nextDelay(-1, -1), 300);
+  assert.equal(nextDelay(300, -1), 120);
+  assert.equal(nextDelay(0, -1), 0);
+  // Set by hand in the defaults.
+  assert.equal(nextDelay(45, 1), 120);
+  assert.equal(nextDelay(900, 1), -1);
+  assert.ok(search('never', on()).some((r) => r.label === 'Shrink to the floater'));
 });

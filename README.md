@@ -14,9 +14,10 @@ TRO is the method (tiers, top 3, reviews) and keeps its name, as do the `tro://`
 On macOS it is a small translucent floater that shows the task you're working on, and optionally
 your pinned tasks and today's top 3. The menu bar shows the task you're working on too. Click
 either, press `⌃⌥T` or `⌥⌘T`, or `⌘-Tab` to Trotzdem, and it expands to the full view. `esc` or the
-shortcut shrinks it back at once (and the app you came from gets the keyboard again); click anywhere
-else and it shrinks 30 seconds later, unless you come back first (`⌘,` changes the wait, down to
-right away); until then other windows can cover it. Back within 30 seconds of it shrinking, the full view is where you left it (the inbox,
+shortcut shrinks it back at once (and the app you came from gets the keyboard again). The floater stays on top of
+everything; the full view is a window like any other, which other windows can cover. While it is covered, the shortcut
+brings it back to the front. Go to another app and it shrinks 30 seconds later, unless you come back first (`⌘,` changes
+the wait, from right away to never). Back within 30 seconds of it shrinking, the full view is where you left it (the inbox,
 say); after that it opens on the focus list. The floater can be moved and resized; it remembers its size, position and screen, and
 the full view remembers its size, or the place the Window menu gave it (below).
 
