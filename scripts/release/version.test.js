@@ -3,9 +3,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { copyFileSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { SKIP_RELEASE_RE, saysBreaking } from './changes.js';
 
 const here = import.meta.dirname;
 // Nothing of GitHub's, so semantic-release takes the branch from git.
@@ -60,6 +61,18 @@ for (const [commits, next] of [
     assert.deepEqual(r.tags(), ['v1.2.0'], 'a dry run tags nothing');
   });
 }
+
+// The check of pull requests and the notes read these words themselves; here is what semantic-release takes them for.
+for (const body of ['BREAKING CHANGE: x', 'Breaking change: x', 'BREAKING-CHANGE: x', '* BREAKING CHANGE: x', '- BREAKING CHANGE: x', 'Breaking changes are none', 'BREAKING CHANGE', 'No BREAKING CHANGE: x', 'It has [skip  release] in it', '[Release Skip]', '[skip ci]']) {
+  test(`in a description: ${body}`, (t) => {
+    const next = SKIP_RELEASE_RE.test(body) ? null : saysBreaking(`Why.\n\n${body}`) ? '2.0.0' : '1.2.1';
+    assert.equal(repo(t, `fix: one (#12)\n\nWhy.\n\n${body}\n`).run('--dry-run').next, next);
+  });
+}
+
+test('the template of a pull request in the commit changes nothing', (t) => {
+  assert.equal(repo(t, `fix: one (#12)\n\n${readFileSync(join(here, '../../.github/pull_request_template.md'), 'utf8').replace(/- \n$/, '- One\n')}`).run('--dry-run').next, '1.2.1');
+});
 
 test('the tag goes to the commit, once: repeating the run releases nothing, and nothing is committed', (t) => {
   const r = repo(t, 'fix: one');

@@ -5,10 +5,12 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { notesOf } from '../../scripts/release/notes.js';
+import { whatsNew } from '../../scripts/release/changes.js';
+import { itemsOf, notesOf } from '../../scripts/release/notes.js';
 import { publish } from '../../scripts/release/publish.js';
 import { repeat } from '../../scripts/release/repeat.js';
 import { start } from '../../scripts/release/start.js';
+import { problems } from '../../scripts/release/title.js';
 
 const root = new URL('../../', import.meta.url).pathname;
 const workflow = (name) => readFileSync(join(root, '.github/workflows', name), 'utf8');
@@ -80,29 +82,55 @@ test('a rehearsal is a draft and never the latest', () => {
   assert.deepEqual([f.releases['v1.3.0-rc1'].draft, f.releases['v1.3.0-rc1'].pre, f.latest()], [true, true, ['v1.2.0']]);
 });
 
-test('the notes are the titles of what is new and fixed, without what the reader never sees', () => {
-  assert.equal(notesOf([
-    'fix: the token is kept (#14)', 'docs: how (#13)', 'feat(web): every link by keyboard (#12)', 'perf: the list opens faster', 'Merge branch x', 'test: more',
-    'feat!: the notes move\n\nMore about it.', 'fix: another format\n\nBREAKING CHANGE: old notes are read once\nmore', 'fix: not out yet [skip release]',
-  ]), [
-    '### Changes you may have to act on', '- the notes move', '- another format: old notes are read once', '',
-    '### New', '- every link by keyboard (#12)', '', '### Fixed and improved', '- the token is kept (#14)', '- the list opens faster',
-  ].join('\n'));
-  assert.equal(notesOf(['docs: how', 'ci: x']), '');
+const section = (...items) => `Why it is so.\n\n## What's new\n\n${items.map((x) => `- ${x}`).join('\n')}\n`;
+
+test('the notes have the items of every change that releases: new things first, the newest on top, then the fixes', () => {
+  assert.deepEqual(itemsOf([
+    `fix: the token (#14)\n\n${section('Your token is kept.', 'It says why. **Download only**')}`, 'docs: how (#13)', `feat(web): links (#12)\n\n${section('Every link by keyboard.')}`, 'Merge branch x',
+    `perf: list\n\n${section('The list opens faster.')}`, `ci: x\n\n${section('never shown')}`, `feat!: b\n\n${section('The notes move.')}`,
+  ]), ['Every link by keyboard.', 'The notes move.', 'Your token is kept.', 'It says why. **Download only**', 'The list opens faster.']);
+  // Without the section the title has to do.
+  assert.deepEqual(itemsOf(['fix(github): the token is kept (#14)', 'feat: → goes on\n\nWhy.', 'feat: never [skip release]', "fix: c\n\n## What's new\n\n<!-- nothing -->\n"]), ['→ goes on', 'The token is kept', 'C']);
+});
+
+test('an item is one line; comments, trailers and whatever else is there stay out', () => {
+  assert.deepEqual(whatsNew([
+    '<!-- ## What\'s new', '- not this', '-->', '## What’s new', '', '<!-- one', '- of the template -->', '* First, over', '  two lines', '- Second <!-- a note -->', '  - and inside', '',
+    'Some prose', 'Signed-off-by: Priya <priya@example.com>', '', '### Smaller', '- Third', 'Co-authored-by: Oskar <oskar@example.com>', '', '## Why', '- not this either',
+  ].join('\r\n')), { items: ['First, over two lines', 'Second', 'and inside', 'Third'], other: ['Some prose', 'Signed-off-by: Priya <priya@example.com>', '### Smaller', 'Co-authored-by: Oskar <oskar@example.com>'] });
+  // As GitHub adds them when it squashes.
+  assert.deepEqual(whatsNew(`${section('One')}\n---------\n\nCo-authored-by: Oskar <oskar@example.com>`).items, ['One']);
+  assert.deepEqual(whatsNew(section('One <!-- never closed')).items, ['One']);
+  assert.ok(!whatsNew(section('<!<!-- -->-- secret -->x')).items.join().includes('<!--'));
+  assert.deepEqual(whatsNew('## What is new\n- x').items, []);
+});
+
+test('the contract with the website: the items stand between "## What\'s new" and the next "## "', () => {
+  const messages = [`feat: a\n\n${section('One, over', 'Two **Download only**')}\n## Evil\n- x`, 'fix: ## b'];
+  const text = notesOf({ messages, tag: 'v1.3.0', previous: 'v1.2.0', repo: 'acme/web' });
+  // Read as the website does.
+  const [, part] = `\n${text}`.split(/\n## What's new\n/);
+  assert.deepEqual(part.split(/\n## /)[0].trim().split('\n'), ['- One, over', '- Two **Download only**', '- ## b']);
+  assert.equal(text.match(/^## /gm).length, 2);
+  assert.match(text, /\n## Download\n\nFor Macs with Apple silicon: `Trotzdem\.zip`.*\n\n\*\*All changes:\*\* https:\/\/github\.com\/acme\/web\/compare\/v1\.2\.0\.\.\.v1\.3\.0\n$/);
+  // A tag by hand without anything to say still has an item.
+  assert.match(notesOf({ messages: ['docs: x'], tag: 'v1.3.0', previous: null, repo: 'acme/web' }), /^## What's new\n\n- \S.*\n\n## Download\n/);
 });
 
 test('the notes of a tag start after the version before it, not after a rehearsal', (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'tro-notes-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_AUTHOR_NAME: 'Priya', GIT_AUTHOR_EMAIL: 'p@example.com', GIT_COMMITTER_NAME: 'Priya', GIT_COMMITTER_EMAIL: 'p@example.com' };
+  const env = { ...process.env, GITHUB_REPOSITORY: 'acme/web', GIT_CONFIG_GLOBAL: '/dev/null', GIT_AUTHOR_NAME: 'Priya', GIT_AUTHOR_EMAIL: 'p@example.com', GIT_COMMITTER_NAME: 'Priya', GIT_COMMITTER_EMAIL: 'p@example.com' };
   const git = (...args) => execFileSync('git', ['-C', dir, ...args], { env });
   git('init', '-q');
-  for (const [m, tag] of [['fix: old'], ['fix: older', 'v1.2.0'], ['fix: $(touch pwned) `touch pwned`'], ['feat: b', 'v1.3.0-rc1'], ['fix: c', 'v1.3.0'], ['fix: later']]) {
+  for (const [m, tag] of [['fix: old', 'v1.10.0'], [`fix: a\n\n${section('$(touch pwned) `touch pwned`')}`], ['feat: b', 'v1.11.0-rc1'], ['fix: c', 'v1.11.0'], ['fix: later', 'v1.11.1']]) {
     git('commit', '-q', '--allow-empty', '-m', m);
     if (tag) git('tag', tag);
   }
   const notes = (tag) => execFileSync(process.execPath, [join(root, 'scripts/release/notes.js'), tag], { cwd: dir, env, encoding: 'utf8' });
-  assert.equal(notes('v1.3.0'), '### New\n- b\n\n### Fixed and improved\n- c\n- $(touch pwned) `touch pwned`\n');
+  assert.ok(notes('v1.11.0').startsWith("## What's new\n\n- B\n- C\n- $(touch pwned) `touch pwned`\n\n## Download\n"), notes('v1.11.0'));
+  assert.match(notes('v1.11.0'), /compare\/v1\.10\.0\.\.\.v1\.11\.0\n$/);
+  assert.match(notes('v1.11.1'), /compare\/v1\.11\.0\.\.\.v1\.11\.1\n$/);
   assert.ok(!readdirSync(dir).includes('pwned'));
 });
 
@@ -170,19 +198,37 @@ test('after a version the release it started is watched too', async () => {
   assert.deepEqual(await repeated({ 1: { name: 'CI', sha: 'c9', outcomes: [[OK]] }, 2: release }), { ok: true, again: [] });
 });
 
-test('the title of a pull request: a conventional commit, and never run by the shell', () => {
-  const yml = workflow('title.yml');
-  const rule = yml.match(/RULE: '(.+)'\n/)[1];
-  const script = yml.match(/run: \|\n((?: {10}.*\n)+)/)[1].replace(/^ {10}/gm, '');
-  const check = (title) => spawnSync('bash', ['-e', '-c', script], { env: { PATH: process.env.PATH, TITLE: title, RULE: rule }, encoding: 'utf8' });
-  for (const title of [
-    'fix: GitHub is asked less often while you’re away', 'feat: → goes through the links', 'feat!: the notes move', 'fix(core)!: x', 'perf(web): faster', 'docs: "quotes" and $HOME; `date`',
-    ...['test', 'ci', 'chore', 'refactor', 'style', 'build'].map((x) => `${x}: something`),
-  ]) assert.equal(check(title).status, 0, title);
-  for (const title of ['GitHub is asked less often', 'fix GitHub', 'fix:no space', 'fix: ', 'Fix: big', 'fixes: x', 'feature: x', ' fix: x', 'fix (core): x', 'Revert "fix: x"', '', '$(exit 0)']) assert.equal(check(title).status, 1, title);
-  // Said as text, not as a command of GitHub's.
-  assert.doesNotMatch(check('$(echo pwned)').stdout, /^pwned/m);
-  assert.ok(!check('::set-output name=x::y').stdout.includes('::set-output'));
+test('the text of a pull request: a conventional title, and what is new exactly when it releases something', () => {
+  const items = section('Something new.');
+  for (const title of ['fix: GitHub is asked less often while you’re away', 'feat: → goes through the links', 'feat!: the notes move', 'fix(core)!: x', 'perf(web): faster', 'chore!: older Macs', 'fix: "quotes" and $HOME; `date`']) {
+    assert.deepEqual(problems(title, items), [], title);
+    assert.equal(problems(title, 'Why.').length, 1, title);
+    assert.equal(problems(title, "## What's new\n\n<!-- one item each -->\n\n- \n").length, 1, title);
+  }
+  for (const type of ['docs', 'test', 'ci', 'chore', 'refactor', 'style', 'build']) {
+    assert.deepEqual(problems(`${type}: something`, ''), []);
+    assert.equal(problems(`${type}: something`, items).length, 1);
+  }
+  for (const title of ['GitHub is asked less often', 'fix GitHub', 'fix:no space', 'fix: ', 'Fix: big', 'fixes: x', 'feature: x', ' fix: x', 'fix (core): x', 'Revert "fix: x"', '']) assert.equal(problems(title, items).length, 1, title);
+  // The title decides the version, so a word in the description can't make it a major one unseen.
+  assert.match(problems('fix: x', `${items}\nBREAKING CHANGE: y`)[0], /fix!: …/);
+  assert.deepEqual(problems('fix!: x', `${items}\nBREAKING CHANGE: y`), []);
+  for (const word of ['[skip release]', '[skip ci]', '[no ci]', 'skip-checks: true']) for (const title of ['fix: x', 'docs: x']) assert.equal(problems(title, `${word}\n\n${title === 'fix: x' ? items : ''}`).length, 1, word);
+  assert.match(problems('fix: x', section('One').replace('- One', 'One'))[0], /list/);
+  assert.match(problems('fix: x', `${items}Prose`)[0], /Prose/);
+  assert.deepEqual(problems('fix: x', section('One. **Download only**')), []);
+  for (const x of ['One. Download only', 'One. **download only**', 'One **Download only**.']) assert.match(problems('fix: x', section(x))[0], /Download only/, x);
+  // The template: to be filled in for a fix, fine as it is for the rest, and nothing in it breaks.
+  const template = readFileSync(join(root, '.github/pull_request_template.md'), 'utf8');
+  assert.deepEqual([problems('docs: x', template).length, problems('fix: x', template).length, problems('fix: x', template.replace(/- \n$/, '- One\n')).length], [0, 1, 0]);
+});
+
+test('the check takes the text as text, and GitHub takes none of it for a command', () => {
+  const run = (TITLE, BODY) => spawnSync(process.execPath, [join(root, 'scripts/release/title.js')], { env: { PATH: process.env.PATH, TITLE, BODY }, encoding: 'utf8' });
+  assert.equal(run('fix: x', section('One')).status, 0);
+  const { status, stdout } = run('fix: x', "## What's new\n::set-output name=x::y\n");
+  assert.equal(status, 1);
+  assert.doesNotMatch(stdout, /^::/m);
 });
 
 test('the workflows: secrets only in the environment for tags, the store never by itself, nothing of a title in a script', () => {
