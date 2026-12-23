@@ -10,9 +10,11 @@ import { finished } from '../core/github.js';
 import { githubRefs } from '../core/mentions.js';
 import { KINDS, STANDING, learn, reasons } from '../core/news.js';
 import { WF_TAG } from '../core/views.js';
+import { MAKES, lookup, overWord, requestsIn, searches } from './github-requests.js';
 
 export const GITHUB = 'https://api.github.com/graphql';
-const MINUTE = 60_000;
+const SECOND = 1000;
+const MINUTE = 60 * SECOND;
 // A round that is a moment early still counts, so "every minute" is not every other one.
 const SLACK = 5000;
 // Finished pull requests and issues are asked for this often, in case one is reopened.
@@ -54,8 +56,9 @@ const COMMITS = '... on PullRequest { commits(last: 10) { nodes { commit { oid a
 
 // What was read last (refs), which account reads which repository, and per waiting task since when each kind of news
 // brings it back (back), kept in a file. asleep: since when a waiting task has a start date to come. on: the kinds that were switched on in the last round.
+// make: since when each kind of request makes a task, and which failing checks were there before.
 export async function openState(file) {
-  const state = { refs: {}, repos: {}, back: {}, asleep: {}, on: ['done'], checked: null };
+  const state = { refs: {}, repos: {}, back: {}, asleep: {}, on: ['done'], make: {}, checked: null };
   try {
     Object.assign(state, JSON.parse(await readFile(file, 'utf8')));
   } catch {
@@ -84,9 +87,10 @@ const lineOf = (t) => t.raw.replace(/ \^[a-zA-Z0-9-]+\s*$/, '');
 
 // tasks: () => the open tasks; settings: () => { enabled, every, away, cli, accounts: [{ id, login }] }; save: (patch) => kept.
 // keychain: { get(id), set(id, token), remove(id) }, or null without the Mac app; cli: the accounts of GitHub CLI
-// (server/gh.js), or null. onChange: after a round.
-export function createGithub({ api = GITHUB, tasks, repos, settings, save, state, keychain = null, cli = null, now = Date.now, log = () => {}, onChange = () => {} }) {
+// (server/gh.js), or null. sources: where what someone wants becomes a task (server/sources.js). onChange: after a round.
+export function createGithub({ api = GITHUB, tasks, repos, settings, save, state, keychain = null, cli = null, sources = null, now = Date.now, log = () => {}, onChange = () => {} }) {
   const refsOf = (t) => githubRefs(t, repos());
+  sources?.add('github', (t) => refsOf(t).map((r) => r.key));
   // What is known of each account since the start: { state, sso, refusedBy, expires, fails, until, limited }.
   const known = new Map();
   // Why a reference could not be read the last time it was asked for: unreachable, unreadable (by any account), or absent
@@ -130,6 +134,25 @@ export function createGithub({ api = GITHUB, tasks, repos, settings, save, state
     return [...list, ...logins.list.filter((x) => !pasted.some((a) => a.login === x)).map((login) => ({ id: `gh:${login}`, login, source: 'cli' }))];
   }
   const tokenOf = (a) => (a.source === 'cli' ? cli.token(a.login) : keychain?.get(a.id));
+
+  async function mustToken(a) {
+    let token;
+    try {
+      token = await tokenOf(a);
+    } catch {
+      throw { state: a.source === 'cli' ? 'refused' : 'locked' };
+    }
+    if (!token) throw { state: 'refused' };
+    return token;
+  }
+  // What went wrong with an account, and until when it waits.
+  function failed(k, e) {
+    if (!e.state) throw e;
+    k.state = e.state;
+    k.limited = e.state === 'limited';
+    k.fails += 1;
+    k.until = e.until ?? now() + Math.min(2 ** (k.fails - 1), 60) * MINUTE;
+  }
 
   // One query. Resolves with { data, errors, expires, until }, or throws { state } and when to come back.
   async function ask(token, query) {
@@ -217,13 +240,7 @@ export function createGithub({ api = GITHUB, tasks, repos, settings, save, state
       if (!keys.length) continue;
       const k = about(a.id);
       try {
-        let token;
-        try {
-          token = await tokenOf(a);
-        } catch {
-          throw { state: a.source === 'cli' ? 'refused' : 'locked' };
-        }
-        if (!token) throw { state: 'refused' };
+        const token = await mustToken(a);
         const batches = [];
         for (let i = 0; i < keys.length; i += BATCH) batches.push(keys.slice(i, i + BATCH));
         while (batches.length) {
@@ -247,11 +264,7 @@ export function createGithub({ api = GITHUB, tasks, repos, settings, save, state
         answered = true;
         for (const key of keys) if (found.has(key)) left.delete(key);
       } catch (e) {
-        if (!e.state) throw e;
-        k.state = e.state;
-        k.limited = e.state === 'limited';
-        k.fails += 1;
-        k.until = e.until ?? now() + Math.min(2 ** (k.fails - 1), 60) * MINUTE;
+        failed(k, e);
         down.add(a.id);
         for (const key of keys) if (found.has(key)) left.delete(key);
       }
@@ -282,6 +295,7 @@ export function createGithub({ api = GITHUB, tasks, repos, settings, save, state
       }
     }
     switched();
+    if (await requests(list.filter((a) => !paused(a)), mine)) answered = true;
     if (answered) state.checked = time;
     forget(new Set(wanted));
     await state.save();
@@ -290,7 +304,90 @@ export function createGithub({ api = GITHUB, tasks, repos, settings, save, state
     said = line;
   }
 
-  const kindsOn = () => KINDS.filter((k) => settings().back[k]);
+  // Which requests make tasks, since when: only what came after its switch, and nothing while the first one is off.
+  function making() {
+    const { make } = settings();
+    const kinds = sources && on() && make.enabled ? MAKES.filter((k) => make[k]) : [];
+    const time = new Date(now()).toISOString();
+    state.make = Object.fromEntries(kinds.map((k) => [k, state.make[k] ?? { since: time }]));
+    return Object.fromEntries(kinds.map((k) => [k, true]));
+  }
+
+  // What people want from the person, by all accounts, to the sources. True when an account answered.
+  async function requests(list, mine) {
+    const kinds = making();
+    if (!Object.keys(kinds).length) return false;
+    const items = [];
+    const standing = new Set();
+    const asked = [];
+    for (const a of list) {
+      const k = about(a.id);
+      try {
+        const token = await mustToken(a);
+        const r = await ask(token, `query { viewer { login } ${searches(kinds, state.make.mention?.since ?? '')} }`);
+        const { login } = r.data.viewer;
+        if (!mine.includes(login)) mine.push(login);
+        asked.push({ k, token });
+        Object.assign(k, { state: 'works', fails: 0, until: r.until, limited: r.until > 0, expires: r.expires?.slice(0, 10) ?? null });
+        // GitHub's clock against this one, by which the switches were set.
+        const skew = now() - Date.parse(r.server);
+        const failing = [];
+        for (const x of requestsIn(r.data, kinds, { login, mine })) {
+          standing.add(x.id);
+          const { since, before } = state.make[x.kind];
+          if (x.at === null) failing.push(x.id);
+          const old = x.at === null ? !before?.[a.id] || before[a.id].includes(x.id) : Date.parse(x.at) + skew < Date.parse(since) - SECOND;
+          if (!old) items.push(x);
+        }
+        // Checks have no time: the ones that failed at the first look were before.
+        if (state.make.checks && !state.make.checks.before?.[a.id]) (state.make.checks.before ??= {})[a.id] = failing;
+      } catch (e) {
+        failed(k, e);
+      }
+    }
+    if (!asked.length) return false;
+    const gone = await over(sources.live('github').filter((x) => !standing.has(x.id)), asked, mine);
+    const { met } = await sources.take('github', { items, gone });
+    // One that waits already is back for it.
+    const time = new Date(now()).toISOString();
+    for (const { item, task } of met) {
+      if (!['review', 'team', 'assigned'].includes(item.kind) || !task.tags.includes(WF_TAG)) continue;
+      (state.refs[item.key] ??= { read: time }).asked = { kind: item.kind, by: item.by, at: item.at, found: time };
+      (state.back[lineOf(task)] ??= {}).asked ??= time;
+    }
+    return true;
+  }
+
+  // Which of the open requests are over: only when GitHub says so of the pull request or issue itself.
+  async function over(live, asked, mine) {
+    const gone = [];
+    let left = live;
+    for (const { k, token } of asked) {
+      for (let i = 0; i < left.length; i += BATCH) {
+        const batch = left.slice(i, i + BATCH);
+        const { query, node } = lookup([...new Set(batch.map((x) => x.key))]);
+        try {
+          const { data } = await ask(token, `query { ${query} }`);
+          for (const x of batch) {
+            const is = node(data, x.key);
+            if (!is) continue;
+            x.read = true;
+            const word = overWord(x.kind, is, { mine });
+            if (word) gone.push({ id: x.id, word });
+          }
+        } catch (e) {
+          failed(k, e);
+          break;
+        }
+      }
+      left = left.filter((x) => !x.read);
+    }
+    return gone;
+  }
+
+  const kindsOn = () => KINDS.filter((k) => backOn()[k]);
+  // Being asked again has no switch of its own: it comes with the tasks.
+  const backOn = () => ({ ...settings().back, asked: true });
   const waiting = () => tasks().filter((t) => t.tags.includes(WF_TAG)).map((t) => ({ line: lineOf(t), keys: refsOf(t).map((r) => r.key) })).filter((x) => x.keys.length);
 
   // A kind that was switched on: how things are counts at once, unless the task was sent back to waiting with it.
@@ -300,7 +397,7 @@ export function createGithub({ api = GITHUB, tasks, repos, settings, save, state
     const added = on.filter((k) => STANDING.includes(k) && !state.on.includes(k));
     for (const { line, keys } of added.length ? waiting() : []) {
       const always = Object.fromEntries(added.map((k) => [k, '']));
-      for (const r of reasons(always, keys.map((key) => ({ ref: { key }, known: state.refs[key] ?? null })), settings().back)) {
+      for (const r of reasons(always, keys.map((key) => ({ ref: { key }, known: state.refs[key] ?? null })), backOn())) {
         if (r.found > (state.back[line]?.kept ?? '')) (state.back[line] ??= {})[r.kind] ??= r.found;
       }
     }
@@ -324,7 +421,7 @@ export function createGithub({ api = GITHUB, tasks, repos, settings, save, state
   function newsFor(t) {
     const entry = on() && t.tags.includes(WF_TAG) && state.back[lineOf(t)];
     if (!entry) return [];
-    return reasons(entry, refsOf(t).map((ref) => ({ ref, known: state.refs[ref.key] ?? null })), settings().back, starts(t) ? state.asleep[lineOf(t)] : null);
+    return reasons(entry, refsOf(t).map((ref) => ({ ref, known: state.refs[ref.key] ?? null })), backOn(), starts(t) ? state.asleep[lineOf(t)] : null);
   }
 
   // What no open task has had for a while. Kept that long for undo, and for a task that moves between notes.
@@ -443,7 +540,8 @@ export function createGithub({ api = GITHUB, tasks, repos, settings, save, state
     },
     // Another set of switches: no need to ask GitHub.
     async switched() {
-      if (!on()) return;
+      making();
+      if (!on()) return void await state.save();
       switched();
       await state.save();
     },

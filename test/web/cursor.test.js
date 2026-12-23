@@ -80,7 +80,7 @@ test('a list that changed by itself is no jump', () => {
 });
 
 test('⏎ on the active task pauses it as . does, and a held key does nothing', () => {
-  assert.match(js, /activate: \(e\) => \{\n {4}if \(e\.repeat\) return null;\n {4}if \(offered\(\)\) return tour\('start'\);\n {4}if \(e\.key === 'Enter' && linkAt\(\)\) return openAt\(e\);\n {4}return selected\(\)\?\.active \? RUN\.pause\(\) : act\(selected\(\), 'activate'\);/);
+  assert.match(js, /activate: \(e\) => \{\n {4}if \(e\.repeat\) return null;\n {4}if \(offered\(\)\) return tour\('start'\);\n {4}if \(onUpdate\(\)\) return updateYes\(\);\n {4}if \(e\.key === 'Enter' && linkAt\(\)\) return openAt\(e\);\n {4}return selected\(\)\?\.active \? RUN\.pause\(\) : act\(selected\(\), 'activate'\);/);
   assert.doesNotMatch(js, /Already working on it/);
   assert.match(js, /if \(item && !item\.active\) await act\(item, 'activate'\);/);
 });

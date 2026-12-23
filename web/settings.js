@@ -33,6 +33,11 @@ const BACK = [
   ['done', 'everything it links to is merged or closed'], ['approved', 'a pull request is approved'], ['changes', 'changes are requested'], ['comments', 'someone comments'],
   ['commits', 'someone pushes commits'], ['checks', 'the checks finish'], ['conflicts', 'there are conflicts'],
 ];
+// What someone on GitHub wants from you, as a task (server/github-requests.js).
+const MAKE = [
+  ['review', 'someone asks you for a review'], ['changes', 'someone asks for changes on your pull request'], ['assigned', 'an issue is assigned to you'],
+  ['mention', 'someone mentions you'], ['team', 'a team of yours is asked for a review'], ['checks', 'checks fail on your pull request'],
+];
 // So many owners that need a token get a row; the page of each lets one choose another.
 const OWNER_ROWS = 3;
 export const LINKS = {
@@ -43,11 +48,12 @@ export const LINKS = {
 // Switches that others wait for, by the id of their row.
 const SWITCHES = {
   'meetings:meetings': 'Show what I have for the people in a meeting', 'reminders:enabled': 'Move a Reminders list into the inbox',
-  'github:github': 'Show the state of GitHub pull requests and issues',
+  'github:github': 'Show the state of GitHub pull requests and issues', 'github:make:enabled': 'Make a task when someone on GitHub needs me',
 };
 
 // What is said about a row, by its `note`; rows after each other with the same one share it.
 const NOTES = {
+  updates: (github, updates) => updates.why ?? `This is ${updates.version}. Trotzdem asks GitHub for the latest release, without an account. ⏎ installs it: only one that is signed by the same developer and checked by Apple, and the old one stays until the new one runs.`,
   delay: 'After you go to another app. Coming back in time keeps the full view; esc shrinks it at once. With never it stays, behind the windows of other apps, until you shrink it.',
   areas: 'The tasks of a folder belong to its area, without a tag of their own.',
   bars: 'A label is offered when the similar tasks that have it carry this share of their weight. Lower offers more, and more wrong ones.',
@@ -65,11 +71,13 @@ const NOTES = {
     + 'need one each, and GitHub may not show it all checks. A classic one covers them all, but could also write. Trotzdem only reads.',
   away: 'The second interval applies once the Mac has been idle for 5 minutes, is locked or asleep, and never asks more often than the first. When you’re back, GitHub is asked at once if it is time. '
     + 'Trotzdem looks only at how long ago the last input was, not at what you type.',
+  make: 'One task per pull request or issue, in the inbox, only for what happens from now on. A task that has the link already is the one. Your own requests don’t count, nor do those of bots. '
+    + 'When nobody waits for it any more, a task you haven’t changed goes again; ⌘Z brings it back.',
   back: 'It then shows under Today and says why. w sends it back to waiting, until something new. Your own comments and commits don’t count, nor do those of bots.',
 };
 export function noteOf(row, s) {
   const note = NOTES[row.note];
-  return typeof note === 'function' ? note(s.gateway.github) : note ?? null;
+  return typeof note === 'function' ? note(s.gateway.github, s.gateway.updates) : note ?? null;
 }
 
 // s: what the app and the gateway said so far, null where they didn't: { hotkeys, collapseDelay, vault, huddles, gateway: the
@@ -87,6 +95,13 @@ export function settingRows(s, { all = false } = {}) {
 
   if (s.vault !== null) add('general', 'vault', 'vault', 'Folder');
   if (g) add('general', 'areas', 'areas', 'Areas by folder', { note: 'areas' });
+  // The download only: the App Store updates its own.
+  if (g?.updates?.available) {
+    const section = 'Updates';
+    add('general', 'update', 'look', 'Look for a new version once a day', { section, note: 'updates' });
+    if (g.updates.latest) add('general', 'update', 'install', `Install ${g.updates.latest.version}`, { section, act: true, note: 'updates' });
+    else add('general', 'update', 'now', 'Check now for a new version', { section, act: true, note: 'updates' });
+  } else if (g?.updates) add('general', 'update', 'version', 'Version', { section: 'Updates', act: true, note: 'updates' });
   if (s.collapseDelay !== null) add('general', 'delay', 'collapseDelay', 'Shrink to the floater', { section: 'Window', note: 'delay' });
 
   for (const [key, label] of OPTIONS) add('tasks', 'toggle', key, label);
@@ -141,6 +156,11 @@ export function settingRows(s, { all = false } = {}) {
       github('every', 'Check GitHub', { ...(s.native && { note: 'away' }), ...more });
       if (s.native) github('away', 'While you’re away', { note: 'away', ...more });
       github('check', 'Check now', { act: true, ...more });
+      const made = { section: 'New tasks from GitHub', note: 'make' };
+      github('make', SWITCHES['github:make:enabled'], { news: 'enabled', of: 'enabled', ...made, ...more });
+      behind('github:make:enabled', !more.needs && g.settings.github.make.enabled, true, null, (also) => {
+        for (const [key, label] of MAKE) github('make', label, { news: key, of: key, ...made, ...also, ...more });
+      });
       for (const [key, label] of BACK) github('back', label, { news: key, of: key, section: 'Bring a waiting task back when', note: 'back', ...more });
     });
   }

@@ -1,0 +1,159 @@
+// Sources make tasks: what one of them finds that someone wants from you becomes a line in the inbox. A source says what is
+// new, take(source, { items, gone }), and never touches the notes; this module writes the line, avoids doubles and takes it
+// out again. GitHub is one (server/github.js).
+//
+// An item: { id: of the request, kind: a word of the source's own for it, key: what it is about, as keysOf finds it in a task, url, name: of the link, title, lead:
+// what to do (or null), set: what the task gets, { area, project, tags, person, priority, due, start, waiting } }.
+// gone: the requests that are over, [{ id, word: why }].
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { dirname } from 'node:path';
+import { escapeLabel, escapeText, encodeParens } from '../core/links.js';
+import { newTaskLine, setArea, setDate, setPriority, setProject, setTag } from '../core/task.js';
+import { WF_TAG } from '../core/views.js';
+
+const LONGEST = 200;
+const DAY = 24 * 60 * 60_000;
+// How long a task that is gone is remembered, for undo, and a request that no source has named since.
+const FORGET_AFTER = 90 * DAY;
+const REMEMBER = 365 * DAY;
+
+// Per source: offered, the requests that had their turn { id: when last seen }, and made, the tasks written for them
+// { key: { line, ids: the requests it stands for, kinds: of each, gone: why, kept } }. In a file next to the settings, not in the notes: a
+// task that was deleted stays away.
+export async function openOffers(file) {
+  const state = { sources: {} };
+  try {
+    Object.assign(state, JSON.parse(await readFile(file, 'utf8')));
+  } catch {
+    // none yet
+  }
+  const write = async () => {
+    await mkdir(dirname(file), { recursive: true });
+    await writeFile(`${file}.new`, JSON.stringify(state));
+    await rename(`${file}.new`, file);
+  };
+  let last = Promise.resolve();
+  state.save = () => {
+    last = last.catch(() => {}).then(write);
+    return last;
+  };
+  return state;
+}
+
+// Someone else wrote the title. An HTML tag in it would load what it names in an app that shows notes.
+const titleText = (s) => {
+  const line = String(s ?? '').replace(/\s+/g, ' ').trim();
+  const cut = line.length > LONGEST ? `${line.slice(0, LONGEST - 1).trimEnd()}…` : line;
+  return escapeText(cut.replace(/<([a-z/!][^<>]*)>/gi, '‹$1›').replace(/<(?=[a-z/!])/gi, '‹'));
+};
+
+export function lineFor({ lead = null, title, name, url, set = {} }, today) {
+  let line = newTaskLine(`${lead ? `${lead}: ` : ''}${titleText(title)} [${escapeLabel(name)}](${encodeParens(url)})`, today);
+  if (set.area) line = setArea(line, set.area);
+  if (set.project) line = setProject(line, set.project);
+  for (const tag of set.tags ?? []) line = setTag(line, tag, true);
+  if (set.waiting) line = setTag(line, WF_TAG, true);
+  if (set.priority) line = setPriority(line, String(set.priority));
+  for (const field of ['due', 'start']) if (set[field]) line = setDate(line, field, set[field]);
+  return line;
+}
+
+// notes: () => { add(line), drop(task, word, onUndo) } (server/api.js); tasks: () => the open tasks.
+export function createSources({ notes, tasks, state, today, now = Date.now, log = () => {} }) {
+  const of = (source) => (state.sources[source] ??= { offered: {}, made: {} });
+  const finders = new Map();
+  // Exactly as it was written, with nothing under it.
+  const untouched = (t, made) => t.raw === made.line && !t.where && !t.under;
+
+  async function round(source, { items = [], gone = [] }) {
+    const keysOf = finders.get(source);
+    const { offered, made } = of(source);
+    const time = now();
+    const met = [];
+    let written = 0;
+    let dropped = 0;
+    const open = tasks().map((task) => ({ task, keys: keysOf(task) }));
+    for (const item of items) {
+      const known = offered[item.id] !== undefined;
+      offered[item.id] = time;
+      if (known) continue;
+      const have = open.find((x) => x.keys.includes(item.key));
+      if (have) {
+        met.push({ item, task: have.task });
+        if (made[item.key]) {
+          made[item.key].ids.push(item.id);
+          made[item.key].kinds[item.id] = item.kind ?? null;
+          made[item.key].gone = null;
+        }
+        continue;
+      }
+      const line = lineFor(item, today());
+      made[item.key] = { line, ids: [item.id], kinds: { [item.id]: item.kind ?? null }, gone: null };
+      await notes().add(line);
+      written += 1;
+      // The next request about the same is this task's too.
+      const task = tasks().find((t) => t.raw === line);
+      if (task) open.push({ task, keys: keysOf(task) });
+    }
+    for (const { id, word } of gone) {
+      const [key, m] = Object.entries(made).find(([, x]) => x.ids.includes(id)) ?? [];
+      if (!m) continue;
+      if (m.ids.length > 1) {
+        m.ids = m.ids.filter((x) => x !== id);
+        continue;
+      }
+      if (m.gone) continue;
+      m.gone = word;
+      const task = tasks().find((t) => untouched(t, m) && keysOf(t).includes(key));
+      if (!task || m.kept) continue;
+      try {
+        await notes().drop(task, word, () => { m.kept = true; return state.save(); });
+        dropped += 1;
+      } catch (e) {
+        // Edited just now: then it is the person's.
+        if (e.code !== 'CONFLICT' && e.status !== 409) throw e;
+      }
+    }
+    // A task that is done or deleted needs no more looking after, once it can't come back with undo.
+    const keys = new Set(tasks().flatMap(keysOf));
+    for (const [key, m] of Object.entries(made)) {
+      if (keys.has(key)) delete m.missing;
+      else if (time - (m.missing ??= time) > FORGET_AFTER) delete made[key];
+    }
+    const needed = new Set(Object.values(made).flatMap((m) => m.ids));
+    for (const [id, seen] of Object.entries(offered)) if (time - seen > REMEMBER && !needed.has(id)) delete offered[id];
+    await state.save();
+    if (written || dropped) log(`${source}: ${written} tasks made, ${dropped} taken back`);
+    return { met };
+  }
+
+  let last = Promise.resolve();
+  return {
+    // keysOf: what a task is about, as the items of this source call it.
+    add(source, keysOf) {
+      finders.set(source, keysOf);
+    },
+    // One after the other. Resolves with { met: the new requests about tasks that are there already, [{ item, task }] }.
+    take(source, news) {
+      const mine = last.catch(() => {}).then(() => round(source, news));
+      last = mine;
+      return mine;
+    },
+    // The requests whose tasks are still open.
+    live(source) {
+      return Object.entries(of(source).made).filter(([, m]) => !m.missing && !m.gone).flatMap(([key, m]) => m.ids.map((id) => ({ id, key, kind: m.kinds[id] })));
+    },
+    // Why nobody waits for this task any more, or null.
+    gone(task) {
+      for (const [source, { made }] of Object.entries(state.sources)) {
+        const key = finders.get(source)?.(task).find((k) => made[k]?.gone);
+        if (key) return made[key].gone;
+      }
+      return null;
+    },
+    forget(source) {
+      delete state.sources[source];
+      return state.save();
+    },
+  };
+}

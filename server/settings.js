@@ -14,9 +14,12 @@ const DEFAULTS = {
   suggest: { model: 'e5-small', bars: { ...DEFAULT_BARS } },
   reminders: { enabled: false, list: null, after: 'complete', top3: { enabled: false, list: null, items: {} } },
   slack: { workspaces: {} },
-  github: { enabled: false, every: 5, away: 60, cli: false, accounts: [], back: { done: true, approved: true, changes: true, comments: true, commits: false, checks: false, conflicts: false } },
+  github: { enabled: false, every: 5, away: 60, cli: false, accounts: [], back: { done: true, approved: true, changes: true, comments: true, commits: false, checks: false, conflicts: false },
+    make: { enabled: false, review: true, changes: true, assigned: true, mention: false, team: false, checks: false } },
   areas: {},
   waiting: { since: null },
+  // Whether to look for a new version once a day (server/update.js); null until it was asked.
+  updates: { check: null },
   tour: { folders: [] },
   // The tasks for the people in a meeting (server/meetings.js): minutes before it starts, the notification, calendars left out, huddles in Slack too.
   meetings: { enabled: false, before: 10, notify: true, skip: [], slack: false },
@@ -55,14 +58,19 @@ function check(patch) {
   if (github.every !== undefined && !GITHUB_EVERY.includes(github.every)) throw new RangeError(`github.every must be one of ${GITHUB_EVERY.join(', ')} minutes`);
   if (github.away !== undefined && !GITHUB_AWAY.includes(github.away)) throw new RangeError(`github.away must be one of ${GITHUB_AWAY.join(', ')}`);
   // What brings a waiting task back (core/news.js).
-  for (const [k, v] of Object.entries(github.back ?? {})) {
-    if (!(k in DEFAULTS.github.back)) throw new RangeError(`github.back has no ${k}`);
-    if (typeof v !== 'boolean') throw new RangeError(`github.back.${k} must be true or false`);
+  // And what makes one (server/github-requests.js).
+  for (const part of ['back', 'make']) {
+    for (const [k, v] of Object.entries(github[part] ?? {})) {
+      if (!(k in DEFAULTS.github[part])) throw new RangeError(`github.${part} has no ${k}`);
+      if (typeof v !== 'boolean') throw new RangeError(`github.${part}.${k} must be true or false`);
+    }
   }
   // Their tokens are in the keychain (mac/keychain.swift).
   const isAccount = (a) => typeof a?.id === 'string' && typeof a.login === 'string'
     && (a.kind === undefined || ['classic', 'fine-grained'].includes(a.kind)) && Object.keys(a).every((k) => ['id', 'login', 'kind'].includes(k));
   if (github.accounts !== undefined && !(Array.isArray(github.accounts) && github.accounts.every(isAccount))) throw new RangeError('github.accounts must list ids and logins');
+  const look = patch?.updates?.check;
+  if (look !== undefined && look !== null && typeof look !== 'boolean') throw new RangeError('updates.check must be true or false');
   const since = patch?.waiting?.since;
   if (since !== undefined && since !== null && !/^\d{4}-\d{2}-\d{2}$/.test(since)) throw new RangeError('waiting.since must be a day');
   const folders = patch?.tour?.folders;
@@ -90,9 +98,10 @@ const merge = (base, patch) => {
       top3: { ...base.reminders.top3, ...r.top3 },
     },
     slack: { workspaces: { ...base.slack.workspaces, ...patch?.slack?.workspaces } },
-    github: { ...base.github, ...patch?.github, back: { ...base.github.back, ...patch?.github?.back } },
+    github: { ...base.github, ...patch?.github, back: { ...base.github.back, ...patch?.github?.back }, make: { ...base.github.make, ...patch?.github?.make } },
     areas: patch?.areas ?? base.areas,
     waiting: { ...base.waiting, ...patch?.waiting },
+    updates: { ...base.updates, ...patch?.updates },
     tour: { ...base.tour, ...patch?.tour },
     meetings: { ...base.meetings, ...patch?.meetings },
   };

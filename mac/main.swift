@@ -126,6 +126,8 @@ final class Gateway {
         if let helper = Bundle.main.path(forAuxiliaryExecutable: "tro-keychain") { args += ["--keychain", helper] }
         #if STORE
         args.append("--store")
+        #else
+        args += ["--app", Bundle.main.bundlePath]
         #endif
         p.arguments = args
         var env = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("NODE_") }
@@ -1034,6 +1036,14 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScr
         if pageReady { openPendingLink() }
     }
 
+    #if !STORE
+    func reopenAfterUpdate() {
+        guard UserDefaults.standard.bool(forKey: "reopenFull") else { return }
+        UserDefaults.standard.removeObject(forKey: "reopenFull")
+        expand()
+    }
+    #endif
+
     func openPendingLink() {
         guard pendingLink != nil else { return }
         expand()
@@ -1354,6 +1364,15 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScr
             pageReady = true
             gateway.note("page: ready")
             openPendingLink()
+            #if !STORE
+            reopenAfterUpdate()
+            #endif
+        #if !STORE
+        // A new version takes over once this one is gone (server/swap.js), in the window that was open.
+        case "restart":
+            UserDefaults.standard.set(mode == "full", forKey: "reopenFull")
+            NSApp.terminate(nil)
+        #endif
         case "copy":
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(body["text"] as? String ?? "", forType: .string)

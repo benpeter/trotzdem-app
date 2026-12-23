@@ -9,6 +9,7 @@ export const comment = (id, login, at, more) => ({ __typename: 'IssueComment', i
 export const merged = (closedAt = '2026-12-14T10:00:00Z') => pr({ state: 'MERGED', closedAt });
 
 // nodes: { 'acme/web#1': node }; tokens: { <token>: { login, repos: ['acme/web'], saml: ['corp'], refuses: ['strict'], fail: <what> } }.
+// asks: what searches find for a token, by name: { review: [node], changes: [], assigned: [], mention: [], checks: [] }.
 // requests: per request the token and the references it asked for. now: the time on GitHub's clock;
 // most: how many references it can answer at once.
 export async function fakeGithub(t, { nodes, tokens, now = Date.now }) {
@@ -20,7 +21,8 @@ export async function fakeGithub(t, { nodes, tokens, now = Date.now }) {
     const token = req.headers.authorization.replace(/^bearer /i, '');
     const who = tokens[token];
     const asked = [];
-    requests.push({ token, asked, query });
+    const searched = [];
+    requests.push({ token, asked, searched, query });
     const answer = (status, data, headers = {}) => {
       res.writeHead(status, { 'content-type': 'application/json', 'x-ratelimit-remaining': '4990', date: new Date(github.now()).toUTCString(), ...headers });
       res.end(JSON.stringify(data));
@@ -45,6 +47,16 @@ export async function fakeGithub(t, { nodes, tokens, now = Date.now }) {
           if (!data[r][alias]) errors.push({ type: 'NOT_FOUND', path: [r, alias], message: 'Could not resolve to an issue or pull request' });
         }
       }
+    }
+    for (const [, name] of query.matchAll(/(\w+): search\(/g)) {
+      searched.push(name);
+      data[name] = { nodes: who?.asks?.[name] ?? [] };
+    }
+    for (const [, r, owner, name, fields] of query.matchAll(/(o\d+): repository\(owner: "([^"]+)", name: "([^"]+)"\)(.*?)(?=o\d+: repository|fragment|$)/gs)) {
+      const repo = `${owner}/${name}`.toLowerCase();
+      data[r] = who?.repos?.includes(repo) ? {} : null;
+      if (data[r]) for (const [, alias, n] of fields.matchAll(/(n\d+): issueOrPullRequest\(number: (\d+)\)/g)) data[r][alias] = nodes[`${repo}#${n}`] ?? null;
+      else errors.push({ type: 'NOT_FOUND', path: [r], message: 'Could not resolve to a Repository' });
     }
     if (who?.fail === 'down') return void req.socket.destroy();
     if (who?.fail === 'error' || asked.length > github.most) return answer(502, {});
