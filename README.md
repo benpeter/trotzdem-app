@@ -186,8 +186,9 @@ changes meanwhile, the frame stays on its link, or goes if the link is gone.
 ### Where was I
 
 When you pause (`.`, or `⏎` on the active task) or start another task while one is active (`⏎`, or `⌘⏎` on a new one), the prompt
-line asks where you stopped on the task you left. `⏎` saves the line; `esc` or an empty line skips it,
-and the switch stands either way. While you work on that task again, the line shows under its title in
+line asks where you stopped on the task you left. `⏎` saves the line; `esc` or an empty line skips it, `↓` in the empty
+line skips it and goes on to the next task, and after 15 seconds without typing it closes by itself (not while VoiceOver
+is on). The switch stands either way. A line with text in it stays until you save or skip it. While you work on that task again, the line shows under its title in
 the floater and in the full view. A task has one such line: next time the prompt starts with it, selected,
 and what you save takes its place. `⌘,` turns the question off.
 

@@ -333,6 +333,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScr
     lazy var gateway = Gateway(config: config)
     var panel: Panel!
     var web: WKWebView!
+    var voiceOver: NSKeyValueObservation?
     var drag: DragView!
     var mode = "floater"
     var floaterFrame = NSRect.zero
@@ -412,6 +413,9 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScr
         setupPanel()
         setupStatusItem()
         installHotKeyHandler()
+        voiceOver = NSWorkspace.shared.observe(\.isVoiceOverEnabled) { [weak self] _, _ in
+            DispatchQueue.main.async { self?.tellVoiceOver() }
+        }
         registerHotKeys()
         UNUserNotificationCenter.current().delegate = self
         gateway.onStart = { [weak self] in self?.loadPage() }
@@ -1339,7 +1343,11 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScr
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         js("tro.setMode('\(mode)')")
+        tellVoiceOver()
     }
+
+    // With VoiceOver on, the page closes no question by itself: it may still be reading it out.
+    func tellVoiceOver() { js("tro.voiceOver(\(NSWorkspace.shared.isVoiceOverEnabled))") }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { loadPage() }
 

@@ -244,7 +244,7 @@ export const HELP = [
   { group: 'task', id: 'last', text: 'the last row' },
   { group: 'task', keys: '⇧↑ ⇧↓  ⇧J ⇧K', text: 'select several tasks (⇧-click too); the keys then change all of them, esc goes back to one' },
   { group: 'task', id: 'activate', keys: '⏎', text: 'work on this (it becomes the active task); on the active task: pause; on a highlighted link: open it' },
-  { group: 'task', id: 'pause', keys: '.', text: 'pause: no active task. After a pause or ⏎ on another task you can note where you stopped (⏎ saves, esc skips); the line shows when you come back' },
+  { group: 'task', id: 'pause', keys: '.', text: 'pause: no active task. After a pause or ⏎ on another task you can note where you stopped (⏎ saves, esc skips, ↓ in the empty line skips and goes on to the next task; after 15 seconds without typing it closes by itself); the line shows when you come back' },
   { group: 'task', id: 'pin', text: 'pin on/off: pinned tasks sit above the top 3' },
   { group: 'task', id: 'pinUp', text: 'move a pin up' },
   { group: 'task', id: 'pinDown', text: 'move a pin down' },

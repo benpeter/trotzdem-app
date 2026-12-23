@@ -4,6 +4,7 @@ import { foldersText, parseFolders } from '/core/rules.js';
 import { BY_KEY, GROUPS, GROUP_KEYS, GROUP_LABELS, REPEAT_KEYS, REVIEW_KEYS, command, deleteQuestion, find, hintBar, keyList, ranked } from '/commands.js';
 import { createCursor } from '/cursor.js';
 import { createDelete } from '/delete.js';
+import { createIdle } from '/idle.js';
 import { linkStep, linkStops, linkWords } from '/links.js';
 import { LINKS, OPTIONS, PAGES, noteOf, pageName, pageRows, search as findSettings, settingRows } from '/settings.js';
 import { headline, inShort, notice, withThings } from '/meetings.js';
@@ -564,7 +565,7 @@ function hints() {
   if (p?.kind === 'find') {
     return hintLine(k('↓ ⏎', 'to the list'), ...(inAll() ? [] : [k('⌘/', 'all tasks')]), k('⌘⏎', 'new task from what you typed'), k('esc', 'close'));
   }
-  if (p?.kind === 'where') return hintLine(k('⏎', 'save'), k('esc', 'skip'));
+  if (p?.kind === 'where') return hintLine(k('⏎', 'save'), k('esc', 'skip'), ...(el.input.value.trim() ? [] : [k('↓', 'skip, next task')]));
   if (p?.kind === 'area') return hintLine(k('⏎', 'create'), k('esc', 'cancel'));
   const open = !el.offers.hidden;
   const choose = open ? [k('tab', 'takes it'), k('↑ ↓', 'choose')] : [];
@@ -886,6 +887,7 @@ function openPrompt(kind, { label, value = '', placeholder = '', item = null, it
 }
 
 function closePrompt() {
+  whereClock.stop();
   state.prompt = null;
   deleting.closed();
   el.prompt.hidden = true;
@@ -893,12 +895,14 @@ function closePrompt() {
   render();
 }
 
-// After a pause or a switch: where you stopped on the task you left. The switch has happened; esc or
-// an empty line leaves it at that.
+// After a pause or a switch: where you stopped on the task you left. The switch has happened; esc,
+// an empty line, or nothing typed for a while leaves it at that.
+const whereClock = createIdle({ after: 15_000, done: () => { if (state.prompt?.kind === 'where') closePrompt(); } });
 function askWhere(left) {
   if (!left || !state.prefs.where || state.mode !== 'full') return;
   openPrompt('where', { label: `Where was I · ${left.text}`, value: left.where ?? '', placeholder: 'where you stopped, in one line', item: left });
   el.input.select();
+  whereClock.start(el.input.value);
 }
 
 // The areas, projects and tags the open tasks use: the only ones the pickers offer.
@@ -1245,7 +1249,11 @@ async function dateAct(items, field, date) {
 }
 
 el.prompt.addEventListener('submit', (e) => e.preventDefault());
+el.input.addEventListener('compositionstart', () => state.prompt?.kind === 'where' && whereClock.composing(true, el.input.value));
+el.input.addEventListener('compositionend', () => state.prompt?.kind === 'where' && whereClock.composing(false, el.input.value));
+document.addEventListener('visibilitychange', () => whereClock.look());
 el.input.addEventListener('input', () => {
+  if (state.prompt?.kind === 'where') whereClock.typed(el.input.value);
   if (state.prompt?.kind === 'find') {
     state.query = el.input.value;
     scheduleLoad();
@@ -1326,6 +1334,14 @@ el.input.addEventListener('keydown', async (e) => {
   if (p.kind === 'find' && e.metaKey && e.key === '/') {
     e.preventDefault();
     await openAll();
+    return;
+  }
+  // Nothing to say about it: on to the next task. A line that is there stays.
+  if (p.kind === 'where' && e.key === 'ArrowDown' && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
+    e.preventDefault();
+    if (el.input.value.trim()) return;
+    closePrompt();
+    move(1);
     return;
   }
   if (p.kind === 'find' && e.key === 'ArrowDown') {
@@ -2480,6 +2496,7 @@ function showVault(name) {
 const showTextSize = (percent) => toast(`Text ${percent}%`);
 
 window.tro = {
+  voiceOver: (on) => whereClock.hold(on),
   setMode, capture: captureFrom, settings: () => openSettings(), open: openLink, copy: copyText, hotkeys: showHotkeys,
   collapseDelay: showCollapseDelay, vault: showVault, textSize: showTextSize, githubAdded, commands: toggleCommands, meeting: showMeeting, huddles: showHuddles,
 };
