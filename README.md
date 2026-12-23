@@ -341,11 +341,13 @@ area" means `a` is the way to set one. Processing also sets `tro-last-process` i
 
 Trotzdem can empty a Reminders list into the inbox, for what you tell Siri or add on the phone. It is
 off until you turn it on under Reminders in the settings (`⌘,`). The first time, macOS asks whether
-Trotzdem may use Reminders; then pick the list (`←` `→`; the first step picks the list new reminders go
-to) and whether the reminders are completed or deleted in Reminders once they are in the inbox.
-Nothing is taken before a list is picked.
+Trotzdem may use Reminders; then look through your lists with `←` `→`, starting at the one new reminders go to.
+Looking takes nothing. `⏎` on a list asks first, with its name and the number of open reminders: "Move the 5 open reminders of
+“Shopping” to your inbox and complete them there?" Only a second `⏎` makes it the list and moves them; `esc`, or going
+elsewhere, leaves everything as it was. Having them deleted in Reminders instead of completed is asked the same way. After
+you turn the harvest off and on, choose the list again.
 
-Every minute, and each time the full view opens, the open reminders of that list become inbox
+Every minute, and each time the full view opens, the open reminders of the confirmed list become inbox
 tasks, oldest first: the title, then the notes and the link, the priority (high, medium, low as
 `⏫` `🔼` `🔽`), the due date and the day the reminder was made. Repeating reminders stay in
 Reminders, because completing one makes the next.

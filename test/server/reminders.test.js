@@ -4,6 +4,10 @@ import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHarvester, remindersBridge } from '../../server/reminders.js';
+import { createApi } from '../../server/api.js';
+import { openSettings } from '../../server/settings.js';
+import { Vault } from '../../server/vault.js';
+import { browse, questionOf, shown } from '../../web/choice.js';
 
 const today = '2026-12-17';
 const LISTS = [{ id: 'L1', title: 'Inbox', default: true }, { id: 'L2', title: 'Shopping', default: false }];
@@ -125,4 +129,148 @@ test('the bridge runs the helper with the command and reads its JSON; the helper
   assert.deepEqual(await bridge.add('T1', 'Call Leo', 'tro://task/tro-1'), { args: 'add T1 Call Leo tro://task/tro-1' });
   assert.deepEqual(await bridge.rename('r1', 'Call Mira'), { args: 'rename r1 Call Mira' });
   await assert.rejects(bridge.lists(), /^Error: TRO may not use Reminders$/);
+});
+
+// The gateway with Reminders in memory: lists by id, each with its open reminders, and what was done to them.
+async function gateway({ saved = null } = {}) {
+  const dir = await mkdtemp(join(tmpdir(), 'tro-lists-'));
+  await writeFile(join(dir, 'a.md'), '- [ ] A #now\n');
+  if (saved) await writeFile(join(dir, '.settings.json'), JSON.stringify(saved));
+  const r = (id, more) => ({ id, title: `Reminder ${id}`, created: '2026-12-16', ...more });
+  const lists = { L1: [r('a1')], L2: [r('b1'), r('b2'), r('b3', { recurring: true })], L3: [r('c1')], L4: [] };
+  const titles = { L1: 'Inbox', L2: 'Shopping', L3: 'Shared with Mira', L4: 'Empty' };
+  const taken = [];
+  const said = [];
+  const take = (how) => async (ids) => { for (const id of ids) { taken.push(`${how} ${id}`); for (const k of Object.keys(lists)) lists[k] = lists[k].filter((x) => x.id !== id); } };
+  const bridge = {
+    lists: async () => Object.entries(titles).map(([id, title]) => ({ id, title, default: id === 'L2', icloud: true })),
+    items: async (id) => { if (!lists[id]) throw new Error('there is no such list'); return lists[id]; },
+    complete: take('complete'), remove: take('delete'),
+  };
+  const vault = new Vault(dir);
+  await vault.load();
+  const settings = await openSettings(join(dir, '.settings.json'));
+  const reminders = createHarvester({ bridge, settings: () => settings.get().reminders, append: (lines) => vault.append('Inbox.md', lines), today: () => today, log: (x) => said.push(x), warn: (x) => said.push(x) });
+  const api = createApi({ vault, settings, reminders, today: () => today, inbox: 'Inbox.md', pinsFile: 'pins.md' });
+  const call = async (method, path, body = null, query = {}) => {
+    const answer = await api.handle({ method, path, query, body });
+    await reminders.idle();
+    return answer;
+  };
+  return { call, post: (path, body) => call('POST', path, body), taken, said, lists, settings, vault, minute: () => reminders.harvest('every minute'), now: async () => (await call('GET', '/api/settings')).body };
+}
+
+test('looking through the lists takes nothing, not as the page does it nor as it did', async () => {
+  const s = await gateway();
+  await s.post('/api/settings', { reminders: { enabled: true } });
+  // As up to 1.2: each step a setting.
+  for (const list of ['L2', 'L3', 'L4', 'L1']) assert.equal((await s.post('/api/settings', { reminders: { list } })).status, 400);
+  // As now: the page only looks.
+  let choice = null;
+  const seen = [];
+  for (let i = 0; i < 9; i += 1) {
+    const g = await s.now();
+    choice = browse(choice, 'list', g, 1);
+    seen.push(shown(choice, g).list);
+    await s.minute();
+    await s.post('/api/reminders/harvest', {});
+  }
+  assert.deepEqual(seen.slice(0, 5), ['L2', 'L3', 'L4', 'L1', 'L2'], 'from the list new reminders go to');
+  // Asking what is in one is looking too.
+  assert.deepEqual((await s.call('GET', '/api/reminders/list', null, { id: 'L2' })).body, { id: 'L2', title: 'Shopping', open: 2, repeating: 1 });
+  await s.minute();
+  assert.deepEqual([s.taken, (await s.now()).settings.reminders.list], [[], null]);
+  assert.equal(s.vault.tasks().length, 1);
+});
+
+test('a confirmed list is taken, that one only, and stays the list', async () => {
+  const s = await gateway();
+  await s.post('/api/settings', { reminders: { enabled: true } });
+  const { status, body } = await s.post('/api/reminders/confirm', { list: 'L2', after: 'complete', open: 2 });
+  assert.equal(status, 200);
+  assert.deepEqual([body.harvested, body.settings.reminders.list], [{ added: 2, skipped: 1 }, 'L2']);
+  assert.deepEqual(s.taken, ['complete b1', 'complete b2']);
+  s.lists.L2.push({ id: 'b9', title: 'Later' });
+  await s.minute();
+  assert.deepEqual(s.taken.slice(2), ['complete b9']);
+});
+
+test('what was asked is what happens: more reminders by now ask again, and an unknown list is none', async () => {
+  const s = await gateway();
+  assert.equal((await s.post('/api/reminders/confirm', { list: 'L2', after: 'complete', open: 2 })).status, 400, 'the switch is off');
+  await s.post('/api/settings', { reminders: { enabled: true } });
+  s.lists.L2.push({ id: 'b9', title: 'Later' });
+  assert.equal((await s.post('/api/reminders/confirm', { list: 'L2', after: 'complete', open: 2 })).status, 409);
+  assert.equal((await s.post('/api/reminders/confirm', { list: 'L9', after: 'complete', open: 0 })).status, 404);
+  assert.equal((await s.call('GET', '/api/reminders/list', null, { id: 'L9' })).status, 404);
+  for (const bad of [{ list: 'L2', open: 3 }, { list: 'L2', after: 'burn', open: 3 }, { list: 'L2', after: 'complete' }]) assert.equal((await s.post('/api/reminders/confirm', bad)).status, 400);
+  assert.deepEqual([s.taken, (await s.now()).settings.reminders.list], [[], null]);
+});
+
+test('deleting them needs a confirmation too, completing them again does not', async () => {
+  const s = await gateway({ saved: { reminders: { enabled: true, list: 'L4', after: 'complete' } } });
+  assert.equal((await s.post('/api/settings', { reminders: { after: 'delete' } })).status, 400);
+  assert.equal((await s.now()).settings.reminders.after, 'complete');
+  assert.equal((await s.post('/api/reminders/confirm', { list: 'L4', after: 'delete', open: 0 })).status, 200);
+  s.lists.L4 = [{ id: 'd1', title: 'Later' }];
+  await s.minute();
+  assert.deepEqual(s.taken, ['delete d1']);
+  assert.equal((await s.post('/api/settings', { reminders: { after: 'complete' } })).status, 200);
+});
+
+test('a list from before the update goes on; turned off and on, it has to be confirmed again', async () => {
+  const s = await gateway({ saved: { reminders: { enabled: true, list: 'L1', after: 'complete' } } });
+  await s.minute();
+  assert.deepEqual(s.taken, ['complete a1']);
+  s.lists.L1 = [{ id: 'a2', title: 'Later' }];
+  await s.post('/api/settings', { reminders: { enabled: false } });
+  await s.post('/api/settings', { reminders: { enabled: true } });
+  await s.minute();
+  assert.deepEqual([s.taken.length, (await s.now()).settings.reminders.list], [1, null]);
+  // One that was only looked at with the old settings page, then turned off.
+  const old = await gateway({ saved: { reminders: { enabled: false, list: 'L3', after: 'delete' } } });
+  await old.post('/api/settings', { reminders: { enabled: true } });
+  await old.minute();
+  assert.deepEqual(old.taken, []);
+});
+
+test('no setting starts a harvest', async () => {
+  const s = await gateway({ saved: { reminders: { enabled: true, list: 'L2', after: 'complete' } } });
+  for (const patch of [
+    { suggest: { bars: { area: 0.4 } } }, { github: { every: 15 } }, { meetings: { before: 5 } }, { areas: { 'Areas/Home': 'home' } }, { waiting: { since: null } },
+    { reminders: { after: 'complete' } }, { reminders: { enabled: true } }, { reminders: { list: 'L2' } }, {},
+  ]) assert.equal((await s.post('/api/settings', patch)).status, 200, JSON.stringify(patch));
+  assert.deepEqual(s.taken, []);
+});
+
+test('each harvest is logged with its number and why, never a title', async () => {
+  const s = await gateway({ saved: { reminders: { enabled: true, list: 'L2', after: 'complete' } } });
+  await s.post('/api/reminders/harvest', {});
+  s.lists.L2.push({ id: 'b9', title: 'Later' });
+  await s.minute();
+  await s.minute();
+  await s.post('/api/reminders/confirm', { list: 'L1', after: 'delete', open: 1 });
+  assert.deepEqual(s.said, [
+    'reminders, window opened: 2 to the inbox and completed there, 1 repeating left', 'reminders, every minute: 1 to the inbox and completed there, 1 repeating left',
+    'reminders, list confirmed: 1 to the inbox and deleted there',
+  ]);
+});
+
+test('the question names the list, how many it takes and what becomes of them', () => {
+  const q = (more) => questionOf({ title: 'Shopping', open: 5, repeating: 0, after: 'complete', ...more });
+  assert.equal(q(), 'Move the 5 open reminders of “Shopping” to your inbox and complete them there? New ones follow every minute.');
+  assert.equal(q({ open: 1, after: 'delete' }), 'Move the open reminder of “Shopping” to your inbox and delete it in Reminders? New ones follow every minute.');
+  assert.equal(q({ open: 0 }), 'Move every new reminder of “Shopping” to your inbox and complete it there? It has no open ones now.');
+  assert.match(q({ repeating: 2 }), / 2 repeating ones stay\.$/);
+  assert.match(q({ repeating: 1 }), / A repeating one stays\.$/);
+});
+
+test('looking: back at the list that is confirmed there is nothing to confirm', () => {
+  const g = (list, after = 'complete') => ({ settings: { reminders: { list, after } }, reminders: { lists: [{ id: 'L1' }, { id: 'L2', default: true }, { id: 'L3' }] } });
+  assert.equal(browse(null, 'list', g(null), -1).list, 'L2');
+  assert.equal(browse(null, 'list', g('L3'), 1).list, 'L1');
+  assert.equal(browse(browse(null, 'list', g('L3'), 1), 'list', g('L3'), -1), null);
+  assert.deepEqual(browse(null, 'after', g('L1'), 1), { key: 'after', list: 'L1', after: 'delete' });
+  assert.equal(browse(browse(null, 'after', g('L1'), 1), 'after', g('L1'), 1), null);
+  assert.deepEqual(shown(null, g('L1')), { list: 'L1', after: 'complete' });
 });

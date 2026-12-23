@@ -25,11 +25,13 @@ export function remindersBridge(helper) {
   };
 }
 
-// settings: () => { enabled, list, after: 'complete' | 'delete' }; append: (lines) => written to the inbox.
-export function createHarvester({ bridge, settings, append, today }) {
+// settings: () => { enabled, list, after: 'complete' | 'delete' }; append: (lines) => written to the inbox. log: every
+// harvest that took something, by how many and why; warn: an error, once while it stays the same. Never a title.
+export function createHarvester({ bridge, settings, append, today, log = () => {}, warn = () => {} }) {
   // In the inbox already but not yet completed or deleted in Reminders: never added twice.
   const unfinished = new Set();
   let running = null;
+  let lastError = null;
 
   async function run() {
     const { enabled, list, after } = settings();
@@ -56,11 +58,37 @@ export function createHarvester({ bridge, settings, append, today }) {
     return { added: fresh.length, skipped };
   }
 
+  async function logged(why) {
+    const result = await run();
+    const { added, skipped, error = null } = result;
+    const then = error ? '' : ` and ${settings().after === 'delete' ? 'deleted' : 'completed'} there`;
+    if (added) log(`reminders, ${why}: ${added} to the inbox${then}${skipped ? `, ${skipped} repeating left` : ''}`);
+    if (error && error !== lastError) warn(`reminders, ${why}: ${error}`);
+    lastError = error;
+    return result;
+  }
+
+  function harvest(why) {
+    running ??= logged(why).finally(() => { running = null; });
+    return running;
+  }
+
   return {
     // One harvest at a time: a call while one runs gets its result.
-    harvest() {
-      running ??= run().finally(() => { running = null; });
-      return running;
+    harvest,
+    // After the settings changed: not the result of one that began before.
+    async harvestAfresh(why) {
+      await running?.catch(() => {});
+      return harvest(why);
+    },
+    idle: async () => { await running; },
+    // What a list would give, without taking it: { id, title, open, repeating }, or null when there is none.
+    async look(id) {
+      const list = (await bridge.lists()).find((l) => l.id === id);
+      if (!list) return null;
+      const items = await bridge.items(id);
+      const repeating = items.filter((r) => r.recurring).length;
+      return { id, title: list.title, open: items.length - repeating, repeating };
     },
     // For the settings: the lists to pick from once the harvest is on (asking macOS the first time).
     async info() {
