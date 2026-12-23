@@ -75,6 +75,13 @@ the floater back.
 How much the floater's background covers what is behind it is `--floater-tint` in `web/app.css`
 (55%; 0% is fully see-through). A reload (`⌘R` in the full view) applies a change.
 
+## The first minute
+
+In a folder that has no task at all, Trotzdem offers five small tasks that each teach a key. `⏎` ("Show me how it works")
+writes them into the inbox note, `esc` ("Start empty") leaves the folder as it is; it asks once per folder. Doing what one
+says ticks it off, on that task or on another one. "Remove them all" under the list, or "Remove the first tasks" in `⌘K`,
+takes them out of the note again, the done ones too. `⌘Z` brings them back.
+
 ## The list
 
 The full view shows, from the top: the task you're working on, then your pinned tasks, Top 3,
@@ -91,7 +98,8 @@ in front and a colour for how close it is: red when overdue, green today, a pale
 two days, a hint of it within the week, grey after that.
 
 The counters top right say in red which reviews are due (daily if not done today, weekly after 7
-days, monthly after 30). The hint bar at the bottom has `⏎`, `x` and
+days, monthly after 30), once there is something to review: a review you never did waits until a task in it is as old as
+that. The hint bar at the bottom has `⏎`, `x` and
 `n` always in the same place, then three keys that fit the selected task (tier and area in the inbox, `d` and `s` on an
 overdue one, `l` on one with a link; `r` while a review is due), `esc` where there is a way back, `⌘K` for every command
 and `?` for every key (both below). After a key that asks for a second one, it shows those in full.

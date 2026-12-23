@@ -8,6 +8,7 @@ import { parseFile } from '../core/file.js';
 import { mergeRepos, reposIn } from '../core/mentions.js';
 import { isTroTask, statusTypesFromSettings, DEFAULT_STATUS_TYPES } from '../core/rules.js';
 
+const CHECKBOX_RE = /^[\s>]*(?:[-*+]|\d+[.)]) +\[.\]/mu;
 const hidden = (path) => path.split('/').some((p) => p.startsWith('.'));
 
 async function* walk(root, dir = root) {
@@ -115,6 +116,11 @@ export class Vault extends EventEmitter {
   allTasks() {
     this.all ??= [...this.files.keys()].sort().flatMap((p) => this.files.get(p).tasks);
     return this.all;
+  }
+
+  // Any checkbox at all, in a note that is not tracked as well.
+  hasTasks() {
+    return this.allTasks().length > 0 || [...this.texts.values()].some((text) => CHECKBOX_RE.test(text));
   }
 
   // The repositories on GitHub that the notes name in full (core/mentions.js).

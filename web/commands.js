@@ -1,7 +1,8 @@
 // Every command of the full window: its key, its name, when it makes sense, and what the key list says. The key handler,
 // the hint bar, the key list (?) and the menu (⌘K) read it here; web/app.js runs them (RUN) and gives the context:
 // { items: the tasks the keys change, item: the selected one, marked: several, screen, filter, group, active, link, undo,
-//   slack, obsidian, native, github, floaterTop3, today, areas: [[key, name]], suggestions: [{ key, label }], hotkeys, reviewsDue, back: what esc does }.
+//   slack, obsidian, native, github, floaterTop3, today, areas: [[key, name]], suggestions: [{ key, label }], hotkeys, reviewsDue,
+//   tour: the first tasks of a new folder ('offer', or { left, lines }), back: what esc does }.
 import { dayDiff, dayKeyLabels, resolveDate } from '../core/dates.js';
 import { hotkeyLabel } from '../core/hotkeys.js';
 
@@ -65,6 +66,8 @@ export const COMMANDS = [
   { id: 'filter', group: 'find', keys: ['⌘f'], key: '⌘F', name: 'Filter…', hint: 'filter', words: 'show only narrow', when: () => true },
   { id: 'group', group: 'find', keys: ['g'], key: 'g', name: 'Group by…', hint: 'group', words: 'sort', when: () => true },
 
+  { id: 'tour', group: 'views', name: 'Show me how it works', words: 'tutorial welcome help start', when: (c) => c.tour === 'offer' },
+  { id: 'tourEnd', group: 'views', name: 'Remove the first tasks', words: 'tutorial welcome tour delete', when: (c) => Boolean(c.tour?.lines) },
   { id: 'home', group: 'views', name: 'Home', words: 'today focus', when: (c) => c.screen !== 'focus' },
   { id: 'inbox', group: 'views', keys: ['i'], key: 'i', name: 'Inbox', hint: (c) => (c.screen === 'inbox' ? 'home' : 'inbox'), words: 'process triage', when: (c) => c.screen !== 'inbox' },
   { id: 'all', group: 'views', keys: ['⌘/'], key: '⌘/', name: 'All tasks', hint: 'all tasks', words: 'everything', when: (c) => c.screen !== 'all' },
@@ -314,6 +317,7 @@ export function keyList(typed, c) {
 export function hintBar(c) {
   const h = (id) => ({ key: text(BY_ID.get(id).key, c), label: hintOf(id, c) });
   const last = [...(c.back ? [{ key: 'esc', label: c.back }] : []), h('commands'), h('keys')];
+  if (c.tour === 'offer' && c.screen === 'focus') return [{ key: '⏎', label: 'show me how it works' }, { key: 'esc', label: 'start empty' }, h('new'), h('commands'), h('keys')];
   if (c.marked) return [...['done', 'due', 'start', 'wait', 'area'].map(h), { key: 'esc', label: 'just one' }, h('commands'), h('keys')];
   const t = c.item;
   const fits = [

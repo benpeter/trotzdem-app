@@ -59,6 +59,7 @@ note), so it is two patches that undo together.
 | `POST /api/done` | finishes the active task, as `done` in `/api/act` does: `{ done }`, its text, or null when there is none |
 | `POST /api/capture/mail` | `{ subject, messageId }` from Mail: an inbox task, the subject linking to the message |
 | `POST /api/review` | `{ kind, step }`: `start` runs the ceremony's first step, `done` stamps `tro-last-<kind>` |
+| `POST /api/tour` | `{ step, view, filter }`, the first tasks of a new folder (`core/tour.js`): `start` writes them, `skip` declines, `inbox` says the inbox was opened, `end` takes them out. The view says `tour`: `'offer'`, `{ left, lines }` or null; replies to it, to act and to capture name in `ticked` the steps just done |
 | `POST /api/undo` | revert the last change |
 | `GET /api/health` | vault name, task count, today |
 

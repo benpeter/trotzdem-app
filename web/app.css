@@ -265,6 +265,14 @@ html[data-mode="full"] #floater, html[data-mode="floater"] #full { display: none
 .notes { padding: 10px 14px 2px; color: var(--muted); font-size: 12px; line-height: 1.5; }
 
 .empty-list { padding: 24px 14px; color: var(--muted); text-align: center; }
+.empty-list button { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; text-decoration: underline; }
+
+.first { max-width: 46ch; padding: 24px 14px; }
+.first h1 { margin: 0 0 8px; font-size: 20px; }
+.first p { margin: 0 0 16px; color: var(--muted); line-height: 1.5; }
+.first button { margin: 0 8px 8px 0; padding: 7px 14px; border: 1px solid var(--faint); border-radius: 8px; background: none; color: var(--fg); font: inherit; }
+.first button:first-of-type { border-color: var(--accent); }
+.first b { margin-left: 6px; color: var(--accent); }
 
 .hints {
   flex: none;

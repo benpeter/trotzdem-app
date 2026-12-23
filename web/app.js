@@ -107,11 +107,11 @@ async function request(path, body) {
 }
 
 let toastTimer;
-function toast(message) {
+function toast(message, ms = 2600) {
   el.toast.textContent = message;
   el.toast.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { el.toast.hidden = true; }, 2600);
+  toastTimer = setTimeout(() => { el.toast.hidden = true; }, ms);
 }
 
 function handleError(e) {
@@ -399,8 +399,9 @@ function renderList() {
   if (v.review?.notes.length) html += `<div class="notes">${v.review.notes.map(esc).join('<br>')}</div>`;
   if (!onScreen()) {
     html = v.active ? activeCard(v.active, state.selIndex === 0)
-      : '<div class="active-card empty"><div class="eyebrow">Working on</div><div class="title">Nothing yet. Pick a task and press ⏎</div></div>';
+      : `<div class="active-card empty"><div class="eyebrow">Working on</div><div class="title">${v.sections.length ? 'Nothing yet. Pick a task and press ⏎' : 'Nothing yet'}</div></div>`;
   }
+  if (offered()) html = FIRST;
   let section = null;
   for (let i = list[0]?.section === 'active' ? 1 : 0; i < list.length; i += 1) {
     const r = list[i];
@@ -416,7 +417,8 @@ function renderList() {
   else if (state.query.trim() && !list.some((r) => r.section !== 'active')) html += '<div class="empty-list">Nothing here matches. <b>⌘/</b> looks in all tasks.</div>';
   else if (inInbox() && !list.length) html += '<div class="empty-list">Inbox zero. <b>esc</b> goes back.</div>';
   else if (inReview() && !list.length) html += '<div class="empty-list">Nothing to review. <b>⌘⏎</b> marks it done.</div>';
-  else if (list.length === (v.active ? 1 : 0)) html += '<div class="empty-list">All clear. <b>⌘/</b> shows all tasks.</div>';
+  else if (list.length === (v.active ? 1 : 0)) html += offered() ? '' : `<div class="empty-list">${emptyHome(v.counts)}</div>`;
+  if (!onScreen() && v.tour?.left?.length) html += '<div class="empty-list">These first tasks show the keys. <button data-tour="end">Remove them all</button></div>';
   el.list.innerHTML = html;
 }
 
@@ -538,7 +540,9 @@ function render() {
 // Asks the gateway for suggestions once the selection rests on a task; a new line asks again.
 let suggestTimer;
 function scheduleSuggest() {
-  const item = state.mode === 'full' && state.prefs.suggest && !state.marked ? selected() : null;
+  const at = state.mode === 'full' && state.prefs.suggest && !state.marked ? selected() : null;
+  // The first tasks need no labels, and the strip would lie over the next one.
+  const item = /^tour-/.test(at?.blockId ?? '') ? null : at;
   const key = item ? `${item.id}\n${item.raw}` : null;
   if (state.suggest?.key === key) return;
   clearTimeout(suggestTimer);
@@ -600,6 +604,7 @@ async function act(item, action, value, { stay = null, ...extra } = {}) {
     render();
     if (DONE_TOAST[action]) toast(`${DONE_TOAST[action]} · ⌘Z undoes`);
     if (action === 'pin') toast(v.touched?.pinned ? 'Pinned · ⇧O ⇧P move it' : 'Unpinned');
+    ticked(v);
     askWhere(v.left);
     return v;
   } catch (e) {
@@ -623,6 +628,7 @@ async function actOn(items, action, value, { valueFor, stay = null, ...extra } =
     render();
     if (DONE_TOAST[action]) toast(`${DONE_TOAST[action]}: ${items.length} tasks · ⌘Z undoes`);
     if (action === 'pin') toast(`${v.touched[0]?.pinned ? 'Pinned' : 'Unpinned'} ${items.length} tasks`);
+    ticked(v);
     return v;
   } catch (e) {
     handleError(e);
@@ -939,6 +945,7 @@ async function capture(text, start, set = []) {
     pick(v.touched);
     render();
     toast(start ? 'Added. Working on it' : 'Added to the inbox');
+    ticked(v);
     askWhere(v.left);
   } catch (e) {
     handleError(e);
@@ -1350,6 +1357,39 @@ async function setScreen(screen, { keepQuery = false } = {}) {
   state.selId = null;
   state.selIndex = 0;
   await load();
+  if (screen === 'inbox' && state.view.tour?.left?.includes('inbox')) await tour('inbox');
+}
+
+// The first tasks of a new folder (core/tour.js): what one taught, once it is ticked off.
+const TAUGHT = {
+  work: 'the task you work on stays at the top and in the small window',
+  top3: 't puts a task in today’s top 3',
+  due: 'd sets the day a task is due',
+  new: 'n adds a task to the inbox',
+  inbox: 'in the inbox 1, 2 and 3 sort a task into now, next and later',
+};
+function ticked(v) {
+  if (!v.ticked?.length) return;
+  // After what the action itself says.
+  setTimeout(() => toast(`✓ ${v.ticked.map((step) => TAUGHT[step]).join(', ')}${v.tour?.left?.length ? '' : '. That was the last one: ? has all keys'}`, 5000));
+}
+const offered = () => !onScreen() && state.view?.tour === 'offer';
+async function tour(step) {
+  try {
+    state.view = await request('/api/tour', { step, view: state.screen, filter: filterParams() });
+    render();
+    ticked(state.view);
+    if (step === 'end') toast('Removed · ⌘Z undoes');
+  } catch (e) {
+    handleError(e);
+  }
+}
+const FIRST = '<div class="first"><h1>No tasks here yet</h1><p>Five small tasks can show you how Trotzdem works. They go into this folder’s inbox note, and all of them can go again at once.</p>'
+  + '<button data-tour="start">Show me how it works <b>⏎</b></button><button data-tour="skip">Start empty <b>esc</b></button></div>';
+// What an empty home view says.
+function emptyHome({ now, next, later, wf, inbox }) {
+  if (inbox) return `<b>${inbox}</b> ${inbox === 1 ? 'task' : 'tasks'} in the inbox. <b>i</b> shows ${inbox === 1 ? 'it' : 'them'}.`;
+  return now + next + later + wf ? 'All clear. <b>⌘/</b> shows all tasks.' : 'No tasks yet. <b>n</b> adds one.';
 }
 
 // Settings: ⌘, opens them; j k move, space or ⏎ switches, ← → change a value, esc closes. The
@@ -1768,6 +1808,7 @@ const RUN = {
   // On the active task ⏎ is the pause. Held down, it doesn't start a task and pause it again.
   activate: (e) => {
     if (e.repeat) return null;
+    if (offered()) return tour('start');
     return selected()?.active ? RUN.pause() : act(selected(), 'activate');
   },
   pause: () => act(state.view.active, 'pause'),
@@ -1802,6 +1843,8 @@ const RUN = {
   copy: copyText,
   copyLink: () => copyLink(targets()),
   undo,
+  tour: () => tour('start'),
+  tourEnd: () => tour('end'),
   home: () => setScreen('focus'),
   all: openAll,
   finish: finishReview,
@@ -1829,6 +1872,8 @@ const RUN = {
     } else if (state.picked) {
       state.picked = null;
       render();
+    } else if (offered()) {
+      tour('skip');
     } else {
       collapse();
     }
@@ -1922,7 +1967,7 @@ function commandContext() {
   return {
     items, item: selected(), marked: Boolean(state.marked), screen: state.screen, filter: state.filter, group: state.group, active: state.view.active,
     link: linkOf(selected()), undo: state.view.undo, github: state.view.github, slack: state.slack, obsidian: state.obsidian, native: Boolean(native),
-    floaterTop3: state.floaterTop3, today: state.view.today, areas: areaKeys(), suggestions: state.marked ? [] : suggested, hotkeys: state.hotkeys, reviewsDue: state.view.reviewsDue ?? [],
+    floaterTop3: state.floaterTop3, today: state.view.today, areas: areaKeys(), suggestions: state.marked ? [] : suggested, hotkeys: state.hotkeys, reviewsDue: state.view.reviewsDue ?? [], tour: state.view.tour,
     back: state.query.trim() ? 'clear search' : state.filter ? 'clear filter' : state.group ? 'ungroup' : onScreen() ? 'home' : null,
   };
 }
@@ -2088,6 +2133,11 @@ document.addEventListener('mousedown', () => {
 }, true);
 
 el.list.addEventListener('click', (e) => {
+  const step = e.target.closest('[data-tour]')?.dataset.tour;
+  if (step) {
+    tour(step);
+    return;
+  }
   const take = e.target.closest('.suggest [data-key]');
   if (take) {
     takeSuggestion(take.dataset.key);

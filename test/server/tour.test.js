@@ -146,3 +146,8 @@ test('reviews leave the first tasks out', async () => {
   await t.vault.refresh('Inbox.md');
   assert.deepEqual((await t.view()).reviewsDue, []);
 });
+
+test('the inbox calls the app\'s own note New, others by their name', async () => {
+  const t = await setup({ 'Inbox.md': '- [ ] A', 'Trip.md': '- [ ] B' });
+  assert.deepEqual((await t.view({ view: 'inbox' })).sections.map((s) => s.title).sort(), ['New', 'Trip']);
+});

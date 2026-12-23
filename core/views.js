@@ -209,7 +209,14 @@ export const REVIEWS = ['daily', 'weekly', 'monthly'];
 
 // Days a review stays fresh; last: { daily: 'YYYY-MM-DD', … }.
 const REVIEW_DAYS = { daily: 0, weekly: 7, monthly: 30 };
-export const reviewsDue = (last, today) => REVIEWS.filter((k) => !last[k] || dayDiff(today, last[k]) > REVIEW_DAYS[k]);
+// tasks: only a review with something in it is due, and one never done only for tasks as old as its round.
+export const reviewsDue = (last, today, tasks = null) => REVIEWS.filter((k) => {
+  const late = (day) => dayDiff(today, day) > REVIEW_DAYS[k];
+  if (last[k] && !late(last[k])) return false;
+  if (!tasks) return true;
+  const old = last[k] ? tasks : tasks.filter((t) => !t.created || late(t.created));
+  return REVIEW_BUILDERS[k](old, today, (t) => t).sections.some((s) => s.tasks.length);
+});
 
 function byArea(list, item) {
   const groups = new Map();

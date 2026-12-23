@@ -15,6 +15,7 @@ test('settings start from the defaults, are kept in a file, and refuse what is n
     github: { enabled: false, every: 5, cli: false, accounts: [], back: { done: true, approved: true, changes: true, comments: true, commits: false, checks: false, conflicts: false } },
     areas: {},
     waiting: { since: null },
+    tour: { folders: [] },
   });
   await s.set({ suggest: { model: 'embeddinggemma', bars: { project: 0.25 } } });
   const again = await openSettings(file);

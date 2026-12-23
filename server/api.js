@@ -19,6 +19,7 @@ import {
   ACTIVE_TAG, GROUPS, REVIEWS, TIERS, TOP3_TAG, WF_TAG, allView, facets, focusView, groupView, inboxView, isFreeTag, isInbox,
   asksAgain, reviewView, reviewsDue, toItem,
 } from '../core/views.js';
+import { tourLines, tourStep } from '../core/tour.js';
 import { MODELS } from './suggest.js';
 import { createTop3 } from './top3.js';
 
@@ -70,6 +71,15 @@ export function createApi({
   const undoStack = [];
   // Since when a waiting task asks again on its start date (server/main.js).
   const asks = () => settings?.get().waiting?.since ?? null;
+  // The first tasks (core/tour.js): 'offer' to a folder that has no task yet and was not asked, { left: the steps to do,
+  // lines: how many are in the notes } while there are any, else null.
+  const toured = () => !settings || settings.get().tour.folders.includes(vault.root);
+  const tour = () => {
+    const steps = vault.allTasks().filter(tourStep);
+    if (steps.length) return { left: steps.filter((t) => vault.tasks().includes(t)).map(tourStep), lines: steps.length };
+    return vault.hasTasks() || toured() ? null : 'offer';
+  };
+  const setToured = () => settings.set({ tour: { folders: [...settings.get().tour.folders, vault.root] } });
   const pins = () => parsePins(vault.text(pinsFile) ?? '');
   const views = { focus: focusView, inbox: inboxView, all: allView };
   for (const kind of REVIEWS) views[kind] = (...args) => reviewView(kind, ...args);
@@ -87,11 +97,14 @@ export function createApi({
   };
   const view = (name, filter = {}) => {
     need(!filter.group || GROUPS.includes(filter.group), `group by one of: ${GROUPS.join(', ')}`);
-    const v = { undo: undoStack.length > 0, github: github?.on() ?? false, ...groupView(views[viewName(name)](vault.tasks(), today(), { pins: pins(), filter, github, repos: vault.repos(), asks: asks() }), filter.group, today()) };
+    const v = { undo: undoStack.length > 0, tour: tour(), github: github?.on() ?? false, ...groupView(views[viewName(name)](vault.tasks(), today(), { pins: pins(), filter, github, repos: vault.repos(), asks: asks() }), filter.group, today()) };
+    // The app's own inbox note goes by what it is, whatever its file is called.
+    const own = v.sections.find((s) => s.id === inbox);
+    if (own) own.title = 'New';
     if (v.review) return { ...v, review: { ...v.review, last: lastDone(v.review.kind) } };
     if (viewName(name) !== 'focus') return v;
     const last = Object.fromEntries(REVIEWS.map((k) => [k, lastDone(k)]));
-    return { ...v, reviewsDue: reviewsDue(last, today()), noAccount: github?.noAccount() ?? false };
+    return { ...v, reviewsDue: reviewsDue(last, today(), vault.tasks().filter((t) => !tourStep(t))), noAccount: github?.noAccount() ?? false };
   };
   // The view plus the task an action changed (null once it is done), so a surface can follow it.
   const itemOf = (id) => {
@@ -399,6 +412,37 @@ export function createApi({
     return { patches, touched };
   }
 
+  // Ticks off the first tasks whose step was just done; self: not the one it was done on. Returns the patches and the steps.
+  async function tick(steps, { self = null } = {}) {
+    const patches = [];
+    const ticked = [];
+    for (const t of vault.tasks().filter((x) => steps.includes(tourStep(x)) && x.id !== self)) {
+      try {
+        patches.push(...(await act({ id: t.id, raw: t.raw, action: 'done' })).patches);
+        ticked.push(tourStep(t));
+      } catch (e) {
+        if (e.code !== 'CONFLICT' && e.status !== 409) throw e;
+      }
+    }
+    return { patches, ticked };
+  }
+
+  // What an action was the step for. The task one works on is done with x.
+  function stepOf(action, touched) {
+    const after = [touched].flat().map((id) => vault.tasks().find((t) => t.id === id)).filter(Boolean);
+    if (action === 'activate') return tick(['work'], { self: touched });
+    if (action === 'top3' && after.some((t) => t.tags.includes(TOP3_TAG))) return tick(['top3']);
+    if (action === 'due' && after.some((t) => t.due)) return tick(['due']);
+    return { patches: [], ticked: [] };
+  }
+
+  // All of them out of the notes, the done ones too, from the last line up.
+  async function endTour() {
+    const patches = [];
+    for (const t of vault.allTasks().filter(tourStep).reverse()) patches.push(...(await remove(t.id, t.raw)).patches);
+    return patches;
+  }
+
   // One action on several tasks, each item with its own value where it has one. They change together
   // or not at all: a task that fails puts the ones before it back.
   async function actAll({ items, action, value, create = false }) {
@@ -567,8 +611,9 @@ export function createApi({
       viewName(body?.view);
       const before = ['pause', 'activate'].includes(body?.action) ? activeTask() : null;
       const { patches, touched } = body?.items !== undefined ? await actAll(body) : await act(body ?? {});
-      remember(patches, body?.join ? body.items ?? [body] : null);
-      return { ...viewWith(touched, body?.view, filterOf(body?.filter)), left: leftNow(before) };
+      const { patches: more, ticked } = await stepOf(body.action, touched);
+      remember([...patches, ...more], body?.join ? body.items ?? [body] : null);
+      return { ...viewWith(touched, body?.view, filterOf(body?.filter)), left: leftNow(before), ticked };
     },
     // Finishes the active task, for Siri and Shortcuts (mac/intents.swift): its text, or null when there is none.
     'POST /api/done': async () => {
@@ -581,9 +626,14 @@ export function createApi({
     'POST /api/capture': async ({ body }) => {
       viewName(body?.view);
       const before = activeTask();
+      const offered = tour() === 'offer';
       const patches = await capture(body ?? {});
-      remember(patches);
-      return { ...viewWith(`${patches[0].path}:${patches[0].line}`, body?.view, filterOf(body?.filter)), left: leftNow(before) };
+      const added = `${patches[0].path}:${patches[0].line}`;
+      // A task of one's own is an answer to the offer, too.
+      if (offered) await setToured();
+      const { patches: more, ticked } = await tick(body?.activate ? ['new', 'work'] : ['new']);
+      remember([...patches, ...more]);
+      return { ...viewWith(added, body?.view, filterOf(body?.filter)), left: leftNow(before), ticked };
     },
     // A task from a mail (the Mac app's mail shortcut): { subject, messageId } from Mail.
     'POST /api/capture/mail': async ({ body }) => {
@@ -643,6 +693,22 @@ export function createApi({
       const patches = body.step === 'start' ? (body.kind === 'daily' ? await startDaily() : []) : await stamp(body.kind);
       remember(patches);
       return { ...view(body.view, filterOf(body.filter)), changed: patches.length };
+    },
+    // The first tasks of a new folder: { step: start|skip|inbox (it was opened)|end (take them out), view, filter }.
+    'POST /api/tour': async ({ body }) => {
+      viewName(body?.view);
+      const { step } = body ?? {};
+      need(['start', 'skip', 'inbox', 'end'].includes(step), 'step must be start, skip, inbox or end');
+      let patches = [];
+      let ticked = [];
+      if (step === 'start' || step === 'skip') {
+        need(tour() === 'offer', 'the first tasks are for a folder without tasks, once');
+        await setToured();
+        if (step === 'start') patches = [await vault.append(inbox, tourLines(today()))];
+      } else if (step === 'end') patches = await endTour();
+      else ({ patches, ticked } = await tick(['inbox']));
+      remember(patches);
+      return { ...view(body.view, filterOf(body.filter)), ticked };
     },
     'POST /api/undo': async ({ body }) => {
       viewName(body?.view);

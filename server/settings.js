@@ -3,7 +3,7 @@
 // top 3 in a list of their own (server/top3.js keeps its id and its reminders here), the
 // ids of Slack's workspaces by domain as the Mac app learns them from Slack's window, GitHub's accounts
 // without their tokens (server/github.js), the areas the vault's folders stand for,
-// and since when a waiting task asks again on its start date.
+// since when a waiting task asks again on its start date, and the folders that had or declined the first tasks (core/tour.js).
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { DEFAULT_BARS } from '../core/suggest.js';
@@ -17,6 +17,7 @@ const DEFAULTS = {
   github: { enabled: false, every: 5, cli: false, accounts: [], back: { done: true, approved: true, changes: true, comments: true, commits: false, checks: false, conflicts: false } },
   areas: {},
   waiting: { since: null },
+  tour: { folders: [] },
 };
 // Minutes between two looks at GitHub; 0 looks only when Trotzdem opens.
 export const GITHUB_EVERY = [1, 5, 15, 60, 0];
@@ -58,6 +59,8 @@ function check(patch) {
   if (github.accounts !== undefined && !(Array.isArray(github.accounts) && github.accounts.every(isAccount))) throw new RangeError('github.accounts must list ids and logins');
   const since = patch?.waiting?.since;
   if (since !== undefined && since !== null && !/^\d{4}-\d{2}-\d{2}$/.test(since)) throw new RangeError('waiting.since must be a day');
+  const folders = patch?.tour?.folders;
+  if (folders !== undefined && !(Array.isArray(folders) && folders.every((x) => typeof x === 'string'))) throw new RangeError('tour.folders must list folders');
   const { areas = {} } = patch ?? {};
   if (typeof areas !== 'object' || areas === null || Array.isArray(areas)) throw new RangeError('areas must map folders to areas');
   for (const [folder, area] of Object.entries(areas)) {
@@ -80,6 +83,7 @@ const merge = (base, patch) => {
     github: { ...base.github, ...patch?.github, back: { ...base.github.back, ...patch?.github?.back } },
     areas: patch?.areas ?? base.areas,
     waiting: { ...base.waiting, ...patch?.waiting },
+    tour: { ...base.tour, ...patch?.tour },
   };
 };
 
