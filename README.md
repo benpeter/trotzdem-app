@@ -109,10 +109,11 @@ and `?` for every key (both below). After a key that asks for a second one, it s
 | Key | Does |
 | --- | --- |
 | `↑` `↓` or `j` `k` | move |
-| `←` | back to the row you were on before the cursor jumped (it followed a task, or after a new task, a click, a search, `→`): the place in the list, not the task. Again: the first row |
-| `→` | the last row |
+| `→` `←` | the links of the selected task: `→` highlights the first, then the next, `←` goes back, from the first to the task ([below](#links-by-keyboard)) |
+| `⌘←` | back to the row you were on before the cursor jumped (it followed a task, or after a new task, a click, a search, `⌘→`): the place in the list, not the task. Again: the first row |
+| `⌘→` | the last row |
 | `⇧↑` `⇧↓` or `⇧J` `⇧K` | select several tasks (`⇧`-click too); the keys below then change all of them in one step, one `⌘Z` undoes it, `esc` goes back to one. `w`, `t` and `p` turn on for all unless all have it, then off; `#` and `@` start from the tags they share and add or take out only those. `⏎`, `e`, `o`, `l` and the suggestions are for one task |
-| `⏎` | work on the selected task; leaving another one asks where you stopped on it (below). On the active task: pause, like `.` |
+| `⏎` | work on the selected task; leaving another one asks where you stopped on it (below). On the active task: pause, like `.`. On a highlighted link: open it |
 | `.` | pause, so nothing is active; asks where you stopped |
 | `p` | pin on or off; pinned tasks sit above the top 3 |
 | `⇧O` `⇧P` | move a pinned task up or down |
@@ -131,7 +132,7 @@ and `?` for every key (both below). After a key that asks for a second one, it s
 | `w` then `1`–`9` `m` `e`, or any other key | waiting for on or off, then [until when](#waiting-for), if you like; on a task that is back from waiting: keep waiting |
 | `e` | edit the title: the text without tags, dates and link targets. `tab` switches to the whole line and back; links keep their target, tags stay where they are |
 | `n` | new task in the inbox, [typed in one go](#a-task-in-one-go) if you like: `Buy bread fri @mira +kitchen`; `⌘⏎` adds it and starts it |
-| `o` | open the note the task is in: in Obsidian if the folder is a vault of it (at the task's line with its Advanced URI plugin), else in the app your Mac opens Markdown files with |
+| `o` `⌘⏎` | open the highlighted link; without one the note the task is in: in Obsidian if the folder is a vault of it (at the task's line with its Advanced URI plugin), else in the app your Mac opens Markdown files with. In a review `⌘⏎` finishes it |
 | `/` | search the list you see (below) |
 | `⌘/` | All tasks, with the search field (below) |
 | `⌘F` then `a` `+` `#` `@` | filter the view to an area, project, tag or person (below); `⌘F` `esc` clears it |
@@ -170,6 +171,17 @@ What you type in a picker matches anywhere in a name: `mira` finds `#agenda/mira
 A repeat (`🔁`) is the Tasks plugin's rule, and done on a repeating task writes the next one the way
 the plugin would, whether Obsidian runs or not. Give the task a due or start date too: the next date
 counts from it, and a task without one comes back the day it is done.
+
+### Links by keyboard
+
+`→` puts a frame around the first link of the selected task, and each further `→` around the next, in the
+order you see them: pull requests and issues (short mentions too), web addresses, then the mail or Slack
+icon. `o`, `⌘⏎` or `⏎` opens it the way a click does, so a pull request with new comments opens at the
+first of them. The hint bar names what opens, and VoiceOver reads it. The frame stays, so `→` `o` `→` `o`
+works through several. `←` goes back one; `esc`, `↑` `↓` or a click elsewhere ends it. When the note
+changes meanwhile, the frame stays on its link, or goes if the link is gone.
+
+`l` opens the task's main link without any of this.
 
 ### Where was I
 

@@ -85,6 +85,9 @@ that says how far it is. It takes one question at a time and remembers answers p
 settings. Being behind the API, suggestions reach every surface, a relayed one too, while the
 models stay on the Mac.
 
+`web/links.js` puts the links of a task in the order they are on screen (`links`, `refs` and `web` of a task from the gateway,
+and the mail or Slack icon), for `→` `←` and for the frame `web/app.js` draws. A state icon and the reference behind it are one.
+
 `web/commands.js` has every command of the full window once: its key, its name, when it makes sense, other words for it
 and what the key list says. The key handler, the hint bar, the key list (`?`) and the menu of `⌘K` read it; the last two are one card in the page; `RUN` in `web/app.js` does
 the work, and `Controller.command` in `mac/main.swift` what only the app can. A test fails when a key has no entry.
