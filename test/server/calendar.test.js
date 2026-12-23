@@ -53,7 +53,7 @@ async function setup({ events = [event()], people = KNOWN, note = NOTE, meetings
 const sections = (v) => v.sections.map((s) => [s.title, s.tasks.map((t) => t.text)]);
 
 test('off by default: the calendar is not asked, and the view says nothing', async () => {
-  assert.deepEqual((await openSettings(join(await temp('s'), 'settings.json'))).get().meetings, { enabled: false, before: 10, notify: true, skip: [] });
+  assert.deepEqual((await openSettings(join(await temp('s'), 'settings.json'))).get().meetings, { enabled: false, before: 10, notify: true, skip: [], slack: false });
   const t = await setup({ meetings: { enabled: false } });
   assert.deepEqual(t.mac.asked, []);
   assert.deepEqual((await t.view()).meetings, []);
@@ -213,4 +213,51 @@ esac
   for (let i = 0; i < 40 && !n; i += 1) await sleep(50);
   assert.equal(n, 1);
   stop();
+});
+
+test('a huddle, as the Mac app tells it: its own switch, no lead time, whoever joins is added, gone when it ends', async () => {
+  const people = '- @mira: Mira Example, slack U0SAMPLE1\n- @leo: slack U0SAMPLE2\n';
+  const t = await setup({ events: [], people, now: '10:00' });
+  const say = async (body) => (await t.call('POST', '/api/meetings/huddle', body)).status;
+  const one = { name: 'Mira Example', slack: 'U0SAMPLE1' };
+  assert.equal(await say({ people: [one] }), 200);
+  assert.deepEqual((await t.view()).meetings, [], 'off');
+  assert.equal((await t.view()).huddles, false);
+  await t.call('POST', '/api/settings', { meetings: { slack: true } });
+  assert.equal((await t.view()).huddles, true);
+  t.changes.length = 0;
+  await say({ people: [] });
+  assert.deepEqual([(await t.view()).meetings, t.changes.length], [[], 1]);
+  await say({ people: [one] });
+  let [m] = (await t.view()).meetings;
+  assert.deepEqual([m.source, m.phase, m.end, m.names, m.notify], ['slack', 'now', null, ['Mira'], true]);
+  t.clock.now += 20e3;
+  await say({ people: [one] });
+  assert.equal(t.changes.length, 2, 'nothing new');
+  // Someone joins; one who left stays, a large huddle shows only some.
+  await say({ people: [{ name: '', slack: 'U0SAMPLE2' }] });
+  assert.deepEqual((await t.view()).meetings[0].names, ['Mira', 'Leo']);
+  // Put away, for this huddle.
+  await t.call('POST', '/api/meetings', { step: 'away', id: m.id });
+  assert.deepEqual((await t.view()).meetings, []);
+  await say({ people: null });
+  t.clock.now += 60e3;
+  await say({ people: [one] });
+  assert.equal((await t.view()).meetings.length, 1, 'the next one');
+  // The Mac app went quiet, say asleep.
+  t.clock.now += 61e3;
+  await t.meetings.tick();
+  assert.deepEqual((await t.view()).meetings, []);
+  for (const bad of [{}, { people: 'x' }, { people: [{ name: 1, slack: 'U0SAMPLE1' }] }, { people: [{ name: '', slack: 'x' }] }]) assert.equal(await say(bad), 400, JSON.stringify(bad));
+  assert.equal((await t.call('POST', '/api/settings', { meetings: { slack: 'yes' } })).status, 400);
+  assert.equal(await t.people(), people, 'nothing is written unless answered');
+});
+
+test('a huddle of the meeting in the calendar is put away with it', async () => {
+  const t = await setup({ people: '- @mira: Mira Example, mira@example.com, slack U0SAMPLE1\n', meetings: { slack: true }, now: '10:05' });
+  await t.call('POST', '/api/meetings/huddle', { people: [{ name: 'Mira Example', slack: 'U0SAMPLE1' }] });
+  const v = await t.view();
+  assert.deepEqual(v.meetings.map((m) => m.source), ['calendar']);
+  assert.deepEqual((await t.call('POST', '/api/meetings', { step: 'away', id: v.meetings[0].id })).body.meetings, []);
+  assert.equal((await t.call('POST', '/api/undo', {})).body.meetings.length, 1);
 });

@@ -30,3 +30,10 @@ test('the notification', () => {
   assert.deepEqual(notice(m(), at(0)), { title: 'Weekly with Mira: 3 things', text: 'In 10 min · Mira' });
   assert.deepEqual(notice(m({ phase: 'now', names: ['Mira', 'Leo'] }), at(10)), { title: 'Weekly with Mira: 3 things', text: 'Now · Mira, Leo' });
 });
+
+test('a huddle has no title: whom it is with says it', () => {
+  const h = m({ source: 'slack', title: '', phase: 'now', start: at(0), end: null });
+  assert.equal(headline(h, { now: at(1), time }), 'Now: Huddle with Mira');
+  assert.equal(headline({ ...h, names: [] }, { now: at(1), time }), 'Now: a huddle');
+  assert.equal(notice(h, at(0)).title, 'Huddle with Mira: 3 things');
+});

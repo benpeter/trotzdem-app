@@ -69,3 +69,14 @@ test('text size: the keys on German, US and other keyboards, the steps, and the 
   assert.equal(run.stdout, '');
   assert.equal(run.status, 0);
 });
+
+test('who is in a huddle: from the small tree of its window, never from the messages', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'tro-units-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const program = join(dir, 'huddle');
+  const built = spawnSync('swiftc', ['-swift-version', '5', '-parse-as-library', join(mac, 'huddle.swift'), join(mac, 'slack.swift'), join(mac, 'test/huddle-checks.swift'), '-o', program], { encoding: 'utf8' });
+  assert.equal(built.status, 0, built.stderr);
+  const run = spawnSync(program, { encoding: 'utf8' });
+  assert.equal(run.stdout, '');
+  assert.equal(run.status, 0);
+});

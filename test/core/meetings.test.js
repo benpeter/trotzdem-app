@@ -124,3 +124,34 @@ test('someone from Slack counts by the id, not by the name', () => {
   const v = views(huddle);
   assert.deepEqual([v[0].groups, v[0].questions], [[], [{ name: 'Mira Example', slack: 'U0SAMPLE1', tag: 'mira' }]]);
 });
+
+const huddle = (people, x = {}) => ({ source: 'slack', id: 'slack:1', title: '', start: at('10:05'), end: null, size: people.length + 1, people, ...x });
+const inSlack = (name, slack) => ({ name, slack });
+
+test('a huddle of people the calendar has a meeting with now is that meeting', () => {
+  const ids = parsePeople('- @mira: Mira Example, mira@example.com, slack U0SAMPLE1\n- @leo: Leo Example, leo@example.com, slack U0SAMPLE2');
+  const both = (people, calendar, x = {}) => views([...cal(calendar), huddle(people)], { now: at('10:06'), people: ids, ...x });
+  let v = both([inSlack('Mira Example', 'U0SAMPLE1')], { people: [me, mira, leo] });
+  assert.deepEqual(v.map((m) => [m.source, m.title, m.count, m.with]), [['calendar', 'Weekly with Mira', 4, 'slack:1']]);
+  // More came to the huddle than were invited.
+  v = both([inSlack('Mira Example', 'U0SAMPLE1'), inSlack('Leo Example', 'U0SAMPLE2')], {});
+  assert.deepEqual(v.map((m) => m.groups.map((g) => g.tag)), [['mira', 'leo']]);
+  // By the full name where the note knows neither.
+  v = both([inSlack('Mira Example', 'U0SAMPLE9')], {}, { people: [] });
+  assert.deepEqual(v.map((m) => [m.source, m.questions.length]), [['calendar', 1]]);
+  // Others: two.
+  v = both([inSlack('Leo Example', 'U0SAMPLE2')], {});
+  assert.deepEqual(v.map((m) => m.source).sort(), ['calendar', 'slack']);
+  // Talking before the meeting starts: it is now.
+  v = views([...cal({ start: at('10:10'), end: at('10:40') }), huddle([inSlack('Mira Example', 'U0SAMPLE1')])], { now: at('10:06'), people: ids });
+  assert.deepEqual(v.map((m) => [m.source, m.phase]), [['calendar', 'now']]);
+});
+
+test('someone known by address is asked about once before the id from Slack counts for them', () => {
+  const note = parsePeople('- @boss: Mira Example, mira@example.com');
+  const boss = parseFile('b.md', '- [ ] Ask for the budget #now #agenda/boss').tasks;
+  const ask = (p) => views([huddle([p])], { now: at('10:06'), people: note, tasks: boss }).flatMap((m) => m.questions.map((q) => q.tag));
+  assert.deepEqual(ask(inSlack('Mira Example', 'U0SAMPLE1')), ['boss']);
+  assert.deepEqual(ask(inSlack('Mira Other', 'U0SAMPLE1')), []);
+  assert.deepEqual(ask(inSlack('', 'U0SAMPLE1')), [], 'only the id');
+});
