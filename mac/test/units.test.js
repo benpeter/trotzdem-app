@@ -90,7 +90,8 @@ test('the notification of a meeting: in privacy mode nothing in it names anyone'
   const run = spawnSync(program, { encoding: 'utf8' });
   assert.equal(run.stdout, '');
   assert.equal(run.status, 0);
-  // The app makes it nowhere else.
+  // The app makes it nowhere else, and turning privacy mode on takes back those that are there.
   const main = readFileSync(join(mac, 'main.swift'), 'utf8');
+  assert.match(main, /func togglePrivacy\(\) \{[^}]*if privacy \{\n\s+MeetingNotice\.takeBack\(\)\n/);
   assert.match(main, /case "meeting":\n\s+send\(MeetingNotice\.content\(body, privacy: privacy\)\)\n/);
 });

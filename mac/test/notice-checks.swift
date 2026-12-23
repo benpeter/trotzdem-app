@@ -25,6 +25,11 @@ import UserNotifications
             check("a click opens the meeting", c.categoryIdentifier == MeetingNotice.category)
             check("no sound", c.sound == nil)
         }
+        let other = UNMutableNotificationContent()
+        other.title = "No Slack message to add"
+        let delivered = [("a", open), ("b", other as UNNotificationContent), ("c", quiet)].map { UNNotificationRequest(identifier: $0.0, content: $0.1, trigger: nil) }
+        check("those of meetings go, the others stay", MeetingNotice.ids(of: delivered) == ["a", "c"])
+        check("none there", MeetingNotice.ids(of: []).isEmpty)
         exit(failed == 0 ? 0 : 1)
     }
 }
