@@ -391,6 +391,12 @@ html[data-mode="full"] #floater, html[data-mode="floater"] #full { display: none
 .settings .options .note { max-width: 66ch; margin: 6px 8px 0; }
 .settings .options .note.warn { color: var(--late); }
 .settings .warn { color: var(--late); }
+/* A Reminders list that was looked at, and the question before anything moves. */
+.settings .options .ask { margin: 4px 8px 10px; padding: 8px 12px 10px; border-left: 3px solid var(--accent); color: var(--fg); }
+.settings .ask p { margin: 0 0 8px; }
+.settings .ask button { margin: 0 8px 0 0; padding: 4px 10px; border: 1px solid var(--faint); border-radius: 6px; background: none; color: var(--fg); font: inherit; }
+.settings .ask button:first-of-type { border-color: var(--accent); }
+.settings .ask kbd { color: var(--muted); font: inherit; }
 .settings .recording { color: var(--accent); }
 .meta a.mail, .meta a.slack { display: inline-flex; align-items: center; color: var(--muted); }
 .meta a.mail:hover, .sel .meta a.mail, .meta a.slack:hover, .sel .meta a.slack { color: var(--link); }
