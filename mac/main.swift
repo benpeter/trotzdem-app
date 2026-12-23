@@ -797,23 +797,30 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScr
     }
 
     // The full view in front of all windows, with the keyboard, and Trotzdem the active app.
+    // What macOS says is in front decides: NSApp.isActive can be true while another app still has the menu bar.
     func bringForward() {
-        if !NSApp.isActive, let front = NSWorkspace.shared.frontmostApplication, front != .current { previousApp = front }
-        if !NSApp.isActive { NSApp.activate(ignoringOtherApps: true) }
+        let before = NSWorkspace.shared.frontmostApplication
+        let elsewhere = before != .current
+        if elsewhere { previousApp = before ?? previousApp }
+        if elsewhere || !NSApp.isActive { NSApp.activate(ignoringOtherApps: true) }
         panel.orderFrontRegardless()
         panel.makeKey()
-        guard !NSApp.isActive, !activating else { return }
+        guard elsewhere, !activating else { return }
         // macOS may leave an app inactive that asks for itself, as after a shortcut: then it is opened as from the Dock.
         activating = true
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
             guard let self else { return }
-            self.activating = false
-            guard self.mode == "full", self.panel.isKeyWindow, !NSApp.isActive else { return }
-            self.gateway.note("window: opened to be active")
+            // Not when it shrank meanwhile, or a third app was chosen.
+            guard self.mode == "full", NSWorkspace.shared.frontmostApplication == before else { self.activating = false; return }
+            // Being opened comes back here, so once: another try has to wait.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.activating = false }
+            self.gateway.note("window: opened to be active (active \(NSApp.isActive), key \(self.panel.isKeyWindow))")
             let how = NSWorkspace.OpenConfiguration()
             how.activates = true
             how.addsToRecentItems = false
-            NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: how)
+            NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: how) { _, error in
+                if let error { DispatchQueue.main.async { self.gateway.note("window: not opened: \(error.localizedDescription)") } }
+            }
         }
     }
 
@@ -1231,7 +1238,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScr
         collapseTimer?.invalidate()
         collapseTimer = nil
         // Clicked while another app is active.
-        if mode == "full", !NSApp.isActive { bringForward() }
+        if mode == "full", !NSApp.isActive || NSWorkspace.shared.frontmostApplication != .current { bringForward() }
     }
 
     func windowDidMove(_ note: Notification) {
