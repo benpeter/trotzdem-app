@@ -24,10 +24,19 @@ test('the small window and the menu bar: who and how much, for the first with an
   assert.equal(inShort([m({ count: 0, names: [] }), m({ names: ['Leo'] })]), 'Leo: 3 things');
   assert.equal(inShort([m({ count: 0, names: [] })]), null);
   assert.equal(inShort([]), null);
+  const ask = m({ title: 'Weekly', count: 0, names: [], ask: true });
+  assert.equal(inShort([ask]), 'Weekly: who is who?');
+  assert.equal(inShort([ask, m({ names: ['Leo'] })]), 'Leo: 3 things', 'what there is comes first');
+  assert.equal(inShort([{ ...ask, ask: false }]), null);
+  assert.equal(inShort([{ ...ask, title: '', source: 'slack' }]), 'Huddle: who is who?');
+  assert.equal(inShort([{ ...ask, title: '' }]), 'Meeting: who is who?');
 });
 
 test('the notification', () => {
   assert.deepEqual(notice(m(), at(0)), { title: 'Weekly with Mira: 3 things', text: 'In 10 min · Mira', unnamed: '3 things for your next meeting' });
+  const ask = m({ title: 'Weekly', count: 0, names: [], ask: true });
+  assert.deepEqual(notice(ask, at(0)), { title: 'Weekly in 10 min', text: 'Do you have tasks for these people?', unnamed: 'Your next meeting', unnamedText: 'Do you have tasks for the people in it?' });
+  assert.deepEqual(notice({ ...ask, phase: 'now' }, at(10)), { title: 'Now: Weekly', text: 'Do you have tasks for these people?', unnamed: 'This meeting', unnamedText: 'Do you have tasks for the people in it?' });
   assert.deepEqual(notice(m({ phase: 'now', names: ['Mira', 'Leo'] }), at(10)), { title: 'Weekly with Mira: 3 things', text: 'Now · Mira, Leo', unnamed: '3 things for this meeting' });
 });
 
