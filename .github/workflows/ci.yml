@@ -21,6 +21,10 @@ jobs:
         with:
           persist-credentials: false
       - run: npm ci --ignore-scripts
+      - name: Why (for now)
+        run: |
+          curl -sfL https://nodejs.org/dist/v24.22.1/node-v24.22.1-darwin-arm64.tar.gz | tar -xz -C /tmp
+          node scripts/why.mjs "$(which node)" /tmp/node-v24.22.1-darwin-arm64/bin/node
       - run: npm test
       - run: npm run test:mac
       # Both editions, signed ad hoc, each run once with a vault of its own. Building them type-checks the Swift.

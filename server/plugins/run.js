@@ -30,10 +30,11 @@ export function runPlugin({ code, call, context = {}, request, time = TIME, memo
   const host = realpathSync(fileURLToPath(new URL('./host.mjs', import.meta.url)));
   return new Promise((resolve, reject) => {
     const child = spawn(sandbox, ['-D', `NODE=${node}`, '-D', `HOST=${host}`, '-p', PROFILE,
-      node, '--permission', `--allow-fs-read=${host}`, `--max-old-space-size=${HEAP}`, '--preserve-symlinks-main', host], { cwd: '/', env: {}, stdio: ['pipe', 'pipe', 'ignore'] });
+      node, '--permission', `--allow-fs-read=${host}`, `--max-old-space-size=${HEAP}`, '--preserve-symlinks-main', host], { cwd: '/', env: {}, stdio: ['pipe', 'pipe', 'pipe'] });
     let over = false;
     let rest = '';
     let size = 0;
+    let complaint = '';
     const end = (error, value) => {
       if (over) return;
       over = true;
@@ -47,7 +48,10 @@ export function runPlugin({ code, call, context = {}, request, time = TIME, memo
     const scale = setInterval(async () => { if (await memoryOf(child.pid) > memory) end('it used too much memory'); }, 500);
     const tell = (x) => { if (!over) child.stdin.write(`${JSON.stringify(x)}\n`); };
     child.on('error', () => end('macOS did not start it'));
-    child.on('exit', () => setImmediate(() => end('it stopped without an answer')));
+    // What macOS or Node said when it died, for the log and whoever writes a plugin.
+    child.stderr.setEncoding('utf8');
+    child.stderr.on('data', (text) => { if (complaint.length < 2000) complaint += text; });
+    child.on('close', (status, signal) => end(`it stopped without an answer (${complaint.match(/^.*(?:error|denied|not permitted|not loaded|abort).*$/im)?.[0].trim().slice(0, 150) ?? signal ?? `code ${status}`})`));
     child.stdin.on('error', () => {});
     child.stdout.setEncoding('utf8');
     child.stdout.on('data', (text) => {
