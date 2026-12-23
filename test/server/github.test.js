@@ -276,6 +276,122 @@ test('the schedule: each round when it is time, opening at most once a minute, a
   assert.equal(s.requests.length, 1);
 });
 
+// How many requests a step of so many minutes makes; the clock moves first. how: tick, opened, away or back.
+const steps = (s) => async (minutes, how = 'tick') => {
+  s.clock.now += minutes * 60_000;
+  s.requests.length = 0;
+  await (how === 'away' || how === 'back' ? s.github.presence(how === 'away') : s.github[how]());
+  return s.requests.length;
+};
+const watched = (t) => setup(t, `- [ ] A ${link('acme/web#1')} #now\n`, { nodes: { 'acme/web#1': pr() }, tokens: { [PRIYA]: reads('acme/web') } });
+
+test('away from the computer GitHub is asked once an hour; back at it at once when it is time, else when it is', async (t) => {
+  const s = await watched(t);
+  const step = steps(s);
+  // Nobody said anything: at the computer.
+  assert.equal((await s.github.info()).presence, null);
+  assert.deepEqual([await step(4), await step(1)], [0, 1]);
+  assert.deepEqual([await step(0, 'away'), await step(5), await step(54), await step(1), await step(59), await step(1)], [0, 0, 0, 1, 0, 1]);
+  assert.equal((await s.github.info()).presence, 'away');
+  // Five minutes and more since the last one: at once, and the next after five.
+  assert.deepEqual([await step(5, 'back'), await step(4), await step(1)], [1, 0, 1]);
+  assert.equal((await s.github.info()).presence, 'active');
+  // Less: when the five are over.
+  assert.deepEqual([await step(1, 'away'), await step(2, 'back'), await step(1), await step(1)], [0, 0, 0, 1]);
+});
+
+test('coming back several times in a row, or being told twice, asks no more often', async (t) => {
+  const s = await watched(t);
+  const step = steps(s);
+  await step(0, 'away');
+  assert.deepEqual([await step(30, 'back'), await step(0.1, 'away'), await step(0.1, 'back'), await step(0.1, 'away'), await step(0.1, 'back'), await step(0, 'back')], [1, 0, 0, 0, 0, 0]);
+  // Said twice while at it is no return.
+  assert.deepEqual([await step(4, 'back'), await step(1, 'back'), await step(0)], [0, 0, 1]);
+});
+
+test('hours asleep are one round, whichever comes first, the clock or the person', async (t) => {
+  const s = await watched(t);
+  const step = steps(s);
+  await step(0, 'away');
+  assert.deepEqual([await step(600), await step(0.05, 'back'), await step(1)], [1, 0, 0]);
+  await step(0, 'away');
+  assert.deepEqual([await step(600, 'back'), await step(0.05), await step(1)], [1, 0, 0]);
+});
+
+test('the choices for the time away; it is never more often than at the computer', async (t) => {
+  const s = await watched(t);
+  const step = steps(s);
+  // The first minute of so many away in which GitHub is asked, null for not within a day.
+  const first = async (github) => {
+    await s.settings.set({ github });
+    await s.github.presence(false);
+    await s.github.check();
+    await s.github.presence(true);
+    for (let i = 1; i <= 24 * 60; i += 1) if (await step(1)) return i;
+    return null;
+  };
+  assert.equal(await first({ every: 5, away: 'same' }), 5);
+  for (const away of [30, 60, 120, 240]) assert.equal(await first({ every: 5, away }), away);
+  assert.equal(await first({ every: 5, away: 0 }), null);
+  assert.equal(await first({ every: 60, away: 30 }), 60);
+  assert.equal(await first({ every: 0, away: 30 }), null);
+  assert.equal(await first({ every: 0, away: 'same' }), null);
+  // Only when Trotzdem opens: coming back asks nothing. Not at all while away: coming back does.
+  assert.equal(await step(600, 'back'), 0);
+  await step(0, 'away');
+  await s.settings.set({ github: { every: 5, away: 0 } });
+  assert.equal(await step(600, 'back'), 1);
+});
+
+test('away, opening the window and asking by hand work as ever; off, coming back asks nothing', async (t) => {
+  const s = await watched(t);
+  const step = steps(s);
+  await step(0, 'away');
+  assert.deepEqual([await step(0.5, 'opened'), await step(0.6, 'opened')], [0, 1]);
+  s.requests.length = 0;
+  await s.github.check({ all: true });
+  assert.equal(s.requests.length, 1);
+  await s.settings.set({ github: { enabled: false } });
+  assert.equal(await step(600, 'back'), 0);
+});
+
+test('coming back does not get around a limit; a network that is not there yet gets one more try', async (t) => {
+  const s = await watched(t);
+  const step = steps(s);
+  await s.settings.set({ github: { every: 15 } });
+  await step(0, 'away');
+  s.tokens[PRIYA].fail = 'down';
+  // Just awake there is no network: once more after a minute, then as ever.
+  assert.equal(await step(600, 'back'), 1);
+  delete s.tokens[PRIYA].fail;
+  assert.deepEqual([await step(0.5), await step(0.5), await step(1), await step(13), await step(1)], [0, 1, 0, 0, 1]);
+  // Also when the clock was first.
+  await step(0, 'away');
+  s.tokens[PRIYA].fail = 'down';
+  assert.deepEqual([await step(600), await step(0.05, 'back'), await step(1), await step(1), await step(1)], [1, 0, 1, 0, 0]);
+  delete s.tokens[PRIYA].fail;
+  await step(60);
+  Object.assign(s.tokens[PRIYA], { fail: 'limit', reset: s.clock.now / 1000 + 40 * 60 });
+  await s.github.check({ all: true });
+  await step(0, 'away');
+  assert.deepEqual([await step(16, 'back'), await step(1), await step(15)], [0, 0, 0]);
+});
+
+test('the Mac app says whether someone is at the computer; the time away is no reason to ask GitHub', async (t) => {
+  const s = await watched(t);
+  assert.equal((await s.post('/api/presence', { away: true })).status, 200);
+  assert.equal((await s.call('GET', '/api/settings')).body.github.presence, 'away');
+  assert.equal((await s.post('/api/presence', { away: 'yes' })).status, 400);
+  assert.equal((await s.post('/api/settings', { github: { away: 120 } })).status, 200);
+  await s.github.idle();
+  assert.equal(s.requests.length, 0);
+  // The app looks only while this is on.
+  assert.equal((await s.view()).presence, true);
+  await s.settings.set({ github: { enabled: false } });
+  assert.equal((await s.view()).presence, false);
+  assert.ok(!s.said.some((x) => /away|active/.test(x)), 'when someone was there is not logged');
+});
+
 test('finished pull requests are asked for once an hour, or by hand', async (t) => {
   const s = await setup(t, `- [ ] A ${link('acme/web#1')} #wf\n`, { nodes: { 'acme/web#1': merged() }, tokens: { [PRIYA]: reads('acme/web') } });
   await s.later(5, {});

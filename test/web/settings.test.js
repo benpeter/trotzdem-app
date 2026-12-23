@@ -24,6 +24,7 @@ const off = (x = {}) => {
   return s;
 };
 const store = (s) => { s.huddles = null; s.slack = false; s.gateway.github.cli = false; return s; };
+const NEW = ['While you’re away'];
 const labels = (list) => list.map((r) => r.label);
 
 // Every row the settings had as one long page, up to 35dc903.
@@ -39,7 +40,7 @@ const BEFORE = [
 
 test('nothing is lost: every setting of the long page is on one of the pages, once', () => {
   const all = PAGES.flatMap((p) => pageRows(on(), p.id));
-  assert.deepEqual(labels(all).filter((l) => !['Privacy policy', 'Source code', 'Licences'].includes(l)).sort(), [...BEFORE].sort());
+  assert.deepEqual(labels(all).filter((l) => !['Privacy policy', 'Source code', 'Licences'].includes(l)).sort(), [...BEFORE, ...NEW].sort());
   assert.deepEqual(['Privacy policy', 'Source code', 'Licences'].filter((l) => !labels(all).includes(l)), []);
   assert.equal(all.length, settingRows(on()).length);
   assert.equal(new Set(all.map((r) => r.id)).size, all.length, 'each has an id of its own');
@@ -73,6 +74,17 @@ test('the search finds a setting by its name, its page, its section and what is 
   assert.equal(search('keychain', on())[0].by, 'note');
   assert.equal(search('comm', on())[0].by, 'label');
   assert.deepEqual(search('  ', on()), []);
+});
+
+test('how often GitHub is asked: two rows together, found by what one would type', () => {
+  const page = labels(pageRows(on(), 'github'));
+  assert.equal(page[page.indexOf('Check GitHub') + 1], 'While you’re away');
+  for (const typed of ['away', 'idle', 'interval']) assert.ok(search(typed, on()).some((r) => r.label === 'While you’re away'), typed);
+  assert.equal(search('away', on())[0].label, 'While you’re away');
+  assert.ok(search('interval', on()).some((r) => r.label === 'Check GitHub'));
+  assert.equal(search('away', off())[0].first, 'github:github');
+  // Only the Mac app knows whether someone is there.
+  assert.ok(!labels(settingRows(on({ native: false }))).includes('While you’re away'));
 });
 
 test('what shows only once a feature is on is found too, with what to turn on first', () => {

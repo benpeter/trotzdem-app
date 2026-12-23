@@ -18,6 +18,9 @@ import UserNotifications
             check("nothing in its \(what)", text.isEmpty)
         }
         check("nothing is carried along", quiet.userInfo.isEmpty && quiet.attachments.isEmpty)
+        let ask: [String: Any] = ["title": "Weekly in 10 min", "text": "Do you have tasks for these people?", "unnamed": "Your next meeting", "unnamedText": "Do you have tasks for the people in it?"]
+        let asked = MeetingNotice.content(ask, privacy: true)
+        check("a question without the title", asked.title == "Your next meeting" && asked.body == "Do you have tasks for the people in it?" && asked.userInfo.isEmpty)
         // An older page says no text without names.
         let old = MeetingNotice.content(["title": "Weekly with Mira: 3 things", "text": "Now · Mira"], privacy: true)
         check("no names without such a text either", !"\(old.title) \(old.body)".contains("Mira") && !old.title.isEmpty)

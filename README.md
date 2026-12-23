@@ -186,8 +186,9 @@ changes meanwhile, the frame stays on its link, or goes if the link is gone.
 ### Where was I
 
 When you pause (`.`, or `⏎` on the active task) or start another task while one is active (`⏎`, or `⌘⏎` on a new one), the prompt
-line asks where you stopped on the task you left. `⏎` saves the line; `esc` or an empty line skips it,
-and the switch stands either way. While you work on that task again, the line shows under its title in
+line asks where you stopped on the task you left. `⏎` saves the line; `esc` or an empty line skips it, `↓` in the empty
+line skips it and goes on to the next task, and after 15 seconds without typing it closes by itself (not while VoiceOver
+is on). The switch stands either way. A line with text in it stays until you save or skip it. While you work on that task again, the line shows under its title in
 the floater and in the full view. A task has one such line: next time the prompt starts with it, selected,
 and what you save takes its place. `⌘,` turns the question off.
 
@@ -384,9 +385,11 @@ starts soon comes below, with its time. A task with a start date to come stays h
 
 - **Small window and menu bar** say "Mira: 3 things" until the meeting ends. A click opens the list there.
 - **Notification**: one per meeting, "Weekly with Mira: 3 things", without a sound. None once the meeting runs.
-- `esc` on one of these tasks puts the meeting away for this time, as does "Put the meeting away" in `⌘K`.
+- **Nobody in it known yet**: before the meeting, the small window and the menu bar say "Weekly: who is who?", and the notification
+  asks whether you have tasks for these people. A click opens the list with the question selected.
+- `esc` on one of these tasks, or on the question, puts the meeting away for this time, as does "Put the meeting away" in `⌘K`.
 - **Privacy mode** (`⌥⌘P`) keeps all of this out of the menu bar. The notification then says only how much there is: "3 things for
-  your next meeting". Turning it on
+  your next meeting", or "Do you have tasks for the people in it?" without the title. Turning it on
   also removes those with names that are still in Notification Centre.
 - **Settings**: how long before (at the start, 2, 5, 10, 15 or 30 minutes), the notification, and which calendars to look in.
 
@@ -402,7 +405,9 @@ cancelled. Of a meeting with more than 15 invited, only people the note below kn
 ```
 
 Mail addresses decide, or the title of a meeting. When a name looks like one of your tags, the meeting asks: "Is Tobias
-Example @tobi?" `y` is yes, `⇧Y` picks another tag, `⇧N` is nobody, and the answer goes into the note. Lines of your own
+Example @tobi?" `y` is yes, `⇧Y` picks another tag, `⇧N` is nobody, and the answer goes into the note. The
+next question follows, two at most at a time, first about those you have most for. `↑` from the first task selects the question. It
+stays in view while you scroll. Lines of your own
 stay as they are.
 
 **Slack huddles** count too with "Also for Slack huddles" on (not in the App Store edition). While Slack uses the
@@ -455,7 +460,16 @@ date; the rest brings it back on the day. Trotzdem never finishes it for you and
 Trotzdem asks GitHub every minute, 5 minutes (the default), 15 minutes or hour, or only when it opens, and
 when you open the full window, at most once a minute. "Check now" asks at once. When GitHub can't be
 reached, the last known state stays, and the tooltip says from when it is. Merged and closed ones are asked for once
-an hour. A link no account can read has a crossed-out eye in front of it; the settings name its repository.
+an hour.
+
+While you're away from the computer it asks once an hour; "While you're away" in the settings makes that every 30 minutes, 2 or 4
+hours, just as often as otherwise, or not at all. It never asks more often than while you're there. You're away after 5
+minutes without keyboard, mouse or trackpad, in any app, and at once when the screen is locked or the display or the Mac
+sleeps. Back at the computer, GitHub is asked at once if the usual interval has passed since the last time, else when it has.
+For this, Trotzdem asks macOS how long ago the last input was, only while GitHub is on. It never sees what you type or
+click, needs no permission for it, and keeps no record of when you were there.
+
+A link no account can read has a crossed-out eye in front of it; the settings name its repository.
 
 It needs an account: without one it can't ask, and the settings and the top of the list say so. It takes as many as
 you have; for each repository it finds the one that can read it:

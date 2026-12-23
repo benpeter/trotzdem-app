@@ -244,7 +244,7 @@ export const HELP = [
   { group: 'task', id: 'last', text: 'the last row' },
   { group: 'task', keys: '⇧↑ ⇧↓  ⇧J ⇧K', text: 'select several tasks (⇧-click too); the keys then change all of them, esc goes back to one' },
   { group: 'task', id: 'activate', keys: '⏎', text: 'work on this (it becomes the active task); on the active task: pause; on a highlighted link: open it' },
-  { group: 'task', id: 'pause', keys: '.', text: 'pause: no active task. After a pause or ⏎ on another task you can note where you stopped (⏎ saves, esc skips); the line shows when you come back' },
+  { group: 'task', id: 'pause', keys: '.', text: 'pause: no active task. After a pause or ⏎ on another task you can note where you stopped (⏎ saves, esc skips, ↓ in the empty line skips and goes on to the next task; after 15 seconds without typing it closes by itself); the line shows when you come back' },
   { group: 'task', id: 'pin', text: 'pin on/off: pinned tasks sit above the top 3' },
   { group: 'task', id: 'pinUp', text: 'move a pin up' },
   { group: 'task', id: 'pinDown', text: 'move a pin down' },
@@ -283,7 +283,7 @@ export const HELP = [
   { group: 'views', id: 'review', text: 'review: d daily, w weekly, m monthly' },
   { group: 'views', id: 'finish', text: 'in a review: it is done' },
   { group: 'views', id: 'all', text: 'all tasks, with the search field and the words you typed' },
-  { group: 'views', keys: 'Now: Weekly', text: 'a meeting, with the tasks for the people in it, from some minutes before it starts (⌘, turns this on). esc on one of them puts it away' },
+  { group: 'views', keys: 'Now: Weekly', text: 'a meeting, with the tasks for the people in it, from some minutes before it starts (⌘, turns this on). esc on one of them, or on its question, puts it away' },
   { group: 'views', id: 'personYes', text: 'when a meeting asks who someone is: yes, that tag' },
   { group: 'views', id: 'personOther', text: 'another tag' },
   { group: 'views', id: 'personNone', text: 'nobody I have a tag for' },
@@ -342,6 +342,9 @@ export function hintBar(c) {
   if (c.tour === 'offer' && c.screen === 'focus') return [{ key: '⏎', label: 'show me how it works' }, { key: 'esc', label: 'start empty' }, h('new'), h('commands'), h('keys')];
   if (c.marked) return [...['done', 'due', 'start', 'wait', 'area'].map(h), { key: 'esc', label: 'just one' }, h('commands'), h('keys')];
   const t = c.item;
+  if (c.question && !c.at) {
+    return [{ key: 'y', label: 'yes' }, { key: '⇧Y', label: 'another tag' }, { key: '⇧N', label: c.question.meeting ? 'no' : 'nobody' }, ...(t ? [h('activate'), h('done')] : []), ...last];
+  }
   // The name of a link has only letters, digits and signs of an address.
   const enter = c.at ? { key: '⏎ o', label: `open ${c.at.name}` } : h('activate');
   const fits = [
