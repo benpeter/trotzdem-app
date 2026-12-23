@@ -76,6 +76,23 @@ test('Shortcuts, Siri and Spotlight get the three intents, in English and German
   assert.ok(readdirSync(meta).some((f) => /nlu|ssu/.test(f)), 'what Siri matches phrases with');
 });
 
+test('a plugin runs in its sandbox with the Node of the app, and gets nowhere', { skip: store }, () => {
+  const gateway = join(contents, 'Resources/gateway');
+  const code = `export async function news({ settings }) {
+    const did = [settings.a];
+    for (const [k, f] of Object.entries({
+      read: async () => (await import('node:fs')).readFileSync('/etc/hosts'),
+      own: async () => (await import('node:fs')).readFileSync(${JSON.stringify(join(gateway, 'package.json'))}),
+      run: async () => (await import('node:child_process')).execFileSync('/bin/echo'),
+      ask: () => fetch('http://127.0.0.1:9', { signal: AbortSignal.timeout(2000) }).catch((e) => { if (e.cause?.code === 'ECONNREFUSED') return 1; throw e; }),
+    })) try { await f(); did.push(k); } catch {}
+    return did;
+  }`;
+  const script = `import { runPlugin } from ${JSON.stringify(join(gateway, 'server/plugins/run.js'))};
+    console.log(JSON.stringify(await runPlugin({ code: ${JSON.stringify(code)}, call: 'news', context: { settings: { a: 'here' } } })));`;
+  assert.deepEqual(JSON.parse(execFileSync(join(contents, 'MacOS/node'), ['--input-type=module', '-e', script], { encoding: 'utf8' })), ['here']);
+});
+
 test('the store edition loads no code that is not in it, and has no way to', { skip: !store }, () => {
   const own = files.filter((f) => /\/gateway\/(?:server|core|web)\//.test(f) && !f.includes('node_modules'));
   assert.ok(own.length > 30);
