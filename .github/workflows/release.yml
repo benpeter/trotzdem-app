@@ -1,10 +1,11 @@
-# A tag vX.Y.Z publishes both editions: the download on GitHub, and the App Store edition to App Review,
-# released once Apple approves. A tag with a suffix (vX.Y.Z-rc1) is a rehearsal: a draft release, and
-# Apple's check of the store package without an upload.
+# A tag vX.Y.Z publishes the download on GitHub. Running this workflow by hand on such a tag sends the App
+# Store edition to App Review, released once Apple approves. A tag with a suffix (vX.Y.Z-rc1) is a rehearsal
+# of both: a draft release, and Apple's check of the store package without an upload.
 name: Release
 on:
   push:
     tags: ['v[0-9]+.[0-9]+.[0-9]+', 'v[0-9]+.[0-9]+.[0-9]+-*']
+  workflow_dispatch:
 permissions:
   contents: read
 concurrency: release
@@ -16,6 +17,7 @@ jobs:
 
   download:
     needs: test
+    if: github.event_name == 'push'
     runs-on: macos-26
     timeout-minutes: 60
     environment: release
@@ -50,6 +52,7 @@ jobs:
 
   store:
     needs: test
+    if: github.event_name == 'workflow_dispatch' || contains(github.ref_name, '-')
     runs-on: macos-26
     timeout-minutes: 120
     environment: release

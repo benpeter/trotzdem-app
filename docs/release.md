@@ -1,20 +1,27 @@
 # Releasing
 
-A tag publishes a version:
+A tag publishes the download:
 
 ```sh
 git tag v1.0.0 && git push origin v1.0.0
 ```
 
-`.github/workflows/release.yml` runs the tests, then two jobs:
+The App Store edition of the same version goes to App Review when you say so, for example once Apple has
+released the one before:
+
+```sh
+gh workflow run release.yml --ref v1.0.0
+```
+
+`.github/workflows/release.yml` runs the tests, then one of two jobs:
 
 - **Download**: builds the full edition, signs it with the Developer ID, has Apple notarise it, staples the
   ticket and attaches `Trotzdem.zip` to a GitHub release.
 - **App Store**: builds the store edition, signs it, has App Store Connect check it, uploads it with the texts
   in `fastlane/metadata` and submits it. Apple releases it on approval.
 
-`v1.0.0-rc1` is a rehearsal: the download becomes a draft release, and the store package is checked but not
-uploaded. Put what is new into `fastlane/metadata/en-US/release_notes.txt` before tagging (the first version
+`v1.0.0-rc1` is a rehearsal of both: the download becomes a draft release, and the store package is checked but not
+uploaded. Put what is new into `fastlane/metadata/en-US/release_notes.txt` before tagging a version for the App Store (the first version
 has none). A version that App Review rejected needs a new tag.
 
 ## Secrets
