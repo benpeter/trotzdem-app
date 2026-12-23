@@ -18,9 +18,12 @@ const DEFAULTS = {
   areas: {},
   waiting: { since: null },
   tour: { folders: [] },
+  // The tasks for the people in a meeting (server/meetings.js): minutes before it starts, the notification, calendars left out.
+  meetings: { enabled: false, before: 10, notify: true, skip: [] },
 };
 // Minutes between two looks at GitHub; 0 looks only when Trotzdem opens.
 export const GITHUB_EVERY = [1, 5, 15, 60, 0];
+export const BEFORE_MEETING = [0, 2, 5, 10, 15, 30];
 const SLACK_DOMAIN_RE = /^[a-z0-9-]+$/;
 const SLACK_TEAM_RE = /^[ET][A-Z0-9]+$/;
 
@@ -61,6 +64,10 @@ function check(patch) {
   if (since !== undefined && since !== null && !/^\d{4}-\d{2}-\d{2}$/.test(since)) throw new RangeError('waiting.since must be a day');
   const folders = patch?.tour?.folders;
   if (folders !== undefined && !(Array.isArray(folders) && folders.every((x) => typeof x === 'string'))) throw new RangeError('tour.folders must list folders');
+  const { meetings = {} } = patch ?? {};
+  for (const k of ['enabled', 'notify']) if (meetings[k] !== undefined && typeof meetings[k] !== 'boolean') throw new RangeError(`meetings.${k} must be true or false`);
+  if (meetings.before !== undefined && !BEFORE_MEETING.includes(meetings.before)) throw new RangeError(`meetings.before must be one of ${BEFORE_MEETING.join(', ')} minutes`);
+  if (meetings.skip !== undefined && !(Array.isArray(meetings.skip) && meetings.skip.every((x) => typeof x === 'string'))) throw new RangeError('meetings.skip must list calendars');
   const { areas = {} } = patch ?? {};
   if (typeof areas !== 'object' || areas === null || Array.isArray(areas)) throw new RangeError('areas must map folders to areas');
   for (const [folder, area] of Object.entries(areas)) {
@@ -84,6 +91,7 @@ const merge = (base, patch) => {
     areas: patch?.areas ?? base.areas,
     waiting: { ...base.waiting, ...patch?.waiting },
     tour: { ...base.tour, ...patch?.tour },
+    meetings: { ...base.meetings, ...patch?.meetings },
   };
 };
 

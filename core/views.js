@@ -122,7 +122,8 @@ export function movedId(id, before, after) {
   return after.find((t) => t.path === was.path && t.raw === was.raw)?.id ?? id;
 }
 
-export function focusView(all, today, { pins = [], filter = {}, github = null, repos, asks = null } = {}) {
+// meetings: whom one meets now or in a moment, with their tasks (core/meetings.js); those show there, not in their place.
+export function focusView(all, today, { pins = [], filter = {}, github = null, repos, asks = null, meetings = [] } = {}) {
   const active = all.find((t) => t.tags.includes(ACTIVE_TAG)) ?? null;
   const tasks = all.filter((t) => matchesFilter(t, filter));
   const pinned = resolvePins(pins, all);
@@ -137,6 +138,8 @@ export function focusView(all, today, { pins = [], filter = {}, github = null, r
     return hit;
   };
   const byDate = (a, b) => byDue(a, b) || byPriority(a, b);
+  const met = meetings.flatMap((m) => m.groups.map((g) => ({ id: `${m.id}:${g.tag}`, title: g.name, meeting: m.id, tasks: g.tasks.filter((t) => tasks.includes(t)) })));
+  pool = pool.filter((t) => !met.some((s) => s.tasks.includes(t)));
   const pinnedTasks = take((t) => pinned.includes(t), (a, b) => pinned.indexOf(a) - pinned.indexOf(b));
   const top3 = take((t) => t.tags.includes(TOP3_TAG), byDate);
   const overdue = take((t) => t.due && t.due < today, byDate);
@@ -145,6 +148,7 @@ export function focusView(all, today, { pins = [], filter = {}, github = null, r
   const waiting = take((t) => t.tags.includes(WF_TAG), (a, b) => byPriority(a, b) || byDue(a, b));
   const now = take((t) => tierOf(t) === 'now', (a, b) => byPriority(a, b) || byDue(a, b));
   const sections = [
+    ...met,
     { id: 'pinned', title: 'Pinned', tasks: pinnedTasks },
     { id: 'top3', title: 'Top 3', tasks: top3 },
     { id: 'overdue', title: 'Overdue', tasks: overdue },

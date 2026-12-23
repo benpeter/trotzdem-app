@@ -3,6 +3,7 @@
 // node server/main.js [--vault ~/vault] [--vault-name vault] [--port 47821] [--inbox _org/Inbox/_Tasks.md]
 //   [--data TRO: the folder in ~/Library/Application Support and ~/Library/Caches] [--settings <file>]
 //   [--reminders <the Mac app's tro-reminders helper>]
+//   [--calendar <the Mac app's tro-calendar helper>]
 //   [--keychain <the Mac app's tro-keychain helper, for GitHub tokens>]
 //   [--models <folder with models that ship with the app>] [--no-suggest]
 //   [--store: the App Store edition, with the shipped model only, nothing from Slack and no GitHub CLI]
@@ -18,6 +19,8 @@ import { findGh, ghCli } from './gh.js';
 import { createGithub, GITHUB, openState } from './github.js';
 import { keychainBridge } from './keychain.js';
 import { loadChat, loadTransformers } from './local-model.js';
+import { calendarBridge, createCalendar } from './calendar.js';
+import { createMeetings } from './meetings.js';
 import { createHarvester, remindersBridge } from './reminders.js';
 import { openSettings } from './settings.js';
 import { slackWorkspaces } from './slack.js';
@@ -35,6 +38,7 @@ const { values } = parseArgs({
     data: { type: 'string', default: 'TRO' },
     settings: { type: 'string' },
     reminders: { type: 'string' },
+    calendar: { type: 'string' },
     keychain: { type: 'string' },
     models: { type: 'string' },
     'no-suggest': { type: 'boolean', default: false },
@@ -104,10 +108,17 @@ const github = createGithub({
   log: (line) => console.log(line),
   onChange: () => vault.emit('change', null),
 });
+// Whom one meets now (server/meetings.js), from the Mac's calendar when the settings turn it on.
+const meetings = values.calendar ? createMeetings({
+  calendar: createCalendar({ bridge: calendarBridge(values.calendar), settings: () => settings.get().meetings, log: (line) => console.error(line) }),
+  settings: () => settings.get().meetings,
+  onChange: () => vault.emit('change', null),
+}) : null;
+meetings?.start();
 // Titles for tasks from Slack, by a chat model in the gateway, kept with the other models.
 const titler = store ? null : createTitler({ load: (spec) => loadChat(spec, where) });
 const api = createApi({
-  vault, vaultName, inbox: values.inbox, suggester, settings, reminders, remindersBridge: bridge, titler, github,
+  vault, vaultName, inbox: values.inbox, suggester, settings, reminders, remindersBridge: bridge, titler, github, meetings,
   slack: !store,
   slackWorkspaces: store ? null : slackWorkspaces,
   ...(values.models ? { builtin: ['e5-small'] } : {}),
@@ -148,6 +159,7 @@ server.listen(Number(values.port), '127.0.0.1');
 
 const stop = () => {
   vault.close();
+  meetings?.stop();
   server.closeAllConnections();
   server.close(() => process.exit(0));
 };

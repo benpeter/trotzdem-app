@@ -19,6 +19,7 @@ import {
   ACTIVE_TAG, GROUPS, REVIEWS, TIERS, TOP3_TAG, WF_TAG, allView, facets, focusView, groupView, inboxView, isFreeTag, isInbox,
   asksAgain, reviewView, reviewsDue, toItem,
 } from '../core/views.js';
+import { addToPeople, parsePeople } from '../core/people.js';
 import { tourLines, tourStep } from '../core/tour.js';
 import { MODELS } from './suggest.js';
 import { createTop3 } from './top3.js';
@@ -63,10 +64,10 @@ const APP_ID_RE = /^tro-/;
 const pathOf = (id) => id.slice(0, id.lastIndexOf(':'));
 
 export function createApi({
-  vault, inbox = '_org/Inbox/_Tasks.md', pinsFile = '_org/tro-pins.md', stateFile = '_org/tro-state.md',
+  vault, inbox = '_org/Inbox/_Tasks.md', pinsFile = '_org/tro-pins.md', stateFile = '_org/tro-state.md', peopleFile = '_org/tro-people.md',
   vaultName = 'vault', today = () => ymd(new Date()),
   newId = () => `tro-${randomUUID().slice(0, 6)}`, suggester = null, settings = null, reminders = null, remindersBridge = null, titler = null,
-  github = null, slackWorkspaces = null, models = Object.keys(MODELS), builtin = [], slack = true,
+  github = null, meetings = null, slackWorkspaces = null, models = Object.keys(MODELS), builtin = [], slack = true,
 }) {
   const undoStack = [];
   // Since when a waiting task asks again on its start date (server/main.js).
@@ -95,9 +96,12 @@ export function createApi({
     const m = lines.slice(1, Math.max(end, 1)).join('\n').match(new RegExp(`^tro-last-${key}:\\s*"?([\\d-]+)"?`, 'm'));
     return m?.[1] ?? null;
   };
+  // Whom one meets now or in a moment, with their tasks.
+  const meetingsNow = () => meetings?.views({ tasks: vault.tasks(), people: parsePeople(vault.text(peopleFile) ?? ''), today: today() }) ?? [];
   const view = (name, filter = {}) => {
     need(!filter.group || GROUPS.includes(filter.group), `group by one of: ${GROUPS.join(', ')}`);
-    const v = { undo: undoStack.length > 0, tour: tour(), github: github?.on() ?? false, ...groupView(views[viewName(name)](vault.tasks(), today(), { pins: pins(), filter, github, repos: vault.repos(), asks: asks() }), filter.group, today()) };
+    const met = meetingsNow();
+    const v = { undo: undoStack.length > 0, tour: tour(), meetings: met.map(({ groups, size, people, ...m }) => ({ ...m, names: groups.map((g) => g.name) })), github: github?.on() ?? false, ...groupView(views[viewName(name)](vault.tasks(), today(), { pins: pins(), filter, github, repos: vault.repos(), asks: asks(), meetings: met }), filter.group, today()) };
     // The app's own inbox note goes by what it is, whatever its file is called.
     const own = v.sections.find((s) => s.id === inbox);
     if (own) own.title = 'New';
@@ -532,6 +536,7 @@ export function createApi({
       })),
       reminders: info,
       github: github ? await github.info() : null,
+      meetings: meetings ? await meetings.info() : { available: false },
       slack,
     };
   };
@@ -570,6 +575,7 @@ export function createApi({
       suggester?.warm?.().catch(() => {});
       reminders?.harvest().catch(() => {});
       if (body?.reminders?.top3) await top3?.sync();
+      if (body?.meetings) await meetings?.changed();
       // Which news brings tasks back is decided here; the rest asks GitHub again.
       if (body?.github?.back) await github?.switched();
       if (Object.keys(body?.github ?? {}).some((k) => k !== 'back')) github?.check({ all: true });
@@ -709,6 +715,26 @@ export function createApi({
       else ({ patches, ticked } = await tick(['inbox']));
       remember(patches);
       return { ...view(body.view, filterOf(body.filter)), ticked };
+    },
+    // A meeting (core/meetings.js) by its id: { step: notified (its notification was shown)|away (put it away for this time)|
+    // answer: question is one of its questions, tag who that is, null for nobody }.
+    'POST /api/meetings': async ({ body }) => {
+      viewName(body?.view);
+      need(meetings, 'meetings are not set up');
+      const { step, id, question: q, tag = null } = body ?? {};
+      need(['notified', 'away', 'answer'].includes(step), 'step must be notified, away or answer');
+      if (step === 'notified') meetings.notified(id);
+      else if (step === 'away') remember([{ undo: meetings.putAway(id), path: '', before: [], after: [] }]);
+      else {
+        need(tag === null || (typeof tag === 'string' && TAG_RE.test(`#agenda/${tag}`)), 'a tag is one word, no spaces');
+        const asked = meetingsNow().find((m) => m.id === id)?.questions.find((x) => ['name', 'address', 'slack', 'meeting', 'tag'].every((k) => x[k] === q?.[k]));
+        if (!asked) throw new ApiError(409, 'That question is no longer there; refreshed.');
+        const change = addToPeople(vault.text(peopleFile) ?? '', tag, asked);
+        remember([change.append ? await vault.append(peopleFile, change.append) : await vault.replace(peopleFile, change.line, change.before, change.after)]);
+        // Whoever answers is looking at it.
+        meetings.notified(id);
+      }
+      return view(body.view, filterOf(body.filter));
     },
     'POST /api/undo': async ({ body }) => {
       viewName(body?.view);
