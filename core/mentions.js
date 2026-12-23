@@ -35,6 +35,9 @@ export function ownReference(label, { owner, name, number }) {
   return null;
 }
 
+// Addresses in plain text: web pages and mails.
+const ADDRESS_RE = /(?<![(\w])(?:https?:\/\/|message:)[^\s)\]>]+/gi;
+
 // Stand in the text while it turns into what the list shows; no text has these characters.
 const [OPEN, CLOSE, HASH, HOLE] = ['\uFDD0', '\uFDD1', '\uFDD2', '\uFDD3'];
 
@@ -110,12 +113,14 @@ const looksLikeRepo = (owner, name) => Boolean(owner) || /[\d._-]/.test(name);
 
 // A task's text as the list shows it, with
 // links: [{ at, end, url, how }], not overlapping; how: 'full', 'repo' (web-shop PR 12) or 'short' (PR 12, 12);
-// refs: each reference once, { key, name: 'acme/web-shop#12', url, at }.
+// refs: each reference once, { key, name: 'acme/web-shop#12', url, at };
+// web: every address the task links to, of GitHub or not, a mail's too, with its place in the text: [{ at, end, url }].
 // known: the repositories of all notes (mergeRepos).
 export function githubText(task, known = NONE) {
   const { description } = task;
   const refs = new Map();
   const spans = [];
+  const pages = [];
   // Same length as the description, with holes where no short mention can be.
   let open = description;
   const hide = (from, to) => { open = open.slice(0, from) + HOLE.repeat(to - from) + open.slice(to); };
@@ -123,7 +128,7 @@ export function githubText(task, known = NONE) {
     const name = `${full}#${number}`;
     const key = name.toLowerCase();
     if (!refs.has(key)) refs.set(key, { key, name, number, kind, url: `https://github.com/${full}/${kind}/${number}`, from });
-    spans.push({ from, to, key, how, url: url ?? refs.get(key).url });
+    spans.push({ from, to, key, how, url: url ?? refs.get(key).url, page: Boolean(url) });
   };
   const plain = (from, to) => {
     for (const m of description.slice(from, to).matchAll(PLAIN_RE)) {
@@ -135,10 +140,18 @@ export function githubText(task, known = NONE) {
       hide(start, start + text.length);
     }
   };
+  // Addresses that are no reference.
+  const bare = (from, to) => {
+    for (const m of description.slice(from, to).matchAll(ADDRESS_RE)) {
+      const url = m[0].replace(/[.,;:!?]+$/, '');
+      if (!URL_RE.test(url)) pages.push({ from: from + m.index, to: from + m.index + url.length, how: 'web', url, page: true });
+    }
+  };
 
   let from = 0;
   for (const m of description.matchAll(LINK_RE)) {
     plain(from, m.index);
+    bare(from, m.index);
     const [all, label, target] = m;
     const hit = target?.match(URL_RE);
     from = m.index + all.length;
@@ -146,6 +159,7 @@ export function githubText(task, known = NONE) {
     // Of a title that names it, only that part is the link.
     const own = hit && ownReference(label, githubPage(target));
     if (hit) add(own ? start + own[0] : m.index, own ? start + own[1] : from, `${hit[1]}/${hit[2]}`, hit[3], hit[4], { url: target.split(/\s/)[0] });
+    else if (/^(?:https?|message):/i.test(target ?? '')) pages.push({ from: m.index, to: from, how: 'web', url: target.split(/\s/)[0], page: true });
     if (label !== undefined) {
       plain(start, own ? start + own[0] : end);
       if (own) plain(start + own[1], end);
@@ -153,6 +167,7 @@ export function githubText(task, known = NONE) {
     hide(m.index, from);
   }
   plain(from, description.length);
+  bare(from, description.length);
   for (const m of [...open.matchAll(OPAQUE_RE)]) hide(m.index, m.index + m[0].length);
 
   // A repository with "PR 12" or "#12": the owner is the only one the notes know for it.
@@ -208,8 +223,15 @@ export function githubText(task, known = NONE) {
       hide(m.index, end);
     }
   }
-  if (!spans.length) return { text: displayText(task), links: [], refs: [] };
+  const { text, links, starts, web } = place(description, spans);
+  // Where the marks of the others would change what the list shows, it goes without them.
+  const all = pages.length ? place(description, [...spans, ...pages].sort((a, b) => a.from - b.from || b.to - a.to)) : { text, web };
+  const listed = [...refs.values()].filter((r) => r.kind !== 'discussions').map(({ key, name, url }) => ({ key, name, url, at: starts.get(key) }));
+  return { text, links, refs: listed.sort((a, b) => a.at - b.at), web: all.text === text ? all.web : web };
+}
 
+// The text the list shows, with where the spans of the description are in it.
+function place(description, spans) {
   // The text with a mark at both ends of each link; one inside a title comes after the title's own.
   const marks = spans.flatMap((s, i) => [{ at: s.from, i, mark: OPEN }, { at: s.to, i, mark: CLOSE }]);
   const order = (a, b) => a.at - b.at || (a.mark === b.mark ? (a.mark === OPEN ? 1 : -1) * (a.i - b.i) : a.mark === CLOSE ? -1 : 1);
@@ -220,7 +242,7 @@ export function githubText(task, known = NONE) {
   for (const { at, i, mark } of marks) {
     // #12 in a mention is no tag to leave out.
     const piece = mark === OPEN && description[at] === '#' ? description.slice(done, at).replace(/\\$/, '') : description.slice(done, at);
-    marked += (spans[opened.at(-1)]?.how ?? 'full') === 'full' ? piece : piece.replace('#', HASH);
+    marked += ['full', 'web'].includes(spans[opened.at(-1)]?.how ?? 'full') ? piece : piece.replace('#', HASH);
     marked += mark;
     if (mark === OPEN) opened.push(i);
     else opened.pop();
@@ -230,6 +252,7 @@ export function githubText(task, known = NONE) {
 
   let text = '';
   const links = [];
+  const web = [];
   const starts = new Map();
   const inside = [];
   const sequence = marks.filter((x) => x.mark === OPEN).map((x) => spans[x.i]);
@@ -237,18 +260,19 @@ export function githubText(task, known = NONE) {
     const span = inside.at(-1);
     const at = text.length;
     text += part.replaceAll(HASH, '#');
-    if (span && part) links.push({ at, end: text.length, url: span.url, how: span.how });
+    if (span && span.how !== 'web' && part) links.push({ at, end: text.length, url: span.url, how: span.how });
   };
   for (const part of displayText({ description: marked }).split(new RegExp(`([${OPEN}${CLOSE}])`))) {
     if (part === OPEN) {
       const span = sequence.shift();
       if (span.how !== 'short' && !starts.has(span.key)) starts.set(span.key, text.length);
-      inside.push(span);
-    } else if (part === CLOSE) inside.pop();
-    else put(part);
+      inside.push({ ...span, at: text.length });
+    } else if (part === CLOSE) {
+      const { page, at, url } = inside.pop();
+      if (page && text.length > at) web.push({ at, end: text.length, url });
+    } else put(part);
   }
-  const listed = [...refs.values()].filter((r) => r.kind !== 'discussions').map(({ key, name, url }) => ({ key, name, url, at: starts.get(key) }));
-  return { text, links, refs: listed.sort((a, b) => a.at - b.at) };
+  return { text, links, starts, web: web.sort((a, b) => a.at - b.at || b.end - a.end) };
 }
 
 export const githubRefs = (task, known) => githubText(task, known).refs;

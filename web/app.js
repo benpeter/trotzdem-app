@@ -4,6 +4,7 @@ import { foldersText, parseFolders } from '/core/rules.js';
 import { BY_KEY, GROUPS, GROUP_KEYS, GROUP_LABELS, REPEAT_KEYS, REVIEW_KEYS, command, deleteQuestion, find, hintBar, keyList, ranked } from '/commands.js';
 import { createCursor } from '/cursor.js';
 import { createDelete } from '/delete.js';
+import { linkStep, linkStops, linkWords } from '/links.js';
 import { LINKS, OPTIONS, PAGES, noteOf, pageName, pageRows, search as findSettings, settingRows } from '/settings.js';
 import { headline, inShort, notice, withThings } from '/meetings.js';
 import { obsidianUrl, parseTaskUrl, slackLink, taskUrl } from '/core/links.js';
@@ -28,6 +29,7 @@ const el = {
   hints: $('.hints'),
   floater: $('#floater'),
   toast: $('.toast'),
+  said: $('.said'),
   settings: $('.settings'),
   options: $('.settings .options'),
   find: $('.settings input'),
@@ -67,6 +69,8 @@ const state = {
   // Several tasks selected (⇧↑ ⇧↓): their ids, and the one the range started at.
   marked: null,
   anchorId: null,
+  // The link → and ← are on.
+  link: null,
   picked: null,
   // The rows last shown, to follow a task whose line moved.
   shown: [],
@@ -169,6 +173,7 @@ function syncSelection() {
   const follow = (id) => movedId(id, state.shown, items);
   state.selId = follow(state.selId);
   state.anchorId = follow(state.anchorId);
+  if (state.link) state.link.id = follow(state.link.id);
   if (state.marked) state.marked = new Set([...state.marked].map(follow));
   state.shown = items;
   if (state.selId === null) state.marked = null;
@@ -199,23 +204,44 @@ function move(delta) {
   const list = rows();
   if (!list.length) return;
   state.marked = null;
+  state.link = null;
   if (Math.abs(delta) === 1) cursor.step();
   state.selIndex = clamp(state.selIndex + delta, 0, list.length - 1);
   state.selId = list[state.selIndex].item.id;
   render();
 }
 
-// Where the cursor was before it jumped (←), for each list.
+// Where the cursor was before it jumped (⌘←), for each list.
 const cursor = createCursor();
 const listKey = () => JSON.stringify([state.screen, state.filter, state.group, state.query.trim()]);
 function back() {
   const list = rows();
   if (!list.length) return;
   state.marked = null;
+  state.link = null;
   state.selIndex = cursor.left(listKey(), state.selIndex, list.length);
   state.selId = list[state.selIndex].item.id;
   render();
 }
+
+// The links of the selected task, and the one → and ← are on: { id, key, list }. It stays through a redraw as long as the
+// task still has it, and ends with the selection or the list.
+const stopsOf = (t) => linkStops(t, { gh: state.prefs.ghLinks, slack: state.slack });
+function linkAt() {
+  const { link } = state;
+  if (!link || state.marked || link.id !== state.selId || link.list !== listKey()) return null;
+  return stopsOf(selected()).find((s) => s.key === link.key) ?? null;
+}
+function toLink(delta) {
+  const item = selected();
+  if (!item || state.marked) return;
+  const stops = stopsOf(item);
+  const key = linkStep(stops, linkAt()?.key, delta);
+  state.link = key ? { id: item.id, key, list: listKey() } : null;
+  el.said.textContent = linkWords(stops, key);
+  render();
+}
+const openAt = (e) => (e.repeat ? null : openUrl(linkAt().url));
 
 // ⇧↑ ⇧↓ (⇧K ⇧J, ⇧-click) stretch the selection from the row it started at; a plain move, a click or
 // esc goes back to one task.
@@ -229,6 +255,7 @@ function extend(delta) {
   }
   state.selIndex = clamp(state.selIndex + delta, 0, list.length - 1);
   state.selId = list[state.selIndex].item.id;
+  state.link = null;
   const ids = new Set(list.slice(Math.min(anchor, state.selIndex), Math.max(anchor, state.selIndex) + 1).map((r) => r.item.id));
   state.marked = ids.size > 1 ? ids : null;
   render();
@@ -250,12 +277,13 @@ function dateTitle(today) {
 // Why a task is back, one reason a line, with who and when.
 const newsText = (t) => t.news.reasons.map((r) => `${r.name}: ${r.text}${r.at ? `, ${timeLabel(r.at)}` : ''}`).join('\n');
 
-function meta(t, { tier = false, top3 = false, pin = true, wf = true } = {}) {
+function meta(t, at, { tier = false, top3 = false, pin = true, wf = true } = {}) {
   const out = [];
   if (t.back) out.push(`<span class="back ${t.back.replaceAll(' ', '-')} ${t.news.kind}" title="${esc(newsText(t))}">${esc(t.back)}</span>`);
   else if (t.ask) out.push(`<span class="back" title="It waited until ${esc(relativeLabel(t.start, state.view.today))} · w waits on">ask again</span>`);
-  if (t.mail) out.push(`<a class="mail" href="${esc(t.mail)}" title="Open the mail (l)">${ENVELOPE}</a>`);
-  else if (t.slack) out.push(`<a class="slack" href="${esc(t.slack)}" title="${state.slack ? 'Open in Slack' : 'Open the link'} (l)">${BUBBLE}</a>`);
+  const framed = (html) => (at?.icon ? `<span class="at" aria-current="true">${html}</span>` : html);
+  if (t.mail) out.push(framed(`<a class="mail" href="${esc(t.mail)}" title="Open the mail (l)">${ENVELOPE}</a>`));
+  else if (t.slack) out.push(framed(`<a class="slack" href="${esc(t.slack)}" title="${state.slack ? 'Open in Slack' : 'Open the link'} (l)">${BUBBLE}</a>`));
   if (pin && t.pinned) out.push('<span class="tag pin">pinned</span>');
   if (top3 && t.top3) out.push('<span class="tag">top 3</span>');
   if (wf && t.wf) out.push('<span class="tag waiting">waiting</span>');
@@ -273,14 +301,23 @@ function meta(t, { tier = false, top3 = false, pin = true, wf = true } = {}) {
 }
 
 // Task text, with the pull requests and issues it names as links when that setting is on, and with their states in
-// front of them. The floater shows only the state itself (brief), without links.
-function textHtml({ text, links, refs }, { brief = false } = {}) {
+// front of them. The floater shows only the state itself (brief), without links. at: the link that is highlighted.
+function textHtml({ text, links, refs }, { brief = false, at: on = null } = {}) {
   const plain = (from, to) => esc(text.slice(from, to));
   const shown = brief || !state.prefs.ghLinks ? [] : links;
   let html = '';
   let from = 0;
-  for (const at of [...new Set([...refs, ...shown].map((x) => x.at))].sort((a, b) => a - b)) {
-    html += plain(from, at) + refs.filter((r) => r.at === at).map((r) => stateHtml(r, brief)).join('');
+  const framed = on && !on.icon;
+  for (const at of [...new Set([...refs, ...shown].map((x) => x.at).concat(framed ? [on.from, on.to] : []))].sort((a, b) => a - b)) {
+    html += plain(from, at);
+    if (framed && at === on.to && on.from < at) html += '</span>';
+    // Its own state goes into the frame.
+    const states = refs.filter((r) => r.at === at).sort((a, b) => (a.key === on?.ref?.key) - (b.key === on?.ref?.key));
+    const own = framed && at === on.from ? states.filter((r) => r.key === on.ref?.key) : [];
+    html += states.filter((r) => !own.includes(r)).map((r) => stateHtml(r, brief)).join('');
+    if (framed && at === on.from) html += '<span class="at" aria-current="true">';
+    html += own.map((r) => stateHtml(r, brief)).join('');
+    if (framed && at === on.from && on.to === at) html += '</span>';
     const link = shown.find((l) => l.at === at);
     from = link?.end ?? at;
     if (link) html += `<a class="gh" href="${esc(link.url)}">${plain(at, from)}</a>`;
@@ -373,14 +410,14 @@ function suggestStrip(t, sel) {
 const marked = (t) => (state.marked?.has(t.id) ? ' marked' : '');
 const row = (t, i, sel, opts) => `<div class="row${sel ? ' sel' : ''}${marked(t)}${t.wf ? ' wf' : ''}" data-i="${i}">`
   + `<span class="prio">${PRIORITY_MARK[t.priority] ?? ''}</span>`
-  + `<span class="text">${textHtml(t)}</span>`
-  + `<span class="meta">${meta(t, opts)}</span>${suggestStrip(t, sel)}</div>`;
+  + `<span class="text">${textHtml(t, { at: sel && linkAt() })}</span>`
+  + `<span class="meta">${meta(t, sel && linkAt(), opts)}</span>${suggestStrip(t, sel)}</div>`;
 
 const activeCard = (t, sel) => `<div class="active-card${sel ? ' sel' : ''}${marked(t)}" data-i="0">`
   + '<div class="eyebrow">Working on</div>'
-  + `<div class="title">${textHtml(t)}</div>`
+  + `<div class="title">${textHtml(t, { at: sel && linkAt() })}</div>`
   + (t.where ? `<div class="where" title="${esc(t.where)}">${esc(t.where)}</div>` : '')
-  + `<div class="meta">${meta(t, { top3: true })}</div>${suggestStrip(t, sel)}</div>`;
+  + `<div class="meta">${meta(t, sel && linkAt(), { top3: true })}</div>${suggestStrip(t, sel)}</div>`;
 
 function sectionTitle(id) {
   if (id === 'picked') return 'Picked';
@@ -453,6 +490,8 @@ async function showMeeting() {
 function renderList() {
   syncSelection();
   if (rows().length) cursor.settle(listKey(), state.selIndex);
+  if (!linkAt()) state.link = null;
+  if (!state.link) el.said.textContent = '';
   if (deleting.asked() && !deleting.asked(deleteKey())) deleting.cancel();
   const v = state.view;
   const list = rows();
@@ -562,7 +601,7 @@ function renderFull() {
       .concat(due).join(' · ');
   }
   renderList();
-  for (const x of ['.sel', '.ask']) el.list.querySelector(x)?.scrollIntoView({ block: 'nearest' });
+  for (const x of ['.sel', '.ask', '.at']) el.list.querySelector(x)?.scrollIntoView({ block: 'nearest' });
   renderPrompt();
   el.hints.innerHTML = hints();
   renderSettings();
@@ -1940,11 +1979,14 @@ const RUN = {
   up: (e) => (e.shiftKey || e.key === 'K' ? extend(-1) : move(-1)),
   first: (e) => (e.shiftKey ? extend(-Infinity) : move(-Infinity)),
   last: (e) => (e.shiftKey ? extend(Infinity) : move(Infinity)),
+  linkNext: () => toLink(1),
+  linkBack: () => toLink(-1),
   before: (e) => (e.repeat ? null : back()),
   // On the active task ⏎ is the pause. Held down, it doesn't start a task and pause it again.
   activate: (e) => {
     if (e.repeat) return null;
     if (offered()) return tour('start');
+    if (e.key === 'Enter' && linkAt()) return openAt(e);
     return selected()?.active ? RUN.pause() : act(selected(), 'activate');
   },
   pause: () => act(state.view.active, 'pause'),
@@ -1974,7 +2016,7 @@ const RUN = {
   edit: () => selected() && editTask(selected()),
   new: () => openPrompt('capture', { label: 'New', placeholder: 'Buy bread fri @mira +kitchen #a/home' }),
   find: openFind,
-  note: () => selected() && openNote(selected()),
+  note: (e) => (linkAt() ? openAt(e) : selected() && openNote(selected())),
   link: () => (linkOf(selected()) ? openUrl(linkOf(selected())) : toast('No link in this task')),
   copy: copyText,
   copyLink: () => copyLink(targets()),
@@ -2007,7 +2049,10 @@ const RUN = {
   licences: () => (native ? native.postMessage({ type: 'licences' }) : openUrl('https://github.com/benpeter/trotzdem-app#licence')),
   keys: () => openCommands({ keys: true }),
   back: () => {
-    if (state.marked) {
+    if (linkAt()) {
+      state.link = null;
+      render();
+    } else if (state.marked) {
       state.marked = null;
       render();
     } else if (state.query.trim()) {
@@ -2035,7 +2080,12 @@ const RUN = {
 // The command of a key, with ⌘ (⌃ for undo as well) in front; ⇧ counts there only for letters that have both.
 function commandOf(e) {
   const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
-  if (e.metaKey) return (e.shiftKey ? BY_KEY.get(`⇧⌘${key}`) : null) ?? BY_KEY.get(`⌘${key}`);
+  if (e.metaKey) {
+    const id = (e.shiftKey ? BY_KEY.get(`⇧⌘${key}`) : null) ?? BY_KEY.get(`⌘${key}`);
+    // Outside a review ⌘⏎ is o.
+    if (id === 'finish' && !inReview()) return 'note';
+    return id;
+  }
   if (e.ctrlKey) return key === 'z' ? 'undo' : null;
   return e.altKey ? null : BY_KEY.get(e.key);
 }
@@ -2043,7 +2093,7 @@ function commandOf(e) {
 document.addEventListener('keydown', async (e) => {
   if (!state.view) return;
   const id = commandOf(e);
-  cursor.key(e.key);
+  cursor.key(id ?? e.key);
   // Any other key ends the question before a delete, and does its own job; esc does only that.
   if (deleting.asked() && id !== 'delete') {
     deleting.cancel();
@@ -2082,9 +2132,10 @@ document.addEventListener('keydown', async (e) => {
     return;
   }
   if (e.metaKey || e.ctrlKey || e.altKey) {
-    if (!id || (['copy', 'copyLink'].includes(id) && !selected()) || (id === 'finish' && !inReview())) return;
+    if (!id || (['copy', 'copyLink'].includes(id) && !selected())) return;
     e.preventDefault();
-    await RUN[id](e);
+    if (id === 'note' && state.marked) toast('That is for one task · esc selects just one');
+    else await RUN[id](e);
     return;
   }
   // Shift on its own is the way to + # ⇧R, not a key: it must not end a chord.
@@ -2114,9 +2165,9 @@ function commandContext() {
   const suggested = state.suggest?.id === selected()?.id ? state.suggest?.items ?? [] : [];
   return {
     items, item: selected(), marked: Boolean(state.marked), screen: state.screen, filter: state.filter, group: state.group, active: state.view.active,
-    link: linkOf(selected()), undo: state.view.undo, github: state.view.github, slack: state.slack, obsidian: state.obsidian, native: Boolean(native),
+    link: linkOf(selected()), links: selected() ? stopsOf(selected()).length : 0, at: linkAt(), undo: state.view.undo, github: state.view.github, slack: state.slack, obsidian: state.obsidian, native: Boolean(native),
     floaterTop3: state.floaterTop3, today: state.view.today, areas: areaKeys(), suggestions: state.marked ? [] : suggested, hotkeys: state.hotkeys, reviewsDue: state.view.reviewsDue ?? [], tour: state.view.tour,
-    back: state.query.trim() ? 'clear search' : state.filter ? 'clear filter' : state.group ? 'ungroup' : onScreen() ? 'home' : !state.picked && meetingOf(selected()) ? 'put away' : null,
+    back: linkAt() ? 'back to the task' : state.query.trim() ? 'clear search' : state.filter ? 'clear filter' : state.group ? 'ungroup' : onScreen() ? 'home' : !state.picked && meetingOf(selected()) ? 'put away' : null,
     meeting: (meetingOf(selected()) ?? meetingsHere()[0])?.id ?? null, question: asked(),
   };
 }
@@ -2272,8 +2323,15 @@ el.commands.addEventListener('click', async (e) => {
 
 // Mouse: click selects, double-click works on it
 
-document.addEventListener('mousedown', () => {
+document.addEventListener('mousedown', (e) => {
   cursor.key('click');
+  // The click still finds what it began on.
+  if (state.link && !e.target.closest?.('.at')) {
+    state.link = null;
+    el.said.textContent = '';
+    for (const x of el.list.querySelectorAll('.at')) x.classList.remove('at');
+    el.hints.innerHTML = hints();
+  }
   if (!deleting.asked()) return;
   deleting.cancel();
   // The click still finds the row it began on.
@@ -2304,6 +2362,7 @@ el.list.addEventListener('click', (e) => {
     return;
   }
   state.marked = null;
+  state.link = null;
   if (state.chord === 'until') state.chord = null;
   state.selIndex = Number(r.dataset.i);
   state.selId = rows()[state.selIndex]?.item.id ?? null;
@@ -2355,6 +2414,7 @@ el.floater.addEventListener('click', () => {
 function setMode(mode) {
   if (mode !== 'full' && mode !== 'floater') return;
   deleting.cancel();
+  state.link = null;
   if (mode === 'floater') {
     state.chord = null;
     stopRecording();

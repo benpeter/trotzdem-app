@@ -1,6 +1,7 @@
 // Every command of the full window: its key, its name, when it makes sense, and what the key list says. The key handler,
 // the hint bar, the key list (?) and the menu (⌘K) read it here; web/app.js runs them (RUN) and gives the context:
 // { items: the tasks the keys change, item: the selected one, marked: several, screen, filter, group, active, link, undo,
+//   links: how many the selected task has, at: the one highlighted ({ name }),
 //   slack, obsidian, native, github, floaterTop3, today, areas: [[key, name]], suggestions: [{ key, label }], hotkeys, reviewsDue,
 //   tour: the first tasks of a new folder ('offer', or { left, lines }), meeting: the id of the one whose task is selected, or that shows,
 //   question: whom it asks about ({ name or meeting, tag }), back: what esc does }.
@@ -28,8 +29,8 @@ const inReview = (c) => Object.values(REVIEW_KEYS).includes(c.screen);
 // with … asks for more; hint: in the hint bar; words: what else people type for it; when: it makes sense now; one: for
 // one task, not several; menu: false: not in the menu; native: the Mac app does it.
 export const COMMANDS = [
-  { id: 'activate', group: 'task', keys: ['Enter'], key: '⏎', name: 'Work on this', hint: (c) => (!c.marked && c.item?.active ? 'pause' : 'work on'), words: 'start active begin', one: true, when: (c) => one(c) && !c.item.active },
-  { id: 'pause', group: 'task', keys: ['.'], key: (c) => (one(c) && c.item.active ? '⏎ .' : '.'), also: ['⏎', '.'], name: 'Pause', hint: 'pause', words: 'stop break', when: (c) => Boolean(c.active) },
+  { id: 'activate', group: 'task', keys: ['Enter'], key: (c) => (c.at ? null : '⏎'), name: 'Work on this', hint: (c) => (!c.marked && c.item?.active ? 'pause' : 'work on'), words: 'start active begin', one: true, when: (c) => one(c) && !c.item.active },
+  { id: 'pause', group: 'task', keys: ['.'], key: (c) => (one(c) && c.item.active && !c.at ? '⏎ .' : '.'), also: ['⏎', '.'], name: 'Pause', hint: 'pause', words: 'stop break', when: (c) => Boolean(c.active) },
   { id: 'done', group: 'task', keys: ['x'], key: 'x', name: 'Done', hint: 'done', words: 'finish complete tick', when: some },
   { id: 'cancel', group: 'task', keys: ['-'], key: '-', name: 'Cancel the task', hint: 'cancel', words: 'delete drop remove', when: some },
   { id: 'delete', group: 'task', keys: ['Backspace'], key: '⌫', name: (c) => (c.marked ? 'Delete the tasks…' : 'Delete the task…'), hint: 'delete', words: 'remove trash erase', when: some },
@@ -51,16 +52,18 @@ export const COMMANDS = [
   { id: 'pinUp', group: 'task', keys: ['O'], key: '⇧O', name: 'Move the pin up', one: true, when: (c) => one(c) && c.item.pinned },
   { id: 'pinDown', group: 'task', keys: ['P'], key: '⇧P', name: 'Move the pin down', one: true, when: (c) => one(c) && c.item.pinned },
   { id: 'edit', group: 'task', keys: ['e'], key: 'e', name: 'Edit…', hint: 'edit', words: 'rename title text change', one: true, when: one },
-  { id: 'link', group: 'task', keys: ['l'], key: 'l', name: 'Open the link', hint: 'link', words: 'mail web url PR pull request issue', one: true, when: (c) => one(c) && Boolean(c.link) },
-  { id: 'note', group: 'task', keys: ['o'], key: 'o', name: (c) => (c.obsidian ? 'Open in Obsidian' : 'Open the note'), hint: (c) => (c.obsidian ? 'Obsidian' : 'note'), words: 'file markdown', one: true, when: one },
+  { id: 'link', group: 'task', after: (c) => Boolean(c.at), keys: ['l'], key: 'l', name: 'Open the link', hint: 'link', words: 'mail web url PR pull request issue', one: true, when: (c) => one(c) && Boolean(c.link) },
+  { id: 'note', group: 'task', keys: ['o'], key: (c) => (inReview(c) ? 'o' : 'o ⌘⏎'), also: ['o', '⌘⏎'], name: (c) => (c.at ? `Open ${c.at.name}` : c.obsidian ? 'Open in Obsidian' : 'Open the note'), hint: (c) => (c.obsidian ? 'Obsidian' : 'note'), words: 'file markdown', one: true, when: one },
+  { id: 'linkNext', group: 'task', keys: ['ArrowRight'], key: '→', name: (c) => (c.at ? 'Next link' : 'First link'), words: 'highlight', when: (c) => one(c) && c.links > 0 },
+  { id: 'linkBack', group: 'task', keys: ['ArrowLeft'], key: '←', name: 'Back one link', words: 'highlight previous', when: (c) => one(c) && Boolean(c.at) },
   { id: 'copy', group: 'task', keys: ['⌘c'], key: '⌘C', name: 'Copy the text', hint: 'copy', when: some },
   { id: 'copyLink', group: 'task', keys: ['⇧⌘c'], key: '⇧⌘C', name: 'Copy a link to the task', words: 'url tro', when: some },
   { id: 'undo', group: 'task', keys: ['⌘z'], key: '⌘Z', name: 'Undo', hint: 'undo', words: 'back revert', when: (c) => c.undo },
   { id: 'down', keys: ['ArrowDown', 'j', 'J'], key: '↓', menu: false },
   { id: 'up', keys: ['ArrowUp', 'k', 'K'], key: '↑', menu: false },
   { id: 'first', keys: ['Home'], key: '↖', menu: false },
-  { id: 'last', keys: ['End', 'ArrowRight'], key: '→', menu: false },
-  { id: 'before', keys: ['ArrowLeft'], key: '←', menu: false },
+  { id: 'last', keys: ['End', '⌘ArrowRight'], key: '⌘→', menu: false },
+  { id: 'before', keys: ['⌘ArrowLeft'], key: '⌘←', menu: false },
 
   { id: 'new', group: 'find', keys: ['n'], key: 'n', name: 'New task…', hint: 'new', words: 'add create capture', when: () => true },
   { id: 'find', group: 'find', keys: ['/'], key: '/', name: 'Search…', hint: 'search', words: 'find', when: () => true },
@@ -125,7 +128,7 @@ export function commandsFor(c) {
     id: x.id, group: x.group, name: text(x.name, c), key: x.hotkey ? c.hotkeys?.[x.hotkey] && hotkeyLabel(c.hotkeys[x.hotkey].spec) : text(x.key, c) ?? null, words: x.words ?? '',
     // Each of several keys finds it too.
     ...(x.also && text(x.key, c) === x.also.join(' ') ? { also: x.also } : {}),
-    ...(x.after ? { after: true } : {}),
+    ...(text(x.after, c) ? { after: true } : {}),
   }));
 }
 
@@ -235,10 +238,12 @@ export function deleteQuestion(tasks) {
 // The key list (?): what a command does, or keys that are none; in the order it is read.
 export const HELP = [
   { group: 'task', ids: ['down', 'up', 'first'], keys: '↑ ↓  j k', text: 'move' },
+  { group: 'task', id: 'linkNext', text: 'highlight the task\'s first link, then the next' },
+  { group: 'task', id: 'linkBack', text: 'back one link, from the first to the task' },
   { group: 'task', id: 'before', text: 'back to the row you were on before the cursor jumped; again: the first row' },
   { group: 'task', id: 'last', text: 'the last row' },
   { group: 'task', keys: '⇧↑ ⇧↓  ⇧J ⇧K', text: 'select several tasks (⇧-click too); the keys then change all of them, esc goes back to one' },
-  { group: 'task', id: 'activate', text: 'work on this (it becomes the active task); on the active task: pause' },
+  { group: 'task', id: 'activate', keys: '⏎', text: 'work on this (it becomes the active task); on the active task: pause; on a highlighted link: open it' },
   { group: 'task', id: 'pause', keys: '.', text: 'pause: no active task. After a pause or ⏎ on another task you can note where you stopped (⏎ saves, esc skips); the line shows when you come back' },
   { group: 'task', id: 'pin', text: 'pin on/off: pinned tasks sit above the top 3' },
   { group: 'task', id: 'pinUp', text: 'move a pin up' },
@@ -265,7 +270,7 @@ export const HELP = [
   { group: 'task', id: 'copy', text: 'copy the text' },
   { group: 'task', id: 'copyLink', text: 'copy a link to the task (tro://…)' },
   { group: 'task', id: 'undo', text: 'undo' },
-  { group: 'task', id: 'note', text: 'open the note the task is in, in Obsidian if you use it' },
+  { group: 'task', id: 'note', keys: 'o ⌘⏎', text: 'open the highlighted link; without one the note the task is in, in Obsidian if you use it (in a review ⌘⏎ finishes it)' },
   { group: 'task', id: 'link', text: ({ slack }) => `open the task's link: its mail (✉ on the row)${slack ? ', Slack message (the bubble)' : ''} or web page, else its first pull request or issue on GitHub` },
   { group: 'task', keys: 'merged approved 2 comments', text: 'why a waiting task is back under Today: something happened on GitHub (⌘, turns this on and says for what)' },
   { group: 'task', keys: '⌫', text: 'in d, s, ⇧R, !, a: clear the value' },
@@ -337,14 +342,17 @@ export function hintBar(c) {
   if (c.tour === 'offer' && c.screen === 'focus') return [{ key: '⏎', label: 'show me how it works' }, { key: 'esc', label: 'start empty' }, h('new'), h('commands'), h('keys')];
   if (c.marked) return [...['done', 'due', 'start', 'wait', 'area'].map(h), { key: 'esc', label: 'just one' }, h('commands'), h('keys')];
   const t = c.item;
+  // The name of a link has only letters, digits and signs of an address.
+  const enter = c.at ? { key: '⏎ o', label: `open ${c.at.name}` } : h('activate');
   const fits = [
+    ...(c.at && c.links > 1 ? [{ key: '← →', label: 'links' }] : []),
     ...(inReview(c) ? [h('finish'), { key: 'j', label: 'keep' }] : []),
     ...(isBack(t) ? [h('wait')] : []),
     ...(t && !t.tier && !t.wf ? [{ key: '1 2 3', label: 'now, next, later' }, h('area')] : []),
     ...(t?.overdue ? [h('due'), h('start')] : []),
-    ...(c.link ? [h('link')] : []),
+    ...(c.link && !c.at ? [h('link')] : []),
     ...(t ? [h('due'), h('start'), h('wait'), h('top3')] : ['inbox', 'all', 'find'].filter((id) => id !== c.screen).map(h)),
   ].filter((x, i, list) => list.findIndex((y) => y.key === x.key) === i);
   const review = c.reviewsDue.length && !inReview(c) ? [h('review')] : [];
-  return [h('activate'), h('done'), h('new'), ...fits.slice(0, 3 - review.length), ...review, ...last];
+  return [enter, h('done'), h('new'), ...fits.slice(0, 3 - review.length), ...review, ...last];
 }

@@ -71,7 +71,7 @@ const byDue = (a, b) => {
 // repos: the repositories the notes name (core/mentions.js).
 // github: the states of a task's GitHub links and whether it is back from waiting (server/github.js), when that is on.
 export function toItem(t, today, { pinned = false, github = null, repos, asks = null } = {}) {
-  const { text, links } = githubText(t, repos);
+  const { text, links, web } = githubText(t, repos);
   const area = t.tags.find((x) => x.startsWith('#a/'))?.slice(3) ?? null;
   return {
     id: t.id,
@@ -80,6 +80,7 @@ export function toItem(t, today, { pinned = false, github = null, repos, asks = 
     raw: t.raw,
     text,
     links,
+    web,
     core: t.core,
     tags: t.tags,
     tier: tierOf(t),
