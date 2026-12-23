@@ -31,6 +31,9 @@ test('lifted until the Focus changes, not by the same one said again', async () 
   assert.equal(v.focus.lifted, true);
   await s.post('/api/focus', { areas: ['work'], except: false });
   assert.equal((await s.view()).focus.lifted, true);
+  await s.post('/api/focus', { lift: false });
+  assert.equal(all(await s.view()).length, 2);
+  await s.post('/api/focus', { lift: true });
   await s.post('/api/focus', { areas: ['home'] });
   v = await s.view();
   assert.deepEqual(all(v), ['Call Leo', 'Water the plants']);

@@ -20,3 +20,13 @@
 "Trotzdem is still starting. Try again in a moment." = "Trotzdem startet noch. Versuch es gleich noch einmal.";
 "There is no text for the task." = "Die Aufgabe hat keinen Text.";
 "Trotzdem could not do that: %@" = "Das ging in Trotzdem nicht: %@";
+
+/* The Focus filter (focus.swift). */
+"Show Areas" = "Bereiche zeigen";
+"Chooses the areas Trotzdem shows during this Focus. Tasks without an area always show." = "Wählt die Bereiche, die Trotzdem in diesem Fokus zeigt. Aufgaben ohne Bereich sind immer zu sehen.";
+"Areas" = "Bereiche";
+"All but These" = "Alle außer diesen";
+"Privacy Mode" = "Privatmodus";
+"All areas" = "Alle Bereiche";
+"All but %@" = "Alle außer %@";
+"Only %@" = "Nur %@";

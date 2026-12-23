@@ -116,12 +116,12 @@ iconutil -c icns "$iconset" -o "$res/AppIcon.icns"
 
 target=arm64-apple-macos14.0
 swift=(swiftc -O -swift-version 5 -target "$target")
-sources=("$PWD/main.swift" "$PWD/intents.swift" "$PWD/text-size.swift" "$PWD/notice.swift" "$PWD/presence.swift" "$PWD/window.swift")
-if [ "$edition" = store ]; then define=(-D STORE); else define=(); sources+=("$PWD/slack.swift" "$PWD/huddle.swift"); fi
+sources=("$PWD/main.swift" "$PWD/intents.swift" "$PWD/focus.swift" "$PWD/text-size.swift" "$PWD/notice.swift" "$PWD/presence.swift" "$PWD/window.swift")
+if [ "$edition" = store ]; then define=(-D STORE); else define=(); sources+=("$PWD/slack.swift" "$PWD/huddle.swift" "$PWD/selection.swift"); fi
 values="$(mktemp -d)"
 # The compiler writes down what intents.swift declares, and Xcode's tools make of it what Shortcuts, Spotlight
 # and Siri read (Metadata.appintents): the steps Xcode takes when it builds an app.
-echo '["AppIntent", "AppShortcutsProvider"]' > "$values/protocols.json"
+echo '["AppIntent", "AppShortcutsProvider", "DynamicOptionsProvider"]' > "$values/protocols.json"
 "${swift[@]}" ${define[@]+"${define[@]}"} -module-name Trotzdem -whole-module-optimization -emit-const-values-path "$values/Trotzdem.swiftconstvalues" \
   -Xfrontend -const-gather-protocols-file -Xfrontend "$values/protocols.json" "${sources[@]}" -o "$macos/Trotzdem"
 printf '%s\n' "${sources[@]}" > "$values/sources"

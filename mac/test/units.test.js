@@ -132,3 +132,30 @@ test('the full view is an ordinary window, the floater floats, and it can stay f
   assert.equal(run.stdout, '');
   assert.equal(run.status, 0);
 });
+
+test('the text selected in another app: with its page or document, and never from a password field', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'tro-units-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const program = join(dir, 'selection');
+  const built = spawnSync('swiftc', ['-swift-version', '5', '-parse-as-library', join(mac, 'selection.swift'), join(mac, 'test/selection-checks.swift'), '-o', program], { encoding: 'utf8' });
+  assert.equal(built.status, 0, built.stderr);
+  const run = spawnSync(program, { encoding: 'utf8' });
+  assert.equal(run.stdout, '');
+  assert.equal(run.status, 0);
+});
+
+test('a Focus of the Mac: its areas reach the app, and privacy mode ends with it unless someone set it', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'tro-units-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const program = join(dir, 'focus');
+  const built = spawnSync('swiftc', ['-swift-version', '5', '-parse-as-library', join(mac, 'intents.swift'), join(mac, 'focus.swift'), join(mac, 'test/focus-checks.swift'), '-o', program], { encoding: 'utf8' });
+  assert.equal(built.status, 0, built.stderr);
+  const run = spawnSync(program, { encoding: 'utf8' });
+  assert.equal(run.stdout, '');
+  assert.equal(run.status, 0);
+});
+
+test('back at the desk: only the floater says it, and not in privacy mode', () => {
+  const main = readFileSync(join(mac, 'main.swift'), 'utf8');
+  assert.match(main, /if let back, !self\.privacy, self\.mode == "floater" \{ self\.js\("tro\.back\(/);
+});

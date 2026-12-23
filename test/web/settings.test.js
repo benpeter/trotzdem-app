@@ -32,7 +32,7 @@ const labels = (list) => list.map((r) => r.label);
 // Every row the settings had as one long page, up to 35dc903.
 const BEFORE = [
   'Link pull requests and issues on GitHub in the text of tasks', 'Suggest an area, project, tags and waiting for from similar tasks', 'Ask where you stopped when you pause or switch tasks', 'Ask for a first small step when you snooze a task for the third time',
-  'Show or hide Trotzdem', 'New task from the clipboard', 'Task from Mail, Slack or the browser', 'Privacy', 'Shrink to the floater', 'Folder', 'Areas by folder',
+  'Show or hide Trotzdem', 'New task from the clipboard', 'Task from Mail, Slack or the browser', 'Privacy', 'Shrink to the floater', 'Say where I stopped when I’m back at my desk', 'Folder', 'Areas by folder',
   'Model', 'Area', 'Project', 'Tags', 'Waiting for',
   'Show today’s top 3 in Reminders, on iPhone and Watch too', 'Move a Reminders list into the inbox', 'List', 'In Reminders',
   'Show what I have for the people in a meeting', 'Show it before the meeting', 'Send a notification then', 'Also for Slack huddles', 'Work (Example)', 'Home', 'Who is who',
@@ -53,7 +53,7 @@ test('nothing is lost: every setting of the long page is on one of the pages, on
 test('the pages, in their order, and what is on them', () => {
   assert.deepEqual(PAGES.map((p) => p.name), ['General', 'Tasks', 'Meetings', 'Reminders', 'GitHub', 'Shortcuts']);
   const page = (id) => labels(pageRows(on(), id));
-  assert.deepEqual(page('general'), ['Folder', 'Areas by folder', 'Look for a new version once a day', 'Check now for a new version', 'Shrink to the floater', 'Privacy policy', 'Source code', 'Licences']);
+  assert.deepEqual(page('general'), ['Folder', 'Areas by folder', 'Look for a new version once a day', 'Check now for a new version', 'Shrink to the floater', 'Say where I stopped when I’m back at my desk', 'Privacy policy', 'Source code', 'Licences']);
   assert.deepEqual(page('shortcuts'), ['Show or hide Trotzdem', 'New task from the clipboard', 'Task from Mail, Slack or the browser', 'Privacy']);
   assert.deepEqual(page('meetings').slice(0, 5), ['Show what I have for the people in a meeting', 'Show it before the meeting', 'Send a notification then', 'Also for Slack huddles', 'Who is who']);
   // Off, a page has the switch.

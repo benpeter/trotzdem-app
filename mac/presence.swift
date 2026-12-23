@@ -86,11 +86,14 @@ final class Presence {
 }
 
 extension Presence {
+    // Seconds since the last input of any kind.
+    static func sinceInput() -> Double { CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!) }
+
     // This Mac's, on the main thread.
     static func ofThisMac(tell: @escaping (Bool, @escaping (Bool) -> Void) -> Void) -> Presence {
         var timer: DispatchSourceTimer?
         let presence = Presence(
-            idle: { CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!) },
+            idle: sinceInput,
             shut: {
                 let session = CGSessionCopyCurrentDictionary() as? [String: Any]
                 return session?["CGSSessionScreenIsLocked"] as? Bool ?? false || !(session?[kCGSessionOnConsoleKey as String] as? Bool ?? true)

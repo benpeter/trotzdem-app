@@ -17,6 +17,7 @@ test('settings start from the defaults, are kept in a file, and refuse what is n
     waiting: { since: null },
     updates: { check: null },
     tour: { folders: [] },
+    desk: { back: false },
     meetings: { enabled: false, before: 10, notify: true, skip: [], slack: false },
   });
   await s.set({ suggest: { model: 'embeddinggemma', bars: { project: 0.25 } } });

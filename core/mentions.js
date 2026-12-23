@@ -159,7 +159,7 @@ export function githubText(task, known = NONE) {
     // Of a title that names it, only that part is the link.
     const own = hit && ownReference(label, githubPage(target));
     if (hit) add(own ? start + own[0] : m.index, own ? start + own[1] : from, `${hit[1]}/${hit[2]}`, hit[3], hit[4], { url: target.split(/\s/)[0] });
-    else if (/^(?:https?|message):/i.test(target ?? '')) pages.push({ from: m.index, to: from, how: 'web', url: target.split(/\s/)[0], page: true });
+    else if (/^(?:https?|message|file):/i.test(target ?? '')) pages.push({ from: m.index, to: from, how: 'web', url: target.split(/\s/)[0], page: true });
     if (label !== undefined) {
       plain(start, own ? start + own[0] : end);
       if (own) plain(start + own[1], end);

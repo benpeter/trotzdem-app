@@ -51,11 +51,19 @@ test('the licences of what ships are in it', () => {
 
 const strings = (table) => JSON.parse(execFileSync('plutil', ['-convert', 'json', '-o', '-', join(contents, 'Resources/de.lproj', table)], { encoding: 'utf8' }));
 
+test('System Settings gets the Focus filter, and the Services menu its entry', () => {
+  const { NSServices: [service, ...more] } = JSON.parse(execFileSync('plutil', ['-convert', 'json', '-o', '-', join(contents, 'Info.plist')], { encoding: 'utf8' }));
+  assert.deepEqual([service.NSMenuItem.default, service.NSMessage, more.length], ['Add to Trotzdem', 'addToTrotzdem', 0]);
+  const { FocusAreas } = JSON.parse(readFileSync(join(contents, 'Resources/Metadata.appintents/extract.actionsdata'), 'utf8')).actions;
+  assert.ok(FocusAreas.systemProtocols.some((p) => /focus/i.test(p)), JSON.stringify(FocusAreas.systemProtocols));
+  assert.deepEqual(FocusAreas.parameters.map((p) => p.name).sort(), ['areas', 'except', 'privacy']);
+});
+
 test('Shortcuts, Siri and Spotlight get the three intents, in English and German', () => {
   const meta = join(contents, 'Resources/Metadata.appintents');
   const { actions, autoShortcuts } = JSON.parse(readFileSync(join(meta, 'extract.actionsdata'), 'utf8'));
-  assert.deepEqual(Object.keys(actions).sort(), ['AddTask', 'CurrentTask', 'FinishTask']);
-  assert.deepEqual(autoShortcuts.map((s) => s.actionIdentifier).sort(), Object.keys(actions).sort());
+  assert.deepEqual(Object.keys(actions).sort(), ['AddTask', 'CurrentTask', 'FinishTask', 'FocusAreas']);
+  assert.deepEqual(autoShortcuts.map((s) => s.actionIdentifier).sort(), ['AddTask', 'CurrentTask', 'FinishTask']);
   for (const a of Object.values(actions)) assert.equal(a.openAppWhenRun, false, a.identifier);
   const phrases = strings('AppShortcuts.strings');
   for (const { key } of autoShortcuts.flatMap((s) => s.phraseTemplates)) {
