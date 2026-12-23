@@ -29,7 +29,7 @@ const labels = (list) => list.map((r) => r.label);
 
 // Every row the settings had as one long page, up to 35dc903.
 const BEFORE = [
-  'Link pull requests and issues on GitHub in the text of tasks', 'Suggest an area, project, tags and waiting for from similar tasks', 'Ask where you stopped when you pause or switch tasks',
+  'Link pull requests and issues on GitHub in the text of tasks', 'Suggest an area, project, tags and waiting for from similar tasks', 'Ask where you stopped when you pause or switch tasks', 'Ask for a first small step when you snooze a task for the third time',
   'Show or hide Trotzdem', 'New task from the clipboard', 'Task from Mail, Slack or the browser', 'Privacy', 'Shrink to the floater', 'Folder', 'Areas by folder',
   'Model', 'Area', 'Project', 'Tags', 'Waiting for',
   'Show today’s top 3 in Reminders, on iPhone and Watch too', 'Move a Reminders list into the inbox', 'List', 'In Reminders',
@@ -57,7 +57,7 @@ test('the pages, in their order, and what is on them', () => {
   // Off, a page has the switch.
   assert.deepEqual(['meetings', 'reminders', 'github'].map((id) => pageRows(off(), id).length), [1, 2, 1]);
   // Before the gateway and the app answered, and in a browser without the app.
-  assert.deepEqual(labels(settingRows({ ...off(), gateway: null, hotkeys: null, collapseDelay: null, vault: null })), [...BEFORE.slice(0, 3), 'Privacy policy', 'Source code', 'Licences']);
+  assert.deepEqual(labels(settingRows({ ...off(), gateway: null, hotkeys: null, collapseDelay: null, vault: null })), [...BEFORE.slice(0, 4), 'Privacy policy', 'Source code', 'Licences']);
 });
 
 test('the search finds a setting by its name, its page, its section and what is said about it', () => {

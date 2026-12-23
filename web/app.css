@@ -234,6 +234,8 @@ html[data-mode="full"] #floater, html[data-mode="floater"] #full { display: none
   white-space: nowrap;
 }
 
+.row.done .text { color: var(--faded); }
+.row .step { display: block; overflow: hidden; color: var(--muted); font-size: 12px; text-overflow: ellipsis; }
 .row.sel .text { overflow: visible; white-space: normal; overflow-wrap: anywhere; }
 
 .meta {

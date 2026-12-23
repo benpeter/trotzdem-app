@@ -1,9 +1,10 @@
-import { dayKeyLabels, dueProximity, relativeLabel, resolveDate } from '/core/dates.js';
+import { dayKeyLabels, dayLabel, dueProximity, relativeLabel, resolveDate, ymd } from '/core/dates.js';
 import { hotkeyFromEvent, hotkeyLabel } from '/core/hotkeys.js';
 import { foldersText, parseFolders } from '/core/rules.js';
 import { BY_KEY, GROUPS, GROUP_KEYS, GROUP_LABELS, REPEAT_KEYS, REVIEW_KEYS, command, deleteQuestion, find, hintBar, keyList, ranked } from '/commands.js';
 import { createCursor } from '/cursor.js';
 import { createDelete } from '/delete.js';
+import { ON_DONE, PERIOD_KEYS, PERIOD_LABELS, doneText, nothingIn } from '/done.js';
 import { createIdle } from '/idle.js';
 import { linkStep, linkStops, linkWords } from '/links.js';
 import { browse, modelNote, questionOf, shown as shownChoice, shownModel } from '/choice.js';
@@ -50,7 +51,7 @@ const DATE_HINT = 'fri, 3, 2w, 24.12., 2027-01-05';
 // Reopened within this time, the full view is where you left it; later, the focus list from the top.
 const RETAIN_MS = 30_000;
 // Screens besides the focus list: the inbox and the TRO reviews.
-const SCREENS = { all: 'All tasks', inbox: 'Inbox', daily: 'Daily review', weekly: 'Weekly review', monthly: 'Monthly review' };
+const SCREENS = { all: 'All tasks', inbox: 'Inbox', daily: 'Daily review', weekly: 'Weekly review', monthly: 'Monthly review', done: 'Done' };
 // Chords that work without a selected task.
 const FREE_CHORDS = ['review', 'filter', 'filterArea', 'group'];
 // The bars of the suggestions change in 5% steps.
@@ -89,6 +90,9 @@ const state = {
   // Grouping of the full view: due, area, project, tag or person (core GROUPS).
   group: null,
   query: '',
+  // The day for which finished tasks show in their place too (⇧X), and the period of the view Done.
+  doneToday: localStorage.getItem('tro.doneToday'),
+  period: 'week',
   prefs: loadPrefs(),
   settings: null,
   // Suggestions for the selected task: { key, id, items } (items null while the model thinks).
@@ -130,12 +134,15 @@ function handleError(e) {
 const inInbox = () => state.screen === 'inbox';
 const inAll = () => state.screen === 'all';
 const inReview = () => Object.values(REVIEW_KEYS).includes(state.screen);
+const inDone = () => state.screen === 'done';
 const onScreen = () => state.screen !== 'focus';
+const showsDone = () => state.doneToday === ymd(new Date());
 
 // The filter, the grouping and the search words ride along on every read and write of the full
 // view; the floater shows everything.
 const filterParams = () => (state.mode === 'full'
-  ? { ...state.filter, ...(state.group ? { group: state.group } : {}), ...(state.query.trim() ? { q: state.query.trim() } : {}) } : {});
+  ? { ...state.filter, ...(state.group ? { group: state.group } : {}), ...(state.query.trim() ? { q: state.query.trim() } : {}),
+    ...(inDone() ? { period: state.period } : showsDone() ? { done: 1 } : {}) } : {});
 
 // quiet: the notes changed by themselves, so the cursor following its task is no jump.
 async function load({ quiet = false } = {}) {
@@ -203,7 +210,15 @@ const selected = () => (onQuestion() ? null : rows()[state.selIndex]?.item ?? nu
 function targets() {
   if (!state.marked) return selected() ? [selected()] : [];
   const seen = new Set();
-  return rows().map((r) => r.item).filter((t) => state.marked.has(t.id) && !seen.has(t.id) && seen.add(t.id));
+  const list = rows().map((r) => r.item).filter((t) => state.marked.has(t.id) && !seen.has(t.id) && seen.add(t.id));
+  // Finished ones among open ones stay as they are.
+  return list.every((t) => t.done) ? list : list.filter((t) => !t.done);
+}
+const allDone = () => targets().length > 0 && targets().every((t) => t.done);
+function onlyLooks(id) {
+  if (!allDone() || command(id).group !== 'task' || ON_DONE.includes(id)) return false;
+  toast('It is done · x opens it again');
+  return true;
 }
 
 const forTasks = (label) => (state.marked ? `${label} · ${targets().length} tasks` : label);
@@ -309,8 +324,10 @@ function meta(t, at, { tier = false, top3 = false, pin = true, wf = true } = {})
   for (const x of t.labels.filter((l) => !l.startsWith('#agenda/'))) out.push(`<span class="tag">${esc(x)}</span>`);
   if (t.project) out.push(`<span class="tag">+${esc(t.project)}</span>`);
   if (t.recurrence) out.push(`<span title="${esc(t.recurrence)}">↻</span>`);
-  if (t.deferred) out.push(`<span>from ${esc(relativeLabel(t.start, state.view.today))}</span>`);
-  if (t.dueLabel) out.push(`<span class="when ${dueProximity(t.due, state.view.today)}">${CALENDAR}${esc(t.dueLabel)}</span>`);
+  if (t.age) out.push(`<span>${t.age} days old</span>`);
+  if (t.done && inDone() && state.group) out.push(`<span>${esc(dayLabel(t.doneOn))}</span>`);
+  if (t.deferred && !t.done) out.push(`<span>from ${esc(relativeLabel(t.start, state.view.today))}</span>`);
+  if (t.dueLabel && !t.done) out.push(`<span class="when ${dueProximity(t.due, state.view.today)}">${CALENDAR}${esc(t.dueLabel)}</span>`);
   if (t.area) out.push(`<span>${esc(t.area)}</span>`);
   else if (inInbox() && t.areaGuess) out.push(`<span class="guess" title="from its folder, added when you process it">${esc(t.areaGuess)}</span>`);
   else if (inInbox()) out.push('<span class="guess">no area</span>');
@@ -417,7 +434,7 @@ function deleteTasks({ key, repeat = false }) {
 function suggestStrip(t, sel) {
   const s = state.suggest;
   if (deleting.asked()) return deleteStrip(sel);
-  if (!sel || state.marked || state.prompt || state.chord || s?.id !== t.id) return '';
+  if (!sel || state.marked || state.prompt || state.chord || s?.id !== t.id || t.done) return '';
   if (!s.items?.length) {
     return s.source === 'off' && s.reason ? `<div class="suggest wait"><span class="lead">suggest</span><span>${esc(s.reason)}</span></div>` : '';
   }
@@ -426,15 +443,17 @@ function suggestStrip(t, sel) {
 }
 
 const marked = (t) => (state.marked?.has(t.id) ? ' marked' : '');
-const row = (t, i, sel, opts) => `<div class="row${sel ? ' sel' : ''}${marked(t)}${t.wf ? ' wf' : ''}" data-i="${i}">`
+const row = (t, i, sel, opts) => `<div class="row${sel ? ' sel' : ''}${marked(t)}${t.wf ? ' wf' : ''}${t.done && !inDone() ? ' done' : ''}" data-i="${i}">`
   + `<span class="prio">${PRIORITY_MARK[t.priority] ?? ''}</span>`
-  + `<span class="text">${textHtml(t, { at: sel && linkAt() })}</span>`
+  + `<span class="text">${t.done && !inDone() ? `<s>${textHtml(t, { at: sel && linkAt() })}</s>` : textHtml(t, { at: sel && linkAt() })}${t.step && !t.done ? `<span class="step" title="The first small step">${esc(whereText(t))}</span>` : ''}</span>`
   + `<span class="meta">${meta(t, sel && linkAt(), opts)}</span>${suggestStrip(t, sel)}</div>`;
 
+// Where you stopped, or the first small step.
+const whereText = (t) => (t.step ? `👣 ${t.where}` : t.where);
 const activeCard = (t, sel) => `<div class="active-card${sel ? ' sel' : ''}${marked(t)}" data-i="0">`
   + '<div class="eyebrow">Working on</div>'
   + `<div class="title">${textHtml(t, { at: sel && linkAt() })}</div>`
-  + (t.where ? `<div class="where" title="${esc(t.where)}">${esc(t.where)}</div>` : '')
+  + (t.where ? `<div class="where" title="${esc(t.where)}">${esc(whereText(t))}</div>` : '')
   + `<div class="meta">${meta(t, sel && linkAt(), { top3: true })}</div>${suggestStrip(t, sel)}</div>`;
 
 function sectionTitle(id) {
@@ -571,6 +590,7 @@ function renderList() {
   if (inAll() && !list.length) html += '<div class="empty-list">Nothing matches. <b>/</b> then <b>⌘⏎</b> adds it as a task.</div>';
   else if (state.query.trim() && !list.some((r) => r.section !== 'active')) html += '<div class="empty-list">Nothing here matches. <b>⌘/</b> looks in all tasks.</div>';
   else if (inInbox() && !list.length) html += '<div class="empty-list">Inbox zero. <b>esc</b> goes back.</div>';
+  else if (inDone() && !list.length) html += `<div class="empty-list">${nothingIn(state.period)}</div>`;
   else if (inReview() && !list.length) html += '<div class="empty-list">Nothing to review. <b>⌘⏎</b> marks it done.</div>';
   else if (list.length === (v.active ? 1 : 0)) html += offered() ? '' : `<div class="empty-list">${emptyHome(v.counts)}</div>`;
   if (!onScreen() && v.tour?.left?.length) html += '<div class="empty-list">These first tasks show the keys. <button data-tour="end">Remove them all</button></div>';
@@ -595,7 +615,7 @@ function hints() {
     return hintLine(lead(n > 1 ? `${n} tasks wait until` : 'Waiting until'), ...dayKeyLabels(state.view.today).map((label, i) => k(i + 1, label)), k('5–9', 'in days'), k('m', 'next month'), k('e', 'type it'), k('⏎', 'no day'));
   }
   if (c === 'priority') return hintLine(lead(forTasks('Priority')), k('1', 'highest'), k('2', 'high'), k('3', 'medium'), k('4', 'low'), k('5', 'lowest'), k('0 ⌫', 'none'), k('esc', 'back'));
-  if (c === 'review') return hintLine(lead('Review'), k('d', 'daily'), k('w', 'weekly'), k('m', 'monthly'), k('esc', 'back'));
+  if (c === 'review') return hintLine(lead('Review'), k('d', 'daily'), k('w', 'weekly'), k('m', 'monthly'), k('x', 'what did I get done'), k('esc', 'back'));
   if (c === 'area' || c === 'filterArea') {
     return hintLine(
       lead(c === 'area' ? forTasks('Area') : 'Filter by area'), ...areaKeys().map(([key, a]) => k(key, a)),
@@ -605,13 +625,17 @@ function hints() {
   if (c === 'repeat') return hintLine(lead(forTasks('Repeat')), ...Object.entries(REPEAT_KEYS).map(([key, r]) => k(key, r)), k('e', 'type it'), k('⌫', 'no repeat'), k('esc', 'back'));
   if (c === 'filter') return hintLine(lead('Filter'), k('a', 'area'), k('+', 'project'), k('#', 'tag'), k('@', 'person'), k('esc', state.filter ? 'clear the filter' : 'back'));
   if (c === 'group') {
-    return hintLine(lead('Group by'), ...Object.entries(GROUP_KEYS).map(([key, by]) => k(key, GROUP_LABELS[by])), k('esc', state.group ? 'ungroup' : 'back'));
+    return hintLine(lead('Group by'), ...Object.entries(GROUP_KEYS).map(([key, by]) => k(key, inDone() && by === 'due' ? 'day' : GROUP_LABELS[by])), k('esc', state.group ? 'ungroup' : 'back'));
   }
   const p = state.prompt;
   if (p?.kind === 'find') {
     return hintLine(k('↓ ⏎', 'to the list'), ...(inAll() ? [] : [k('⌘/', 'all tasks')]), k('⌘⏎', 'new task from what you typed'), k('esc', 'close'));
   }
   if (p?.kind === 'where') return hintLine(k('⏎', 'save'), k('esc', 'skip'), ...(el.input.value.trim() ? [] : [k('↓', 'skip, next task')]));
+  if (p?.kind === 'step') {
+    if (p.giveUp) return hintLine(k('-', 'again cancels the task'), k('esc', 'keep it'));
+    return hintLine(k('⏎', 'save'), ...(el.input.value.trim() ? [] : [k('-', 'give the task up')]), k('esc', 'skip'));
+  }
   if (p?.kind === 'area') return hintLine(k('⏎', 'create'), k('esc', 'cancel'));
   const open = !el.offers.hidden;
   const choose = open ? [k('tab', 'takes it'), k('↑ ↓', 'choose')] : [];
@@ -646,13 +670,15 @@ function renderFull() {
   const c = v.counts;
   const q = state.prompt?.kind !== 'find' ? state.query.trim() : '';
   el.date.innerHTML = esc(onScreen() ? SCREENS[state.screen] : dateTitle(v.today))
+    + (inDone() ? ` <span class="filter">${PERIOD_LABELS[state.period]}</span>` : '')
     + (state.filter ? ` <span class="filter">${esc(filterLabel(state.filter))}</span>` : '')
     + (state.group ? ` <span class="filter">by ${esc(GROUP_LABELS[state.group])}</span>` : '')
     + (q ? ` <span class="filter">“${esc(q)}”</span>` : '');
   if (inAll()) {
     const n = v.sections.reduce((sum, s) => sum + s.tasks.length, 0);
     el.counts.textContent = `${n} ${n === 1 ? 'task' : 'tasks'}`;
-  } else if (inInbox()) el.counts.textContent = c.inbox ? `${c.inbox} to process` : 'all processed';
+  } else if (inDone()) el.counts.textContent = `${v.done?.count ?? 0} done`;
+  else if (inInbox()) el.counts.textContent = c.inbox ? `${c.inbox} to process` : 'all processed';
   else if (inReview()) {
     const n = v.sections.reduce((sum, s) => sum + s.tasks.length, 0);
     el.counts.textContent = `${n} to review · last ${v.review.last ? dateTitle(v.review.last) : 'never'}`;
@@ -678,7 +704,7 @@ function renderFloater() {
   const cls = (t) => [t.pinned && 'pin', t.overdue && 'late'].filter(Boolean).join(' ');
   el.floater.innerHTML = `<div class="f-inner${list.length ? ' with-list' : ''}${a?.where && !met ? ' with-where' : ''}" style="--n: ${list.length}">`
     + `<div class="f-active${met ? ' meeting' : a ? '' : ' empty'}"><span class="dot"></span><span class="txt">${met ? esc(met) : a ? textHtml(a, { brief: true }) : 'Nothing in progress'}</span></div>`
-    + (a?.where && !met ? `<div class="f-where">${esc(a.where)}</div>` : '')
+    + (a?.where && !met ? `<div class="f-where">${esc(whereText(a))}</div>` : '')
     + (list.length ? `<ol class="f-list">${list.map((t) => `<li class="${cls(t)}">${textHtml(t, { brief: true })}</li>`).join('')}</ol>` : '')
     + '</div>';
 }
@@ -718,7 +744,7 @@ let suggestTimer;
 function scheduleSuggest() {
   const at = state.mode === 'full' && state.prefs.suggest && !state.marked ? selected() : null;
   // The first tasks need no labels, and the strip would lie over the next one.
-  const item = /^tour-/.test(at?.blockId ?? '') ? null : at;
+  const item = at?.done || /^tour-/.test(at?.blockId ?? '') ? null : at;
   const key = item ? `${item.id}\n${item.raw}` : null;
   if (state.suggest?.key === key) return;
   clearTimeout(suggestTimer);
@@ -760,11 +786,16 @@ async function takeSuggestion(key) {
 
 // Actions
 
-const DONE_TOAST = { done: 'Done', cancel: 'Cancelled', delete: 'Deleted', keep: 'Waiting on' };
+const DONE_TOAST = { done: 'Done', cancel: 'Cancelled', delete: 'Deleted', keep: 'Waiting on', stay: 'Kept', reopen: 'Open again' };
 
 // Puts the cursor on a row, whichever task is there now, within the section if that still has one.
-function stayAt({ index, section }) {
+function stayAt({ index, section, next }) {
   const list = rows();
+  if (next) {
+    const i = list.findIndex((r) => r.item.path === next.path && r.item.raw === next.raw);
+    if (i >= 0) Object.assign(state, { selIndex: i, selId: list[i].item.id, marked: null });
+    return;
+  }
   state.selIndex = list[index]?.section !== section && list[index - 1]?.section === section ? index - 1 : index;
   state.selId = null;
   state.marked = null;
@@ -773,7 +804,7 @@ function stayAt({ index, section }) {
 async function act(item, action, value, { stay = null, ...extra } = {}) {
   if (!item) return null;
   try {
-    const v = await request('/api/act', { id: item.id, raw: item.raw, action, value, ...extra, view: state.screen, filter: filterParams() });
+    const v = await request('/api/act', { id: item.id, raw: item.raw, action, value, ...extra, ...(action === 'start' && state.prefs.steps ? { steps: true } : {}), view: state.screen, filter: filterParams() });
     if (state.picked?.id === item.id) state.picked = v.touched;
     state.view = v;
     if (stay !== null) stayAt(stay);
@@ -782,6 +813,7 @@ async function act(item, action, value, { stay = null, ...extra } = {}) {
     if (action === 'pin') toast(v.touched?.pinned ? 'Pinned · ⇧O ⇧P move it' : 'Unpinned');
     ticked(v);
     askWhere(v.left);
+    if (v.step) askStep(v.step);
     return v;
   } catch (e) {
     handleError(e);
@@ -810,6 +842,42 @@ async function actOn(items, action, value, { valueFor, stay = null, ...extra } =
     handleError(e);
     return null;
   }
+}
+
+// Where the cursor stays when a task leaves the old ones of the weekly review.
+const inOld = () => rows()[state.selIndex]?.section === 'letgo' && !onQuestion();
+const stayHere = () => ({ stay: inOld() ? { index: rows().findIndex((r) => r.item.id === targets()[0].id), section: 'letgo' } : null });
+const toTier = (tier) => actOn(targets(), 'tier', tier, stayHere());
+const keepOld = () => actOn(targets(), 'stay', undefined, stayHere());
+
+// x: done, or open again. A finished task that still shows would keep the cursor, so that goes on to the next open one.
+function doneOrOpen() {
+  const items = targets();
+  if (allDone()) return actOn(items, 'reopen');
+  const list = rows();
+  const last = list.findLastIndex((r) => items.some((t) => t.id === r.item.id));
+  const open = (r) => !r.item.done && !items.some((t) => t.id === r.item.id);
+  const next = showsDone() ? (list.slice(last + 1).find(open) ?? list.slice(0, Math.max(last, 0)).findLast(open))?.item : null;
+  return actOn(items, 'done', undefined, next ? { stay: { next } } : {});
+}
+
+function toggleDone() {
+  state.doneToday = showsDone() ? null : ymd(new Date());
+  if (state.doneToday) localStorage.setItem('tro.doneToday', state.doneToday);
+  else localStorage.removeItem('tro.doneToday');
+  toast(state.doneToday ? 'Shows what you finished today · ⇧X hides it' : 'Only open tasks');
+  return load();
+}
+async function openDone(period = state.period) {
+  state.period = period;
+  if (state.group === 'due') state.group = null;
+  if (!inDone()) {
+    await setScreen('done');
+    return;
+  }
+  state.selId = null;
+  state.selIndex = 0;
+  await load();
 }
 
 // w, t and p: on for all the tasks unless all have it already, then off for all.
@@ -887,6 +955,10 @@ function copy(text, message) {
 // settings have the keyboard. True when it copied.
 function copyText() {
   if (state.mode !== 'full' || state.prompt || state.settings || state.commands || !selected()) return false;
+  if (inDone() && !state.marked) {
+    copy(doneText(state.view.sections), 'Copied the list');
+    return true;
+  }
   const items = targets();
   copy(items.map((t) => t.text).join('\n'), items.length > 1 ? `Copied ${items.length} texts` : 'Copied the text');
   return true;
@@ -961,12 +1033,36 @@ function closePrompt() {
 
 // After a pause or a switch: where you stopped on the task you left. The switch has happened; esc,
 // an empty line, or nothing typed for a while leaves it at that.
-const whereClock = createIdle({ after: 15_000, done: () => { if (state.prompt?.kind === 'where') closePrompt(); } });
+const asksOne = () => ['where', 'step'].includes(state.prompt?.kind);
+const whereClock = createIdle({ after: 15_000, done: () => { if (asksOne()) closePrompt(); } });
 function askWhere(left) {
   if (!left || !state.prefs.where || state.mode !== 'full') return;
   openPrompt('where', { label: `Where was I · ${left.text}`, value: left.where ?? '', placeholder: 'where you stopped, in one line', item: left });
   el.input.select();
   whereClock.start(el.input.value);
+}
+
+// Put off for the third time: what is the first small step? It closes by itself too. asked: it was, not opened with its command.
+function askStep(item, { asked: by = true } = {}) {
+  const value = item.step ? item.where : '';
+  openPrompt('step', { label: `First small step · ${item.text}`, value, placeholder: value ? 'nothing here: the step is done' : 'what would take you two minutes?', item });
+  if (by) whereClock.start(value);
+}
+// - in the empty field offers to give the task up, - again does it.
+function giveUp(p) {
+  if (p.giveUp) {
+    closePrompt();
+    return act(p.item, 'cancel');
+  }
+  p.giveUp = true;
+  el.label.textContent = `Give it up? · ${p.item.text}`;
+  whereClock.typed('');
+  render();
+  return null;
+}
+function keepGoing(p) {
+  p.giveUp = false;
+  el.label.textContent = `First small step · ${p.item.text}`;
 }
 
 // The areas, projects and tags the open tasks use: the only ones the pickers offer.
@@ -1180,8 +1276,11 @@ async function submitPrompt(p, value, withMeta, withNew = false) {
     return;
   }
   // The line stays in the field until it is written.
-  if (p.kind === 'where') {
-    if (!value.trim() || await act(p.item, 'where', value)) closePrompt();
+  if (p.kind === 'where' || p.kind === 'step') {
+    // A step that was there and is no more: it is done.
+    const over = !value.trim() && p.item.step && p.given;
+    if ((!value.trim() && !over) || await act(p.item, over ? 'step' : p.kind, value)) closePrompt();
+    if (over) toast('The step is done · ⌘Z undoes');
     return;
   }
   if (p.kind === 'area') {
@@ -1335,11 +1434,12 @@ async function dateAct(items, field, date) {
 }
 
 el.prompt.addEventListener('submit', (e) => e.preventDefault());
-el.input.addEventListener('compositionstart', () => state.prompt?.kind === 'where' && whereClock.composing(true, el.input.value));
-el.input.addEventListener('compositionend', () => state.prompt?.kind === 'where' && whereClock.composing(false, el.input.value));
+el.input.addEventListener('compositionstart', () => asksOne() && whereClock.composing(true, el.input.value));
+el.input.addEventListener('compositionend', () => asksOne() && whereClock.composing(false, el.input.value));
 document.addEventListener('visibilitychange', () => whereClock.look());
 el.input.addEventListener('input', () => {
-  if (state.prompt?.kind === 'where') whereClock.typed(el.input.value);
+  if (asksOne()) whereClock.typed(el.input.value);
+  if (state.prompt?.giveUp) keepGoing(state.prompt);
   if (state.prompt?.kind === 'find') {
     state.query = el.input.value;
     scheduleLoad();
@@ -1380,6 +1480,11 @@ el.input.addEventListener('keydown', async (e) => {
   if (e.isComposing) return;
   const o = offers(p);
   const free = QUICK.includes(p.kind) || p.kind === 'line';
+  if (p.kind === 'step' && e.key === '-' && !el.input.value && !e.metaKey && !e.ctrlKey && !e.altKey) {
+    e.preventDefault();
+    if (!e.repeat) await giveUp(p);
+    return;
+  }
   if (e.key === 'Escape') {
     e.preventDefault();
     // In running text it closes only the list.
@@ -1433,7 +1538,7 @@ el.input.addEventListener('keydown', async (e) => {
     return;
   }
   // Nothing to say about it: on to the next task. A line that is there stays.
-  if (p.kind === 'where' && e.key === 'ArrowDown' && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
+  if (asksOne() && e.key === 'ArrowDown' && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
     e.preventDefault();
     if (el.input.value.trim()) return;
     closePrompt();
@@ -1478,6 +1583,7 @@ async function resolveChord(key) {
   }
   if (kind === 'review') {
     if (REVIEW_KEYS[key]) await openReview(REVIEW_KEYS[key]);
+    else if (key === 'x') await openDone();
     else render();
     return;
   }
@@ -1492,7 +1598,7 @@ async function resolveChord(key) {
   }
   if (kind === 'group') {
     const by = GROUP_KEYS[key];
-    if (key === 'Escape' && state.group) await setGroup(null);
+    if ((key === 'Escape' && state.group) || (inDone() && by === 'due')) await setGroup(null);
     else if (by) await setGroup(by === state.group ? null : by);
     else render();
     return;
@@ -2155,7 +2261,7 @@ function toggleFloaterTop3() {
 
 // What each command does (web/commands.js has their keys and names), with the key that was pressed.
 const RUN = {
-  down: (e) => (e.shiftKey || e.key === 'J' ? extend(1) : move(1)),
+  down: (e) => (e.key === 'j' && inOld() ? keepOld() : e.shiftKey || e.key === 'J' ? extend(1) : move(1)),
   up: (e) => (e.shiftKey || e.key === 'K' ? extend(-1) : move(-1)),
   first: (e) => (e.shiftKey ? extend(-Infinity) : move(-Infinity)),
   last: (e) => (e.shiftKey ? extend(Infinity) : move(Infinity)),
@@ -2173,13 +2279,17 @@ const RUN = {
   pin: () => toggleAll('pin', (t) => t.pinned),
   pinUp: () => movePin(selected(), 'pinUp'),
   pinDown: () => movePin(selected(), 'pinDown'),
-  done: () => actOn(targets(), 'done'),
+  done: doneOrOpen,
   cancel: () => actOn(targets(), 'cancel'),
   delete: deleteTasks,
   top3: () => toggleAll('top3', (t) => t.top3),
-  now: () => actOn(targets(), 'tier', 'now'),
-  next: () => actOn(targets(), 'tier', 'next'),
-  later: () => actOn(targets(), 'tier', 'later'),
+  now: () => toTier('now'),
+  next: () => toTier('next'),
+  later: () => toTier('later'),
+  stay: keepOld,
+  firstStep: () => selected() && askStep(selected(), { asked: false }),
+  showDone: toggleDone,
+  gotDone: () => openDone(),
   suggestion: (e) => takeSuggestion(e.key),
   due: () => chord('due'),
   start: () => chord('start'),
@@ -2316,6 +2426,7 @@ document.addEventListener('keydown', async (e) => {
   if (e.metaKey || e.ctrlKey || e.altKey) {
     if (!id || (['copy', 'copyLink'].includes(id) && !selected())) return;
     e.preventDefault();
+    if (onlyLooks(id)) return;
     if (id === 'note' && state.marked) toast('That is for one task · esc selects just one');
     else await RUN[id](e);
     return;
@@ -2330,8 +2441,14 @@ document.addEventListener('keydown', async (e) => {
     await resolveChord(digit || e.key);
     return;
   }
+  if (inDone() && PERIOD_KEYS[e.key]) {
+    e.preventDefault();
+    await openDone(PERIOD_KEYS[e.key]);
+    return;
+  }
   if (!id) return;
   e.preventDefault();
+  if (onlyLooks(id)) return;
   state.reveal = 'near';
   // Keys for one task say so while several are selected.
   if (command(id).one && state.marked) toast('That is for one task · esc selects just one');
@@ -2351,7 +2468,7 @@ function commandContext() {
     link: linkOf(selected()), links: selected() ? stopsOf(selected()).length : 0, at: linkAt(), undo: state.view.undo, github: state.view.github, slack: state.slack, obsidian: state.obsidian, native: Boolean(native),
     floaterTop3: state.floaterTop3, today: state.view.today, areas: areaKeys(), suggestions: state.marked ? [] : suggested, hotkeys: state.hotkeys, reviewsDue: state.view.reviewsDue ?? [], tour: state.view.tour,
     back: linkAt() ? 'back to the task' : onQuestion() ? 'put away' : state.query.trim() ? 'clear search' : state.filter ? 'clear filter' : state.group ? 'ungroup' : onScreen() ? 'home' : !state.picked && meetingOf(selected()) ? 'put away' : null,
-    meeting: (meetingOf(selected()) ?? meetingsHere()[0])?.id ?? null, question: asked(),
+    old: inOld(), doneToday: showsDone(), meeting: (meetingOf(selected()) ?? meetingsHere()[0])?.id ?? null, question: asked(),
   };
 }
 
@@ -2557,7 +2674,7 @@ el.list.addEventListener('dblclick', async (e) => {
   const r = e.target.closest('[data-i]');
   if (!r || e.target.closest('a.gh, a.mail, a.slack')) return;
   const item = rows()[Number(r.dataset.i)]?.item;
-  if (item && !item.active) await act(item, 'activate');
+  if (item && !item.active && !item.done) await act(item, 'activate');
 });
 
 el.counts.addEventListener('click', () => setScreen(inInbox() ? 'focus' : 'inbox'));

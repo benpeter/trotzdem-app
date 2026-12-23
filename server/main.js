@@ -20,6 +20,7 @@ import { createGithub, GITHUB, openState } from './github.js';
 import { keychainBridge } from './keychain.js';
 import { loadChat, loadTransformers } from './local-model.js';
 import { calendarBridge, createCalendar } from './calendar.js';
+import { openMemory } from './memory.js';
 import { createMeetings } from './meetings.js';
 import { createHarvester, remindersBridge } from './reminders.js';
 import { openSettings } from './settings.js';
@@ -116,6 +117,7 @@ meetings?.start();
 const titler = store ? null : createTitler({ load: (spec) => loadChat(spec, where) });
 const api = createApi({
   vault, vaultName, inbox: values.inbox, suggester, settings, reminders, remindersBridge: bridge, titler, github, meetings,
+  memory: await openMemory(join(dirname(settingsFile), 'memory.json'), () => ymd(new Date())),
   slack: !store,
   slackWorkspaces: store ? null : slackWorkspaces,
   ...(values.models ? { builtin: ['e5-small'] } : {}),

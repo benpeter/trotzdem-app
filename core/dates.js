@@ -20,6 +20,9 @@ export const addDays = (s, n) => {
 
 export const dayDiff = (a, b) => Math.round((toDate(a) - toDate(b)) / 864e5);
 
+// The Monday of its week.
+export const weekStart = (s) => addDays(s, -((toDate(s).getDay() + 6) % 7));
+
 // How close a due date is, for shading it: overdue, today, soon (1-2 days), week (3-7), later.
 export function dueProximity(due, today) {
   if (!due) return null;

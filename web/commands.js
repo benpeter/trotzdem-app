@@ -4,9 +4,11 @@
 //   links: how many the selected task has, at: the one highlighted ({ name }),
 //   slack, obsidian, native, github, floaterTop3, today, areas: [[key, name]], suggestions: [{ key, label }], hotkeys, reviewsDue,
 //   tour: the first tasks of a new folder ('offer', or { left, lines }), meeting: the id of the one whose task is selected, or that shows,
-//   question: whom it asks about ({ name or meeting, tag }), back: what esc does }.
+//   question: whom it asks about ({ name or meeting, tag }), back: what esc does, old: on an old task the weekly review asks
+//   about, doneToday: what is finished shows too }.
 import { dayDiff, dayKeyLabels, resolveDate } from '../core/dates.js';
 import { hotkeyLabel } from '../core/hotkeys.js';
+import { ON_DONE, PERIOD_KEYS, PERIOD_LABELS } from './done.js';
 
 export const GROUPS = { recent: 'Last used', task: 'Task', find: 'Find and sort', views: 'Views', app: 'Trotzdem', window: 'Window' };
 export const REVIEW_KEYS = { d: 'daily', w: 'weekly', m: 'monthly' };
@@ -22,6 +24,8 @@ const WEEKDAYS = { mon: 'Monday', tue: 'Tuesday', wed: 'Wednesday', thu: 'Thursd
 const some = (c) => c.items.length > 0;
 const one = (c) => c.items.length === 1;
 const all = (c, has) => some(c) && c.items.every(has);
+// Finished ones: they can be opened again and looked at.
+const over = (c) => all(c, (t) => t.done);
 const isBack = (t) => Boolean(t?.news || t?.ask);
 const inReview = (c) => Object.values(REVIEW_KEYS).includes(c.screen);
 
@@ -31,7 +35,9 @@ const inReview = (c) => Object.values(REVIEW_KEYS).includes(c.screen);
 export const COMMANDS = [
   { id: 'activate', group: 'task', keys: ['Enter'], key: (c) => (c.at ? null : '⏎'), name: 'Work on this', hint: (c) => (!c.marked && c.item?.active ? 'pause' : 'work on'), words: 'start active begin', one: true, when: (c) => one(c) && !c.item.active },
   { id: 'pause', group: 'task', keys: ['.'], key: (c) => (one(c) && c.item.active && !c.at ? '⏎ .' : '.'), also: ['⏎', '.'], name: 'Pause', hint: 'pause', words: 'stop break', when: (c) => Boolean(c.active) },
-  { id: 'done', group: 'task', keys: ['x'], key: 'x', name: 'Done', hint: 'done', words: 'finish complete tick', when: some },
+  { id: 'done', group: 'task', keys: ['x'], key: 'x', name: (c) => (over(c) ? 'Open again' : 'Done'), hint: (c) => (over(c) ? 'open again' : 'done'), words: 'finish complete tick reopen', when: some },
+  { id: 'stay', group: 'task', key: 'j', name: 'Keep it', hint: 'keep', words: 'old review stay', when: (c) => Boolean(c.old) },
+  { id: 'firstStep', group: 'task', name: 'First small step…', words: 'start begin stuck snooze', one: true, when: one },
   { id: 'cancel', group: 'task', keys: ['-'], key: '-', name: 'Cancel the task', hint: 'cancel', words: 'delete drop remove', when: some },
   { id: 'delete', group: 'task', keys: ['Backspace'], key: '⌫', name: (c) => (c.marked ? 'Delete the tasks…' : 'Delete the task…'), hint: 'delete', words: 'remove trash erase', when: some },
   { id: 'top3', group: 'task', keys: ['t'], key: 't', name: (c) => (all(c, (t) => t.top3) ? 'Take out of the top 3' : 'Put in the top 3'), hint: 'top 3', words: 'important star', when: some },
@@ -80,6 +86,8 @@ export const COMMANDS = [
   { id: 'inbox', group: 'views', keys: ['i'], key: 'i', name: 'Inbox', hint: (c) => (c.screen === 'inbox' ? 'home' : 'inbox'), words: 'process triage', when: (c) => c.screen !== 'inbox' },
   { id: 'all', group: 'views', keys: ['⌘/'], key: '⌘/', name: 'All tasks', hint: 'all tasks', words: 'everything', when: (c) => c.screen !== 'all' },
   { id: 'review', group: 'views', keys: ['r'], key: 'r', name: 'Review…', hint: (c) => (c.reviewsDue.length ? '<span class="due">review</span>' : 'review'), words: 'daily weekly monthly', when: () => true },
+  { id: 'gotDone', group: 'views', key: 'r x', name: 'What did I get done?', words: 'finished report log history week completed', when: (c) => c.screen !== 'done' },
+  { id: 'showDone', group: 'views', keys: ['X'], key: '⇧X', name: (c) => (c.doneToday ? 'Hide what is done today' : 'Show what is done today'), words: 'finished completed', when: (c) => c.screen !== 'done' },
   { id: 'finish', group: 'views', keys: ['⌘Enter'], key: '⌘⏎', name: 'Finish the review', hint: 'review done', words: 'done', when: inReview },
   { id: 'floaterTop3', group: 'views', keys: ['F'], key: '⇧F', name: (c) => (c.floaterTop3 ? 'Show only the active task in the floater' : 'Show pins and top 3 in the floater'), words: 'small window', when: () => true },
 
@@ -124,7 +132,7 @@ export const hintOf = (id, c) => text(BY_ID.get(id).hint, c);
 
 // The commands that make sense now: { id, group, name, key, words }.
 export function commandsFor(c) {
-  return COMMANDS.filter((x) => x.menu !== false && (x.native ? c.native : x.when(c)) && !(x.one && c.marked)).map((x) => ({
+  return COMMANDS.filter((x) => x.menu !== false && (x.native ? c.native : x.when(c)) && !(x.one && c.marked) && !(over(c) && x.group === 'task' && !ON_DONE.includes(x.id))).map((x) => ({
     id: x.id, group: x.group, name: text(x.name, c), key: x.hotkey ? c.hotkeys?.[x.hotkey] && hotkeyLabel(c.hotkeys[x.hotkey].spec) : text(x.key, c) ?? null, words: x.words ?? '',
     // Each of several keys finds it too.
     ...(x.also && text(x.key, c) === x.also.join(' ') ? { also: x.also } : {}),
@@ -136,7 +144,7 @@ export function commandsFor(c) {
 export function choicesFor(c) {
   const out = [];
   const add = (of, press, name, words = '') => out.push({ id: `${of}:${press}`, of, press, group: BY_ID.get(of).group, name, key: `${BY_ID.get(of).key} ${press === 'Backspace' ? '⌫' : press === 'Escape' ? 'esc' : press}`, words });
-  if (some(c)) {
+  if (some(c) && !over(c)) {
     const days = dayKeyLabels(c.today).map((label, i) => [String(i + 1), i ? WEEKDAYS[label] : 'tomorrow']);
     for (const [of, name, words] of [['due', 'Due', ''], ['start', 'Snooze until', 'defer postpone']]) {
       for (const [press, day] of [['t', 'today'], ...days, ['w', 'next week'], ['m', 'next month']]) add(of, press, `${name} ${day}`, words);
@@ -249,6 +257,7 @@ export const HELP = [
   { group: 'task', id: 'pinUp', text: 'move a pin up' },
   { group: 'task', id: 'pinDown', text: 'move a pin down' },
   { group: 'task', id: 'done', text: 'done' },
+  { group: 'task', id: 'firstStep', keys: '⌘K', text: 'the first small step of a task, one line under it. Trotzdem asks for it once, when you snooze a task for the third time: ⏎ saves, esc skips, - in the empty line offers to cancel the task and - again does. It shows with the task until another one or where you stopped takes its place; emptied, it is done' },
   { group: 'task', id: 'cancel', keys: '−', text: 'cancel: the line stays in the note, marked as cancelled' },
   { group: 'task', id: 'delete', text: 'delete: the line goes from the note. It asks first, ⌫ again does it' },
   { group: 'task', id: 'top3', text: 'top 3 on/off (⌘, can show them in Reminders, on iPhone and Watch too)' },
@@ -281,7 +290,10 @@ export const HELP = [
   { group: 'find', id: 'group', text: 'group any view: d due date, a area, + project, # tag, @ person (the same key or g esc ungroups)' },
   { group: 'views', id: 'inbox', text: 'inbox: process tasks without a tier' },
   { group: 'views', id: 'review', text: 'review: d daily, w weekly, m monthly' },
+  { group: 'views', id: 'stay', text: 'in the weekly review, on one of the old tasks on top: keep it. 1 2 3 and a date keep it too, - lets it go' },
   { group: 'views', id: 'finish', text: 'in a review: it is done' },
+  { group: 'views', id: 'gotDone', text: 'what did I get done: 1 today, 2 this week, 3 last week, 4 the last 30 days. g groups it by project or person, / and ⌘F narrow it, ⌘C copies it' },
+  { group: 'views', id: 'showDone', text: 'show what you finished today, struck through in its place; x on one opens it again' },
   { group: 'views', id: 'all', text: 'all tasks, with the search field and the words you typed' },
   { group: 'views', keys: 'Now: Weekly', text: 'a meeting, with the tasks for the people in it, from some minutes before it starts (⌘, turns this on). esc on one of them, or on its question, puts it away' },
   { group: 'views', id: 'personYes', text: 'when a meeting asks who someone is: yes, that tag' },
@@ -340,8 +352,13 @@ export function hintBar(c) {
   const h = (id) => ({ key: text(BY_ID.get(id).key, c), label: hintOf(id, c) });
   const last = [...(c.back ? [{ key: 'esc', label: c.back }] : []), h('commands'), h('keys')];
   if (c.tour === 'offer' && c.screen === 'focus') return [{ key: '⏎', label: 'show me how it works' }, { key: 'esc', label: 'start empty' }, h('new'), h('commands'), h('keys')];
-  if (c.marked) return [...['done', 'due', 'start', 'wait', 'area'].map(h), { key: 'esc', label: 'just one' }, h('commands'), h('keys')];
+  if (c.marked && !over(c)) return [...['done', 'due', 'start', 'wait', 'area'].map(h), { key: 'esc', label: 'just one' }, h('commands'), h('keys')];
   const t = c.item;
+  if (c.screen === 'done') {
+    return [...Object.entries(PERIOD_KEYS).map(([key, period]) => ({ key, label: PERIOD_LABELS[period] })), h('group'), ...(t ? [{ key: '⌘C', label: 'copy the list' }, h('done')] : []), ...last];
+  }
+  if (t?.done) return [h('done'), h('new'), { key: '⇧X', label: 'hide what is done' }, ...last];
+  if (c.old) return [h('stay'), { key: '1 2 3', label: 'now, next, later' }, { key: '-', label: 'let go' }, h('done'), h('finish'), ...last];
   if (c.question && !c.at) {
     return [{ key: 'y', label: 'yes' }, { key: '⇧Y', label: 'another tag' }, { key: '⇧N', label: c.question.meeting ? 'no' : 'nobody' }, ...(t ? [h('activate'), h('done')] : []), ...last];
   }

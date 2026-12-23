@@ -55,7 +55,7 @@ export function parseFile(path, text, folders = {}) {
     above = above.filter((x) => x.width < width);
     const parent = above.at(-1)?.task;
     const where = parent && !parent.where && parseWhere(line);
-    if (where) parent.where = { line: i, raw: line, text: where.text };
+    if (where) parent.where = { line: i, raw: line, text: where.text, ...(where.step ? { step: true } : {}) };
     above.push({ width, task: t || null });
   }
   // The lines under a task, without where you stopped.

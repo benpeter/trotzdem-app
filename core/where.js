@@ -1,6 +1,7 @@
 // Where you stopped on a task, as one bullet under its line: "- ⏸️ page 4, the table". Without a
-// checkbox it is no task, and any Markdown app shows it as a note on the task.
-const WHERE_RE = /^([\s>]*)[-*+] +⏸\uFE0F?(?: +(.*?))?\s*$/u;
+// checkbox it is no task, and any Markdown app shows it as a note on the task. The first small step of a task that was put
+// off again and again stands in the same place: "- 👣 find the key".
+const WHERE_RE = /^([\s>]*)[-*+] +(⏸\uFE0F?|👣)(?: +(.*?))?\s*$/u;
 const ITEM_RE = /^([\s>]*)([-*+]|[0-9]+[.)])(?: |$)/;
 
 // { indent, marker } of a list item, else null.
@@ -14,7 +15,7 @@ export const columns = (indent) => [...indent].reduce((n, c) => (c === '\t' ? n 
 
 export function parseWhere(line) {
   const m = line.match(WHERE_RE);
-  return m && { indent: m[1], text: m[2] ?? '' };
+  return m && { indent: m[1], text: m[3] ?? '', step: m[2] === '👣' };
 }
 
 const inside = (outer, inner) => (inner?.indent.startsWith(outer.indent) && columns(inner.indent) > columns(outer.indent)
@@ -29,12 +30,12 @@ function step(lines, i) {
 }
 
 // The bullet for the task on line i of a note.
-export function whereLine(lines, i, text) {
+export function whereLine(lines, i, text, { step: first = false } = {}) {
   const { indent, marker } = listItem(lines[i]);
   const by = step(lines, i);
   // Less than the width of the task's own bullet would not be under it.
   const enough = by.includes('\t') ? by : by.padEnd(marker.length + 1);
-  return `${indent}${enough}${marker.length > 1 ? '-' : marker} ⏸️ ${text}`;
+  return `${indent}${enough}${marker.length > 1 ? '-' : marker} ${first ? '👣' : '⏸️'} ${text}`;
 }
 
 const INDENT_RE = /^[\s>]*/;

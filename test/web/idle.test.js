@@ -93,10 +93,11 @@ test('closed another way, nothing comes later; a timer the window held back is m
   assert.equal(closed.length, 1);
 });
 
-test('only the question where you stopped has the clock, and the Mac app says whether VoiceOver is on', async () => {
+test('only the questions where you stopped and for the first step have the clock, and the Mac app says whether VoiceOver is on', async () => {
   const [app, main] = await Promise.all(['web/app.js', 'mac/main.swift'].map((f) => readFile(new URL(`../../${f}`, import.meta.url), 'utf8')));
-  assert.equal(app.match(/whereClock\.start\(/g)?.length, 1);
+  assert.equal(app.match(/whereClock\.start\(/g)?.length, 2);
   assert.match(app, /function askWhere[\s\S]{0,400}whereClock\.start\(/);
+  assert.match(app, /function askStep[\s\S]{0,400}whereClock\.start\(/);
   assert.match(app, /function closePrompt\(\) \{\n  whereClock\.stop\(\)/);
   assert.match(main, /tro\.voiceOver\(/);
 });
