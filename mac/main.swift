@@ -378,6 +378,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScr
     #if !STORE
     // The Slack link whose workspace is being learned (learnSlackWorkspace); a newer one ends the watch.
     var slackWatch = 0
+    var huddle: HuddleWatch?
     #endif
     var pageReady = false
     var vault: URL?
@@ -1073,6 +1074,28 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScr
     }
 
     #if !STORE
+    // Listens for huddles while the settings say so (huddle.swift), and tells the settings page what macOS allows. Only
+    // turning it on asks for the permission.
+    func huddles(on: Bool?, ask: Bool) {
+        guard SlackMicrophone.available else { return }
+        if let on {
+            if !on { huddle?.stop() }
+            huddle = !on ? nil : huddle ?? HuddleWatch { [weak self] people in
+                DispatchQueue.main.async { self?.tellHuddle(people) }
+            }
+            return
+        }
+        let allowed = ask ? AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary) : AXIsProcessTrusted()
+        js("tro.huddles({allowed: \(allowed)})")
+    }
+
+    // Every few seconds, so not in the log.
+    func tellHuddle(_ people: [Huddle.Person]?) {
+        guard let base = gateway.base, let cookie = gateway.cookie else { return }
+        let list: Any = people.map { $0.map { ["name": $0.name, "slack": $0.id] } } ?? NSNull()
+        URLSession.shared.dataTask(with: TaskGateway.http(base, cookie: "\(cookie.name)=\(cookie.value)", "api/meetings/huddle", ["people": list])).resume()
+    }
+
     // The message comes from Slack's accessibility tree (mac/slack.swift); the gateway titles it.
     func captureSlack() {
         guard let slack = NSWorkspace.shared.frontmostApplication else { return }
@@ -1266,6 +1289,9 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScr
         case "meeting":
             if !privacy { notify(body["title"] as? String ?? "", body["text"] as? String ?? "", meeting: true) }
         case "status": setStatus(body["text"] as? String ?? "")
+        #if !STORE
+        case "huddles": huddles(on: body["on"] as? Bool, ask: body["ask"] as? Bool ?? false)
+        #endif
         case "hotkeys": sendHotKeys()
         case "vault":
             if let name = vault?.lastPathComponent, let json = quoted(name) { js("tro.vault(\(json))") }

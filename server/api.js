@@ -101,7 +101,7 @@ export function createApi({
   const view = (name, filter = {}) => {
     need(!filter.group || GROUPS.includes(filter.group), `group by one of: ${GROUPS.join(', ')}`);
     const met = meetingsNow();
-    const v = { undo: undoStack.length > 0, tour: tour(), meetings: met.map(({ groups, size, people, ...m }) => ({ ...m, names: groups.map((g) => g.name) })), github: github?.on() ?? false, ...groupView(views[viewName(name)](vault.tasks(), today(), { pins: pins(), filter, github, repos: vault.repos(), asks: asks(), meetings: met }), filter.group, today()) };
+    const v = { undo: undoStack.length > 0, tour: tour(), huddles: Boolean(meetings && settings.get().meetings.enabled && settings.get().meetings.slack), meetings: met.map(({ groups, size, people, ...m }) => ({ ...m, names: groups.map((g) => g.name) })), github: github?.on() ?? false, ...groupView(views[viewName(name)](vault.tasks(), today(), { pins: pins(), filter, github, repos: vault.repos(), asks: asks(), meetings: met }), filter.group, today()) };
     // The app's own inbox note goes by what it is, whatever its file is called.
     const own = v.sections.find((s) => s.id === inbox);
     if (own) own.title = 'New';
@@ -723,8 +723,9 @@ export function createApi({
       need(meetings, 'meetings are not set up');
       const { step, id, question: q, tag = null } = body ?? {};
       need(['notified', 'away', 'answer'].includes(step), 'step must be notified, away or answer');
-      if (step === 'notified') meetings.notified(id);
-      else if (step === 'away') remember([{ undo: meetings.putAway(id), path: '', before: [], after: [] }]);
+      const ids = [id, meetingsNow().find((m) => m.id === id)?.with].filter(Boolean);
+      if (step === 'notified') meetings.notified(ids);
+      else if (step === 'away') remember([{ undo: meetings.putAway(ids), path: '', before: [], after: [] }]);
       else {
         need(tag === null || (typeof tag === 'string' && TAG_RE.test(`#agenda/${tag}`)), 'a tag is one word, no spaces');
         const asked = meetingsNow().find((m) => m.id === id)?.questions.find((x) => ['name', 'address', 'slack', 'meeting', 'tag'].every((k) => x[k] === q?.[k]));
@@ -732,9 +733,17 @@ export function createApi({
         const change = addToPeople(vault.text(peopleFile) ?? '', tag, asked);
         remember([change.append ? await vault.append(peopleFile, change.append) : await vault.replace(peopleFile, change.line, change.before, change.after)]);
         // Whoever answers is looking at it.
-        meetings.notified(id);
+        meetings.notified(ids);
       }
       return view(body.view, filterOf(body.filter));
+    },
+    // From the Mac app during a huddle in Slack: people are the others in it, [{ name, slack }], null once it is over.
+    'POST /api/meetings/huddle': async ({ body }) => {
+      need(meetings, 'meetings are not set up');
+      const { people } = body ?? {};
+      need(people === null || (Array.isArray(people) && people.every((p) => typeof p?.name === 'string' && /^[UW][A-Z0-9]+$/.test(p.slack))), 'people must list { name, slack }, or be null');
+      meetings.huddle(people);
+      return { ok: true };
     },
     'POST /api/undo': async ({ body }) => {
       viewName(body?.view);

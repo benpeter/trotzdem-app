@@ -1,20 +1,27 @@
-// The meetings one is in now or in a moment (core/meetings.js), from the calendar; when they come and go, which were put
-// away, and which were notified about. It keeps that in memory only.
+// The meetings one is in now or in a moment (core/meetings.js), from the calendar and from huddles in Slack; when they
+// come and go, which were put away, and which were notified about. It keeps that in memory only.
 import { inWindow, meetingViews, nextChange } from '../core/meetings.js';
 
 const ROUND = 30e3;
 // With no lead time the notification comes at the start; later than this it is too late for one.
 const JUST = 60e3;
+// The Mac app says every few seconds who is in the huddle; without a word for this long, it is over.
+const QUIET = 60e3;
 
-// settings: () => { enabled, before: minutes, notify, skip }; onChange: what the views show is another now.
+// settings: () => { enabled, before: minutes, notify, skip, slack }; onChange: what the views show is another now.
 export function createMeetings({ calendar, settings, now = Date.now, onChange }) {
   const away = new Set();
   const notified = new Set();
   let shown = '';
   let timer = null;
   let stopWatch = null;
+  let huddle = null;
 
-  const all = () => (settings().enabled ? calendar.meetings() : []);
+  const all = () => {
+    if (!settings().enabled) return [];
+    if (huddle && (!settings().slack || now() - huddle.heard > QUIET)) huddle = null;
+    return [...calendar.meetings(), ...(huddle ? [huddle.meeting] : [])];
+  };
   const current = () => inWindow(all(), { now: now(), before: settings().before }).filter((m) => !away.has(m.id));
   function settle() {
     const is = JSON.stringify(current());
@@ -48,6 +55,22 @@ export function createMeetings({ calendar, settings, now = Date.now, onChange })
   const self = {
     tick,
     changed,
+    // Who is in a huddle in Slack, as the Mac app reads it (mac/huddle.swift); null: it is over. Those who left stay: of
+    // a large one Slack shows only some.
+    huddle(people) {
+      if (!people || !settings().enabled || !settings().slack) huddle = null;
+      else {
+        huddle ??= { meeting: { source: 'slack', id: `slack:${now()}`, title: '', start: now(), end: null, size: 1, people: [] } };
+        huddle.heard = now();
+        for (const p of people) {
+          const was = huddle.meeting.people.find((x) => x.slack === p.slack);
+          if (!was) huddle.meeting.people.push({ name: p.name, slack: p.slack });
+          else was.name ||= p.name;
+        }
+        huddle.meeting.size = huddle.meeting.people.length + 1;
+      }
+      settle();
+    },
     info: () => calendar.info(),
     start() {
       const next = () => {
@@ -66,14 +89,15 @@ export function createMeetings({ calendar, settings, now = Date.now, onChange })
     // What they have for one, and whether the notification for it is due.
     views({ tasks, people, today }) {
       const { notify } = settings();
-      const soon = (m) => m.phase === 'soon' || now() - m.start < JUST && !settings().before;
+      const soon = (m) => m.phase === 'soon' || (now() - m.start < JUST && (m.source !== 'calendar' || !settings().before));
       return meetingViews(current(), { tasks, people, today }).map((m) => ({ ...m, notify: Boolean(notify && m.count && soon(m) && !notified.has(m.id)) }));
     },
-    notified: (id) => { notified.add(id); },
-    putAway(id) {
-      away.add(id);
+    // ids: a meeting's, and that of the huddle it is held in.
+    notified: (ids) => ids.forEach((id) => notified.add(id)),
+    putAway(ids) {
+      ids.forEach((id) => away.add(id));
       shown = JSON.stringify(current());
-      return () => { away.delete(id); };
+      return () => ids.forEach((id) => away.delete(id));
     },
   };
   return self;

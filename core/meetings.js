@@ -68,9 +68,28 @@ const agenda = (t) => t.tags.filter((x) => x.startsWith('#agenda/')).map((x) => 
 const known = (entry, p) => (p.address && entry.addresses.includes(p.address)) || (p.slack && entry.slack.includes(p.slack));
 const named = (entry, title) => entry.meetings.some((x) => bare(x) === bare(title));
 
+// A huddle of people the calendar has a meeting with at the time is that meeting: { …meeting, with: the huddle's id }.
+function joined(meetings, people) {
+  const huddles = meetings.filter((m) => m.source !== 'calendar' && m.people.length);
+  const taken = new Set();
+  const same = (a, b) => {
+    const [x, y] = [a, b].map((p) => people.find((e) => known(e, p)));
+    return x && y ? x === y : Boolean(a.name) && plain(a.name) === plain(b.name);
+  };
+  const within = (a, b) => a.people.length > 0 && a.people.every((p) => b.people.some((q) => same(p, q)));
+  const out = meetings.map((m) => {
+    const h = m.source === 'calendar' && huddles.find((x) => !taken.has(x) && (within(x, m) || within(m, x)));
+    if (!h) return m;
+    taken.add(h);
+    return { ...m, phase: 'now', with: h.id, people: [...m.people, ...h.people.filter((p) => !m.people.some((q) => same(p, q)))] };
+  });
+  return out.filter((m) => !taken.has(m));
+}
+
 // What each meeting has: { …meeting, groups: [{ tag, name, tasks }], count, questions: [{ name, address?, slack?, tag } or
 // { meeting, tag }] }; those without anything are left out. meetings: from inWindow; people: the note (core/people.js).
-export function meetingViews(meetings, { tasks, people, today }) {
+export function meetingViews(current, { tasks, people, today }) {
+  const meetings = joined(current, people);
   const open = tasks.filter((t) => !t.tags.includes('#doing') && (!t.start || t.start <= today || t.tags.includes('#wf')));
   const tags = [...new Set(open.flatMap(agenda))];
   const entryOf = (p) => people.find((e) => known(e, p));
@@ -80,8 +99,11 @@ export function meetingViews(meetings, { tasks, people, today }) {
     const out = [];
     const rest = new Set(tags);
     for (const p of m.size > CROWD ? [] : m.people.filter((x) => !entryOf(x))) {
-      const [best] = [...rest].map((tag) => ({ tag, fit: fits(p.name, tag), entry: settled(tag) }))
-        .filter(({ fit, entry }) => fit && (!entry || (!entry.names.length && !entry.meetings.length) || entry.names.some((n) => plain(n) === plain(p.name))))
+      const [best] = [...rest].map((tag) => {
+        const entry = settled(tag);
+        const itself = Boolean(p.name && entry?.names.some((n) => plain(n) === plain(p.name)));
+        return { tag, fit: itself ? 9 : !entry || (!entry.names.length && !entry.meetings.length) ? fits(p.name, tag) : 0 };
+      }).filter(({ fit }) => fit)
         .sort((a, b) => b.fit - a.fit);
       if (!best) continue;
       rest.delete(best.tag);

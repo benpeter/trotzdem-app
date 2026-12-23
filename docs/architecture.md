@@ -61,6 +61,7 @@ note), so it is two patches that undo together.
 | `POST /api/review` | `{ kind, step }`: `start` runs the ceremony's first step, `done` stamps `tro-last-<kind>` |
 | `POST /api/tour` | `{ step, view, filter }`, the first tasks of a new folder (`core/tour.js`): `start` writes them, `skip` declines, `inbox` says the inbox was opened, `end` takes them out. The view says `tour`: `'offer'`, `{ left, lines }` or null; replies to it, to act and to capture name in `ticked` the steps just done |
 | `POST /api/meetings` | `{ step, id, view, filter }` for a meeting of the view's `meetings`: `notified` (its notification was shown), `away` (put it away for this time), `answer` with `question` (one of its `questions`) and `tag`, null for nobody, which goes into `_org/tro-people.md` |
+| `POST /api/meetings/huddle` | `{ people: [{ name, slack }] }` from the Mac app every 5 seconds during a Slack huddle, `people: null` once it is over |
 | `POST /api/undo` | revert the last change |
 | `GET /api/health` | vault name, task count, today |
 
@@ -222,3 +223,8 @@ tag only decides what is asked.
 
 The view has the meetings of the moment (`meetings`) and, on the home view, their tasks as sections with `meeting` set. The
 page hands the notification to the Mac app, which shows none in privacy mode. Nothing of a meeting is logged.
+
+The other source is a huddle in Slack (`mac/huddle.swift`, not in the App Store edition). CoreAudio's list of programs says
+when Slack uses the microphone; then the Accessibility tree of the huddle's window has who is in it, by member id. The list
+came with one of the first updates of macOS 14; without it, the setting isn't offered. A huddle of the people the calendar
+has a meeting with at that time is shown as that meeting.

@@ -5,7 +5,7 @@ final class Fake: HuddleNode {
     let role: String, title: String, id: String, classes: [String]
     let inside: [Fake]
     var opened = false
-    init(_ role: String = "AXGroup", title: String = "", id: String = "", classes: [String] = [], _ inside: [Fake] = []) {
+    init(_ role: String = "AXGroup", title: String = "", id: String = "", classes: [String] = [], inside: [Fake] = []) {
         (self.role, self.title, self.id, self.classes, self.inside) = (role, title, id, classes, inside)
     }
     var children: [Fake] { opened = true; return inside }
@@ -18,16 +18,16 @@ final class Fake: HuddleNode {
     }
 
     static func tile(_ id: String, _ title: String, _ inside: [Fake] = []) -> Fake {
-        Fake("AXCell", title: title, id: "huddle-grid-gridcell-\(id)", classes: ["p-huddle_peer_tile", "x"], inside)
+        Fake("AXCell", title: title, id: "huddle-grid-gridcell-\(id)", classes: ["p-huddle_peer_tile", "x"], inside: inside)
     }
     static func window(_ tiles: [Fake], title: String = "Huddle: #kitchen - Acme - Slack") -> Fake {
-        Fake("AXWindow", title: title, [Fake([Fake(classes: ["p-huddle_people_grid_view__container"], tiles)])])
+        Fake("AXWindow", title: title, inside: [Fake(inside: [Fake(classes: ["p-huddle_people_grid_view__container"], inside: tiles)])])
     }
     static func names(_ windows: [Fake]) -> [String]? { Huddle.people(in: windows)?.map { "\($0.id) \($0.name)" } }
 
     static func main() {
-        let messages = Fake("AXList", classes: ["c-virtual_list"], [tile("U0SAMPLE9", "View Not Here’s profile")])
-        let chat = Fake("AXWindow", title: "kitchen (Channel) - Acme - Slack [Main]", [messages])
+        let messages = Fake("AXList", classes: ["c-virtual_list"], inside: [tile("U0SAMPLE9", "View Not Here’s profile")])
+        let chat = Fake("AXWindow", title: "kitchen (Channel) - Acme - Slack [Main]", inside: [messages])
         let me = tile("self_U0SAMPLE0", "View Priya Example's profile")
         let mira = tile("U0SAMPLE1", "View Mira Example's profile", [tile("U0SAMPLE1", "")])
         check("others, oneself not", names([chat, window([me, mira])]) == ["U0SAMPLE1 Mira Example"])
@@ -40,10 +40,10 @@ final class Fake: HuddleNode {
         check("another language: the id alone", names([window([tile("U0SAMPLE1", "Profil von Mira Example anzeigen")])]) == ["U0SAMPLE1 "])
         check("the inner tile has the name", names([window([tile("U0SAMPLE1", "", [tile("U0SAMPLE1", "View Mira Example's profile")])])]) == ["U0SAMPLE1 Mira Example"])
         check("ids of another form", names([window([tile("guest-12", "View Oskar Example's profile"), tile("u0sample1", "x"), mira])]) == ["U0SAMPLE1 Mira Example"])
-        let thread = Fake(classes: ["p-threads_flexpane"], [Fake("AXStaticText")])
-        check("with a thread open in it", names([Fake("AXWindow", title: "Huddle", [thread, Fake([me, mira])])]) == ["U0SAMPLE1 Mira Example"])
+        let thread = Fake(classes: ["p-threads_flexpane"], inside: [Fake("AXStaticText")])
+        check("with a thread open in it", names([Fake("AXWindow", title: "Huddle", inside: [thread, Fake(inside: [me, mira])])]) == ["U0SAMPLE1 Mira Example"])
         check("the thread is not read", !thread.opened)
-        check("messages in it are not read", { _ = names([Fake("AXWindow", title: "Huddle", [messages, me])]); return !messages.opened }())
+        check("messages in it are not read", { _ = names([Fake("AXWindow", title: "Huddle", inside: [messages, me])]); return !messages.opened }())
 
         // It ends when the microphone has been off for 10 seconds.
         var life = Huddle.Life()

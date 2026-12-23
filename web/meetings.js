@@ -2,11 +2,13 @@
 // menu bar, and in the notification.
 const things = (n) => `${n} ${n === 1 ? 'thing' : 'things'}`;
 const people = (names) => (names.length > 2 ? `${names[0]} +${names.length - 1}` : names.join(', '));
+// A huddle has no title of its own.
+const titleOf = (m) => m.title || (m.source === 'slack' ? (m.names.length ? `Huddle with ${people(m.names)}` : 'a huddle') : people(m.names) || 'a meeting');
 const minutes = (m, now) => Math.ceil((m.start - now) / 60e3);
 
 // running: another one runs meanwhile; time: how a moment is written.
 export function headline(m, { now, running = false, time }) {
-  const what = m.title || people(m.names) || 'a meeting';
+  const what = titleOf(m);
   if (m.phase === 'now' || m.start <= now) return `Now: ${what}`;
   return running ? `Next, ${time(m.start)}: ${what}` : `In ${minutes(m, now)} min: ${what}`;
 }
@@ -19,5 +21,5 @@ export function inShort(meetings) {
 }
 
 export const notice = (m, now) => ({
-  title: `${m.title || people(m.names)}: ${things(m.count)}`, text: `${m.phase === 'now' ? 'Now' : `In ${minutes(m, now)} min`} · ${m.names.join(', ')}`,
+  title: `${titleOf(m)}: ${things(m.count)}`, text: `${m.phase === 'now' ? 'Now' : `In ${minutes(m, now)} min`} · ${m.names.join(', ')}`,
 });

@@ -428,7 +428,12 @@ function answerWho(tag) {
 const putAway = (m) => meeting({ step: 'away', id: m.id }, 'Put away for this meeting · ⌘Z brings it back');
 // The Mac app shows the notification; the gateway hears that it did.
 const told = new Set();
+let huddlesTold = false;
 function tellMeetings() {
+  if (native && state.view.huddles !== huddlesTold) {
+    huddlesTold = state.view.huddles;
+    native.postMessage({ type: 'huddles', on: huddlesTold });
+  }
   for (const m of native ? state.view.meetings ?? [] : []) {
     if (!m.notify || told.has(m.id)) continue;
     told.add(m.id);
@@ -1478,10 +1483,11 @@ function emptyHome({ now, next, later, wf, inbox }) {
 // Settings: ⌘, opens them; j k move, space or ⏎ switches, ← → change a value, esc closes. The
 // switches are kept in this surface, the suggestion settings in the gateway (/api/settings).
 function openSettings() {
-  state.settings = { sel: 0, gateway: null, hotkeys: null, recording: null, collapseDelay: null, vault: null };
+  state.settings = { sel: 0, gateway: null, hotkeys: null, huddles: null, recording: null, collapseDelay: null, vault: null };
   state.chord = null;
   native?.postMessage({ type: 'hotkeys' });
   native?.postMessage({ type: 'collapseDelay' });
+  native?.postMessage({ type: 'huddles' });
   native?.postMessage({ type: 'vault' });
   render();
   loadSettings();
@@ -1548,6 +1554,7 @@ function settingRows() {
     if (g.settings.meetings.enabled) {
       met('before', 'Show it before the meeting');
       met('meetingNotice', 'Send a notification then');
+      if (state.settings.huddles) met('huddles', 'Also for Slack huddles');
       for (const c of g.meetings.calendars ?? []) met('calendar', c.account && c.account !== c.title ? `${c.title} (${c.account})` : c.title, { calendar: c.id, first: c === g.meetings.calendars[0] });
       if (g.meetings.people) met('who', 'Who is who', { act: true });
     }
@@ -1694,6 +1701,10 @@ function changeMeetings({ key, calendar }, step) {
   } else if (key === 'before') {
     const i = clamp(BEFORE_MEETING.indexOf(before) + step, 0, BEFORE_MEETING.length - 1);
     if (BEFORE_MEETING[i] !== before) saveSettings({ meetings: { before: BEFORE_MEETING[i] } });
+  } else if (key === 'huddles') {
+    // The Mac app asks for the permission, if it has none, only now.
+    if (!g.settings.meetings.slack) native.postMessage({ type: 'huddles', ask: true });
+    saveSettings({ meetings: { slack: !g.settings.meetings.slack } });
   } else if (key === 'meetingNotice') saveSettings({ meetings: { notify: !notify } });
   else if (key === 'calendar') saveSettings({ meetings: { skip: skip.includes(calendar) ? skip.filter((x) => x !== calendar) : [...skip, calendar] } });
   else openNote({ path: g.meetings.people, line: 0 });
@@ -1798,7 +1809,7 @@ async function saveSettings(patch) {
     // Ask again with the new settings.
     state.suggest = null;
     render();
-    if (patch.github) load();
+    if (patch.github || patch.meetings) load();
   } catch (e) {
     handleError(e);
   }
@@ -1841,8 +1852,8 @@ function renderSettings() {
     return `‹ ${Math.round(g.settings.suggest.bars[row.key] * 100)}% ›`;
   };
   const { reminders, github, meetings } = g?.settings ?? {};
-  const switches = ['enabled', 'top3', 'github', 'cli', 'back', 'meetings', 'meetingNotice', 'calendar'];
-  const checked = (row) => (row.kind === 'toggle' ? state.prefs[row.key] : row.key === 'meetings' ? meetings.enabled : row.key === 'meetingNotice' ? meetings.notify : row.key === 'calendar' ? !meetings.skip.includes(row.calendar) : row.key === 'github' ? github.enabled : row.key === 'cli' ? github.cli : row.key === 'back' ? github.back[row.news] : row.key === 'top3' ? reminders.top3.enabled : reminders.enabled);
+  const switches = ['enabled', 'top3', 'github', 'cli', 'back', 'meetings', 'meetingNotice', 'huddles', 'calendar'];
+  const checked = (row) => (row.kind === 'toggle' ? state.prefs[row.key] : row.key === 'meetings' ? meetings.enabled : row.key === 'meetingNotice' ? meetings.notify : row.key === 'huddles' ? meetings.slack : row.key === 'calendar' ? !meetings.skip.includes(row.calendar) : row.key === 'github' ? github.enabled : row.key === 'cli' ? github.cli : row.key === 'back' ? github.back[row.news] : row.key === 'top3' ? reminders.top3.enabled : reminders.enabled);
   const isSwitch = (row) => row.kind === 'toggle' || switches.includes(row.key);
   const before = (row) => {
     if (row.kind === 'hotkey' && row.key === HOTKEYS[0][0]) return '<h3>Shortcuts, from any app</h3>';
@@ -1872,6 +1883,10 @@ function renderSettings() {
     if (row.key === 'meetings') {
       if (g.meetings.error) return `<p class="note warn">${esc(g.meetings.error)}</p>`;
       return '<p class="note">Your open tasks for the people in it, on top of the list and as “Mira: 3 things” in the small window and the menu bar. It only reads the calendar, on this Mac. Privacy mode hides it.</p>';
+    }
+    if (row.key === 'huddles') {
+      if (meetings.slack && !state.settings.huddles.allowed) return '<p class="note warn">Trotzdem can’t see who is in a huddle yet: allow it in System Settings › Privacy &amp; Security › Accessibility.</p>';
+      return '<p class="note">Reads who is in it from the huddle’s window in the Slack app, while Slack uses the microphone. It reads no messages and hears nothing.</p>';
     }
     if (row.key === 'who') return '<p class="note">Which tag is which person, by mail address. Trotzdem asks once and writes it there.</p>';
     if (row.key === 'github') {
@@ -2373,6 +2388,13 @@ function showHotkeys(hotkeys) {
   render();
 }
 
+// { allowed }: whether macOS lets the Mac app read the huddle's window. An edition or macOS that can't has no answer.
+function showHuddles(huddles) {
+  if (!state.settings) return;
+  state.settings.huddles = huddles;
+  render();
+}
+
 function showCollapseDelay(seconds) {
   if (!state.settings) return;
   state.settings.collapseDelay = seconds;
@@ -2390,7 +2412,7 @@ const showTextSize = (percent) => toast(`Text ${percent}%`);
 
 window.tro = {
   setMode, capture: captureFrom, settings: openSettings, open: openLink, copy: copyText, hotkeys: showHotkeys,
-  collapseDelay: showCollapseDelay, vault: showVault, textSize: showTextSize, githubAdded, commands: toggleCommands, meeting: showMeeting,
+  collapseDelay: showCollapseDelay, vault: showVault, textSize: showTextSize, githubAdded, commands: toggleCommands, meeting: showMeeting, huddles: showHuddles,
 };
 
 const events = new EventSource('/api/events');

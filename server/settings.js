@@ -18,8 +18,8 @@ const DEFAULTS = {
   areas: {},
   waiting: { since: null },
   tour: { folders: [] },
-  // The tasks for the people in a meeting (server/meetings.js): minutes before it starts, the notification, calendars left out.
-  meetings: { enabled: false, before: 10, notify: true, skip: [] },
+  // The tasks for the people in a meeting (server/meetings.js): minutes before it starts, the notification, calendars left out, huddles in Slack too.
+  meetings: { enabled: false, before: 10, notify: true, skip: [], slack: false },
 };
 // Minutes between two looks at GitHub; 0 looks only when Trotzdem opens.
 export const GITHUB_EVERY = [1, 5, 15, 60, 0];
@@ -65,7 +65,7 @@ function check(patch) {
   const folders = patch?.tour?.folders;
   if (folders !== undefined && !(Array.isArray(folders) && folders.every((x) => typeof x === 'string'))) throw new RangeError('tour.folders must list folders');
   const { meetings = {} } = patch ?? {};
-  for (const k of ['enabled', 'notify']) if (meetings[k] !== undefined && typeof meetings[k] !== 'boolean') throw new RangeError(`meetings.${k} must be true or false`);
+  for (const k of ['enabled', 'notify', 'slack']) if (meetings[k] !== undefined && typeof meetings[k] !== 'boolean') throw new RangeError(`meetings.${k} must be true or false`);
   if (meetings.before !== undefined && !BEFORE_MEETING.includes(meetings.before)) throw new RangeError(`meetings.before must be one of ${BEFORE_MEETING.join(', ')} minutes`);
   if (meetings.skip !== undefined && !(Array.isArray(meetings.skip) && meetings.skip.every((x) => typeof x === 'string'))) throw new RangeError('meetings.skip must list calendars');
   const { areas = {} } = patch ?? {};

@@ -386,7 +386,15 @@ Mail addresses decide, or the title of a meeting. When a name looks like one of 
 Example @tobi?" `y` is yes, `⇧Y` picks another tag, `⇧N` is nobody, and the answer goes into the note. Lines of your own
 stay as they are.
 
-Trotzdem only reads the calendar, on this Mac. Titles and names go neither to the network nor into its log.
+**Slack huddles** count too with "Also for Slack huddles" on (not in the App Store edition). While Slack uses the
+microphone, Trotzdem reads from the huddle's window who else is in it, which needs the Accessibility permission. "Now:
+Huddle with Mira" shows as soon as someone you have a tag for is there, and goes about 10 seconds after the huddle ends. If
+the calendar has a meeting with the same people at that time, there is one section for both. In the note, a member of Slack
+is `slack U0SAMPLE1`, which an answer to "Is Mira Example @mira?" adds. With Slack in another language than English, only
+people the note already has that way are recognised.
+
+Trotzdem only reads the calendar, on this Mac. Titles and names go neither to the network nor into its log. Of Slack it
+reads no messages in a huddle and hears nothing.
 
 ## GitHub
 
