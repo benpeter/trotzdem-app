@@ -60,6 +60,7 @@ note), so it is two patches that undo together.
 | `POST /api/capture/mail` | `{ subject, messageId }` from Mail: an inbox task, the subject linking to the message |
 | `POST /api/review` | `{ kind, step }`: `start` runs the ceremony's first step, `done` stamps `tro-last-<kind>` |
 | `POST /api/tour` | `{ step, view, filter }`, the first tasks of a new folder (`core/tour.js`): `start` writes them, `skip` declines, `inbox` says the inbox was opened, `end` takes them out. The view says `tour`: `'offer'`, `{ left, lines }` or null; replies to it, to act and to capture name in `ticked` the steps just done |
+| `POST /api/meetings` | `{ step, id, view, filter }` for a meeting of the view's `meetings`: `notified` (its notification was shown), `away` (put it away for this time), `answer` with `question` (one of its `questions`) and `tag`, null for nobody, which goes into `_org/tro-people.md` |
 | `POST /api/undo` | revert the last change |
 | `GET /api/health` | vault name, task count, today |
 
@@ -206,3 +207,18 @@ and the gateway. The plan:
 
 Writes from any surface go through the gateway, so they get the same stale-line check, undo and
 recurrence handling as the Mac app.
+
+## Meetings
+
+A meeting is the same whatever says it: `{ source, id, title, start, end, size, people: [{ name, address?, slack? }] }`
+(`core/meetings.js`), `end` null when it is not known. The calendar is one source: `server/calendar.js` runs the Mac app's
+`tro-calendar` (`mac/calendar.swift`), which reads events and says when the calendar changed. `server/meetings.js` decides
+which are on now, keeps what was put away and notified in memory, and emits a change when one starts to show, starts or
+ends. It sets a timer for the next such moment and looks at least every 30 seconds, so a Mac that slept is right again
+soon. The calendar is asked every 5 minutes, after a sleep and on a change.
+
+Who is who is in one note (`core/people.js`): an address, a Slack id or a meeting's title decides. How well a name fits a
+tag only decides what is asked.
+
+The view has the meetings of the moment (`meetings`) and, on the home view, their tasks as sections with `meeting` set. The
+page hands the notification to the Mac app, which shows none in privacy mode. Nothing of a meeting is logged.

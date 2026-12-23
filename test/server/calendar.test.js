@@ -58,7 +58,7 @@ test('off by default: the calendar is not asked, and the view says nothing', asy
   assert.deepEqual(t.mac.asked, []);
   assert.deepEqual((await t.view()).meetings, []);
   const s = (await t.call('GET', '/api/settings')).body;
-  assert.deepEqual(s.meetings, { available: true, calendars: null, error: null });
+  assert.deepEqual(s.meetings, { available: true, calendars: null, error: null, people: PEOPLE });
 });
 
 test('the lead time is one of the choices, 10 minutes by default', async () => {
@@ -162,14 +162,14 @@ test('an answer goes to the note: yes, another tag, nobody; undo takes it back',
 test('calendars can be left out, and what goes wrong is said without a word from the calendar', async () => {
   const t = await setup();
   let s = (await t.call('GET', '/api/settings')).body.meetings;
-  assert.deepEqual(s, { available: true, error: null, calendars: t.mac.calendars });
+  assert.deepEqual(s, { available: true, error: null, calendars: t.mac.calendars, people: PEOPLE });
   await t.call('POST', '/api/settings', { meetings: { skip: ['work'] } });
   assert.deepEqual((await t.view()).meetings, []);
   await t.call('POST', '/api/settings', { meetings: { skip: [] } });
   assert.equal((await t.view()).meetings.length, 1);
   t.mac.error = 'Trotzdem may not use the calendar';
   s = (await t.call('GET', '/api/settings')).body.meetings;
-  assert.deepEqual(s, { available: true, error: 'Trotzdem may not use the calendar', calendars: null });
+  assert.deepEqual(s, { available: true, error: 'Trotzdem may not use the calendar', calendars: null, people: PEOPLE });
   // What it had stays for a moment that fails.
   await t.calendar.refresh();
   assert.equal((await t.view()).meetings.length, 1);

@@ -4,6 +4,7 @@ import { foldersText, parseFolders } from '/core/rules.js';
 import { BY_KEY, GROUPS, GROUP_KEYS, GROUP_LABELS, REPEAT_KEYS, REVIEW_KEYS, command, deleteQuestion, find, hintBar, keyList, ranked } from '/commands.js';
 import { createCursor } from '/cursor.js';
 import { createDelete } from '/delete.js';
+import { headline, inShort, notice, withThings } from '/meetings.js';
 import { obsidianUrl, parseTaskUrl, slackLink, taskUrl } from '/core/links.js';
 import { quick, tokenAt } from '/core/quick.js';
 import { setPriority, setProject, setTag } from '/core/task.js';
@@ -389,6 +390,64 @@ function sectionTitle(id) {
   return state.view.sections.find((s) => s.id === id)?.title ?? id;
 }
 
+// The meetings the home view shows: those with tasks here, and those that ask who someone is.
+const meetingsHere = () => (onScreen() || state.group ? [] : (state.view?.meetings ?? []).filter((m) => m.questions.length || state.view.sections.some((s) => s.meeting === m.id)));
+const clock = (t) => new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+const headlineOf = (m) => headline(m, { now: Date.now(), running: state.view.meetings.some((x) => x.phase === 'now' && x !== m), time: clock });
+function meetingHead(m) {
+  const [q] = m.questions;
+  const answers = [['yes', 'y', 'yes'], ['other', '⇧Y', 'another tag'], ['none', '⇧N', q?.meeting ? 'no' : 'nobody']];
+  return `<h2 class="meet" data-meeting="${esc(m.id)}">${esc(headlineOf(m))}</h2>`
+    + (q ? `<p class="who">Is ${q.meeting ? `“${esc(q.meeting)}” about` : esc(q.name)} <b>@${esc(q.tag)}</b>? ${q === asked() ? answers.map(([a, key, label]) => `<button data-who="${a}"><b>${key}</b> ${label}</button>`).join('') : ''}</p>` : '');
+}
+// The minutes until it starts go on while nothing else changes.
+setInterval(() => {
+  for (const h of el.list.querySelectorAll('.meet')) {
+    const m = state.view.meetings.find((x) => x.id === h.dataset.meeting);
+    if (m) h.textContent = headlineOf(m);
+  }
+}, 10_000);
+// Who someone is, one question at a time.
+const asked = () => meetingsHere().find((m) => m.questions.length)?.questions[0] ?? null;
+const meetingOf = (item) => meetingsHere().find((m) => state.view.sections.some((s) => s.meeting === m.id && s.tasks.some((t) => t.id === item?.id)));
+async function meeting(body, message) {
+  try {
+    state.view = await request('/api/meetings', { ...body, view: state.screen, filter: filterParams() });
+    render();
+    if (message) toast(message);
+  } catch (e) {
+    handleError(e);
+  }
+}
+function answerWho(tag) {
+  const question = asked();
+  const m = meetingsHere().find((x) => x.questions.includes(question));
+  if (!m) return null;
+  return meeting({ step: 'answer', id: m.id, question, tag }, `Noted: ${question.name ?? `“${question.meeting}”`} ${tag ? `is @${tag}` : 'has no tag'} · ⌘Z undoes`);
+}
+const putAway = (m) => meeting({ step: 'away', id: m.id }, 'Put away for this meeting · ⌘Z brings it back');
+// The Mac app shows the notification; the gateway hears that it did.
+const told = new Set();
+function tellMeetings() {
+  for (const m of native ? state.view.meetings ?? [] : []) {
+    if (!m.notify || told.has(m.id)) continue;
+    told.add(m.id);
+    native.postMessage({ type: 'meeting', ...notice(m, Date.now()) });
+    request('/api/meetings', { step: 'notified', id: m.id }).catch(() => {});
+  }
+}
+// From the notification, the small window and the menu bar: the first task of the meeting.
+async function showMeeting() {
+  Object.assign(state, { screen: 'focus', filter: null, group: null, query: '', picked: null, marked: null });
+  await load();
+  const first = state.view.sections.find((s) => s.meeting)?.tasks[0];
+  if (first) {
+    state.selId = first.id;
+    state.selIndex = rows().findIndex((r) => r.item.id === first.id);
+    render();
+  }
+}
+
 function renderList() {
   syncSelection();
   if (rows().length) cursor.settle(listKey(), state.selIndex);
@@ -403,16 +462,28 @@ function renderList() {
   }
   if (offered()) html = FIRST;
   let section = null;
+  const heads = meetingsHere();
+  // The meetings up to this one; without one, all that are left: some only ask something.
+  const headsTo = (id = null) => {
+    while (heads.length) {
+      const m = heads.shift();
+      html += meetingHead(m);
+      if (m.id === id) break;
+    }
+  };
   for (let i = list[0]?.section === 'active' ? 1 : 0; i < list.length; i += 1) {
     const r = list[i];
     if (r.section !== section) {
       section = r.section;
-      html += `<div class="label">${esc(sectionTitle(section))}</div>`;
+      const { meeting } = v.sections.find((s) => s.id === section) ?? {};
+      if (heads.length && section !== 'picked' && !(meeting && !heads.some((m) => m.id === meeting))) headsTo(meeting);
+      if (!meeting || state.group || v.meetings.find((m) => m.id === meeting)?.names.length > 1) html += `<div class="label">${esc(sectionTitle(section))}</div>`;
     }
     html += row(r.item, i, i === state.selIndex, {
       tier: section === 'picked', pin: section !== 'pinned', wf: section !== 'waiting', top3: state.screen === 'daily',
     });
   }
+  headsTo();
   if (inAll() && !list.length) html += '<div class="empty-list">Nothing matches. <b>/</b> then <b>⌘⏎</b> adds it as a task.</div>';
   else if (state.query.trim() && !list.some((r) => r.section !== 'active')) html += '<div class="empty-list">Nothing here matches. <b>⌘/</b> looks in all tasks.</div>';
   else if (inInbox() && !list.length) html += '<div class="empty-list">Inbox zero. <b>esc</b> goes back.</div>';
@@ -500,10 +571,11 @@ function renderFloater() {
   const v = state.view;
   const a = v.active;
   const list = state.floaterTop3 ? v.sections.filter((s) => s.id === 'pinned' || s.id === 'top3').flatMap((s) => s.tasks) : [];
+  const met = inShort(v.meetings ?? []);
   const cls = (t) => [t.pinned && 'pin', t.overdue && 'late'].filter(Boolean).join(' ');
-  el.floater.innerHTML = `<div class="f-inner${list.length ? ' with-list' : ''}${a?.where ? ' with-where' : ''}" style="--n: ${list.length}">`
-    + `<div class="f-active${a ? '' : ' empty'}"><span class="dot"></span><span class="txt">${a ? textHtml(a, { brief: true }) : 'Nothing in progress'}</span></div>`
-    + (a?.where ? `<div class="f-where">${esc(a.where)}</div>` : '')
+  el.floater.innerHTML = `<div class="f-inner${list.length ? ' with-list' : ''}${a?.where && !met ? ' with-where' : ''}" style="--n: ${list.length}">`
+    + `<div class="f-active${met ? ' meeting' : a ? '' : ' empty'}"><span class="dot"></span><span class="txt">${met ? esc(met) : a ? textHtml(a, { brief: true }) : 'Nothing in progress'}</span></div>`
+    + (a?.where && !met ? `<div class="f-where">${esc(a.where)}</div>` : '')
     + (list.length ? `<ol class="f-list">${list.map((t) => `<li class="${cls(t)}">${textHtml(t, { brief: true })}</li>`).join('')}</ol>` : '')
     + '</div>';
 }
@@ -518,10 +590,10 @@ measure();
 
 const filterLabel = (f) => (f.area ? `area ${f.area}` : f.project ? `+${f.project}` : f.tag.replace(/^#agenda\//, '@'));
 
-// The native shell shows the active task in the menu bar.
+// The native shell shows the active task in the menu bar, or whom you are meeting.
 let lastStatus = null;
 function postStatus() {
-  const text = state.view?.active?.text ?? '';
+  const text = inShort(state.view?.meetings ?? []) ?? state.view?.active?.text ?? '';
   if (!native || text === lastStatus) return;
   lastStatus = text;
   native.postMessage({ type: 'status', text });
@@ -534,6 +606,7 @@ function render() {
   if (state.mode === 'full') renderFull();
   else renderFloater();
   postStatus();
+  tellMeetings();
   scheduleSuggest();
 }
 
@@ -806,8 +879,8 @@ const personOf = (v) => v.trim().replace(/^@|^#?agenda\//, '');
 const people = () => names(state.facets.tags).filter((x) => x.startsWith('#agenda/')).map((x) => x.slice(8));
 
 // Prompts that complete with tab, what ⏎ says, and what ⌘N makes in them.
-const COMPLETING = ['tags', 'project', 'repeat', 'filterProject', 'filterTag', 'filterPerson'];
-const PROMPT_ENTER = { project: 'set', filterProject: 'pick', filterTag: 'pick', filterPerson: 'pick' };
+const COMPLETING = ['tags', 'project', 'repeat', 'filterProject', 'filterTag', 'filterPerson', 'whoIs'];
+const PROMPT_ENTER = { project: 'set', filterProject: 'pick', filterTag: 'pick', filterPerson: 'pick', whoIs: 'that is it' };
 const NEW_KEY = { project: 'new project', tags: 'save with new tags' };
 
 // Fields that understand @person, +project and #tag in the text, and in a new task the day at its end (core/quick.js).
@@ -822,7 +895,7 @@ function offers(p) {
     if (p.kind === 'repeat') return whole([...Object.values(REPEAT_KEYS), 'every 2 weeks', 'every week when done', 'every month on the 1st'], value.trim().toLowerCase());
     if (p.kind === 'project' || p.kind === 'filterProject') return whole(names(projects), projectOf(value));
     if (p.kind === 'filterTag') return whole(names(tags), tagOf(value));
-    if (p.kind === 'filterPerson') return whole(people(), personOf(value));
+    if (p.kind === 'filterPerson' || p.kind === 'whoIs') return whole(people(), personOf(value));
     if (p.kind === 'tags') {
       const words = value.split(/\s+/);
       const typed = words.at(-1);
@@ -984,6 +1057,16 @@ async function submitPrompt(p, value, withMeta, withNew = false) {
     const area = value.trim().toLowerCase().replace(/^#?(a\/)?/, '').replace(/\s+/g, '-');
     closePrompt();
     if (area) await actOn(p.items, 'area', area, { create: true });
+    return;
+  }
+  if (p.kind === 'whoIs') {
+    const name = pickOne(people(), personOf(value));
+    if (!name) {
+      toast(`No open task has @${personOf(value)}`);
+      return;
+    }
+    closePrompt();
+    await answerWho(name);
     return;
   }
   if (p.kind === 'filterPerson') {
@@ -1459,6 +1542,16 @@ function settingRows() {
       rows.push({ kind: 'reminders', key: 'list', label: 'List' }, { kind: 'reminders', key: 'after', label: 'In Reminders' });
     }
   }
+  if (g.meetings?.available) {
+    const met = (key, label, more = {}) => rows.push({ kind: 'meetings', key, label, ...more });
+    met('meetings', 'Show what I have for the people in a meeting');
+    if (g.settings.meetings.enabled) {
+      met('before', 'Show it before the meeting');
+      met('meetingNotice', 'Send a notification then');
+      for (const c of g.meetings.calendars ?? []) met('calendar', c.account && c.account !== c.title ? `${c.title} (${c.account})` : c.title, { calendar: c.id, first: c === g.meetings.calendars[0] });
+      if (g.meetings.people) met('who', 'Who is who', { act: true });
+    }
+  }
   if (g.github) {
     const github = (key, label, more = {}) => rows.push({ kind: 'github', key, label, ...more });
     github('github', 'Show the state of GitHub pull requests and issues');
@@ -1558,6 +1651,10 @@ function changeSetting(row, step) {
     changeGithub(row, step);
     return;
   }
+  if (row.kind === 'meetings') {
+    changeMeetings(row, step);
+    return;
+  }
   const { settings, models, reminders } = state.settings.gateway;
   if (row.kind === 'reminders') {
     const r = settings.reminders;
@@ -1584,6 +1681,22 @@ function changeSetting(row, step) {
     const bar = clamp(Math.round((settings.suggest.bars[row.key] + step * BAR_STEP) * 100) / 100, 0, 1);
     saveSettings({ suggest: { bars: { [row.key]: bar } } });
   }
+}
+
+// Minutes the tasks for a meeting show before it starts (server/settings.js).
+const BEFORE_MEETING = [0, 2, 5, 10, 15, 30];
+function changeMeetings({ key, calendar }, step) {
+  const g = state.settings.gateway;
+  const { enabled, before, notify, skip } = g.settings.meetings;
+  if (key === 'meetings') {
+    if (!enabled) toast('macOS may ask whether Trotzdem may read the calendar');
+    saveSettings({ meetings: { enabled: !enabled } });
+  } else if (key === 'before') {
+    const i = clamp(BEFORE_MEETING.indexOf(before) + step, 0, BEFORE_MEETING.length - 1);
+    if (BEFORE_MEETING[i] !== before) saveSettings({ meetings: { before: BEFORE_MEETING[i] } });
+  } else if (key === 'meetingNotice') saveSettings({ meetings: { notify: !notify } });
+  else if (key === 'calendar') saveSettings({ meetings: { skip: skip.includes(calendar) ? skip.filter((x) => x !== calendar) : [...skip, calendar] } });
+  else openNote({ path: g.meetings.people, line: 0 });
 }
 
 function changeGithub({ key, account, news, owner }, step) {
@@ -1718,6 +1831,8 @@ function renderSettings() {
       if (row.key === 'account') return accountHtml(row.account);
       return row.key === 'add' ? esc(state.settings.adding ?? '⏎ takes the token you copied') : 'opens GitHub';
     }
+    if (row.key === 'before') return `‹ ${g.settings.meetings.before ? `${g.settings.meetings.before} minutes` : 'at the start'} ›`;
+    if (row.key === 'who') return 'opens the note';
     if (row.key === 'list') {
       const list = g.reminders.lists.find((l) => l.id === g.settings.reminders.list);
       return `‹ ${list ? esc(list.title) : 'pick one'} ›`;
@@ -1725,14 +1840,16 @@ function renderSettings() {
     if (row.key === 'after') return `‹ ${g.settings.reminders.after === 'delete' ? 'delete them' : 'complete them'} ›`;
     return `‹ ${Math.round(g.settings.suggest.bars[row.key] * 100)}% ›`;
   };
-  const { reminders, github } = g?.settings ?? {};
-  const switches = ['enabled', 'top3', 'github', 'cli', 'back'];
-  const checked = (row) => (row.kind === 'toggle' ? state.prefs[row.key] : row.key === 'github' ? github.enabled : row.key === 'cli' ? github.cli : row.key === 'back' ? github.back[row.news] : row.key === 'top3' ? reminders.top3.enabled : reminders.enabled);
+  const { reminders, github, meetings } = g?.settings ?? {};
+  const switches = ['enabled', 'top3', 'github', 'cli', 'back', 'meetings', 'meetingNotice', 'calendar'];
+  const checked = (row) => (row.kind === 'toggle' ? state.prefs[row.key] : row.key === 'meetings' ? meetings.enabled : row.key === 'meetingNotice' ? meetings.notify : row.key === 'calendar' ? !meetings.skip.includes(row.calendar) : row.key === 'github' ? github.enabled : row.key === 'cli' ? github.cli : row.key === 'back' ? github.back[row.news] : row.key === 'top3' ? reminders.top3.enabled : reminders.enabled);
   const isSwitch = (row) => row.kind === 'toggle' || switches.includes(row.key);
   const before = (row) => {
     if (row.kind === 'hotkey' && row.key === HOTKEYS[0][0]) return '<h3>Shortcuts, from any app</h3>';
     if (row.kind === 'delay') return '<h3>Window</h3>';
     if (row.kind === (state.settings.vault === null ? 'areas' : 'vault')) return '<h3>Notes</h3>';
+    if (row.key === 'meetings') return '<h3>Meetings</h3>';
+    if (row.key === 'calendar' && row.first) return '<h3>Calendars to look in</h3>';
     if (row.key === 'github') return '<h3>GitHub</h3>';
     if (row.news === BACK[0][0]) return '<h3>Bring a waiting task back when</h3>';
     return row.kind === 'model' ? '<h3>Suggestions from similar tasks</h3>' : row.key === 'top3' ? '<h3>Reminders</h3>' : '';
@@ -1752,6 +1869,11 @@ function renderSettings() {
       if (title && !icloud) return `<p class="note warn">The list “${esc(title)}” is on this Mac only, so it won’t reach your iPhone. For that, turn on Reminders for iCloud in System Settings, then turn this off and on.</p>`;
       return `<p class="note">${title ? `In the list “${esc(title)}”` : 'In a list of its own'}, through your iCloud. Ticked there, a task is done here too.</p>`;
     }
+    if (row.key === 'meetings') {
+      if (g.meetings.error) return `<p class="note warn">${esc(g.meetings.error)}</p>`;
+      return '<p class="note">Your open tasks for the people in it, on top of the list and as “Mira: 3 things” in the small window and the menu bar. It only reads the calendar, on this Mac. Privacy mode hides it.</p>';
+    }
+    if (row.key === 'who') return '<p class="note">Which tag is which person, by mail address. Trotzdem asks once and writes it there.</p>';
     if (row.key === 'github') {
       if (github.enabled && !g.github.accounts.length) return noAccountHtml(g.github, github.cli);
       return '<p class="note">Asks GitHub about the pull requests and issues your open tasks link to.</p>';
@@ -1783,7 +1905,7 @@ function renderSettings() {
   el.options.innerHTML = all.map((row, i) => before(row)
     + `<div class="option${i === state.settings.sel ? ' sel' : ''}" data-row="${i}" tabindex="-1" ${isSwitch(row) ? `role="checkbox" aria-checked="${checked(row)}"` : 'role="button"'}>`
     + (isSwitch(row) ? `<span class="box" aria-hidden="true">${TICK}</span><span>${esc(row.label)}</span>`
-      : `<span class="name${['hotkey', 'delay', 'github'].includes(row.kind) ? ' wide' : ''}">${esc(row.label)}</span><span class="value">${value(row)}</span>`)
+      : `<span class="name${['hotkey', 'delay', 'github', 'meetings'].includes(row.kind) ? ' wide' : ''}">${esc(row.label)}</span><span class="value">${value(row)}</span>`)
     + `</div>${after(row)}`).join('');
   const sel = el.options.querySelector('.sel');
   // The selected row has the focus, so VoiceOver reads it and its state.
@@ -1843,6 +1965,14 @@ const RUN = {
   copy: copyText,
   copyLink: () => copyLink(targets()),
   undo,
+  personYes: () => asked() && answerWho(asked().tag),
+  personOther: () => {
+    if (!asked()) return;
+    loadFacets();
+    openPrompt('whoIs', { label: asked().name ?? asked().meeting, placeholder: 'the tag for this person; tab completes' });
+  },
+  personNone: () => asked() && answerWho(null),
+  meetingAway: () => (meetingOf(selected()) ?? meetingsHere()[0]) && putAway(meetingOf(selected()) ?? meetingsHere()[0]),
   tour: () => tour('start'),
   tourEnd: () => tour('end'),
   home: () => setScreen('focus'),
@@ -1872,6 +2002,8 @@ const RUN = {
     } else if (state.picked) {
       state.picked = null;
       render();
+    } else if (meetingOf(selected())) {
+      putAway(meetingOf(selected()));
     } else if (offered()) {
       tour('skip');
     } else {
@@ -1968,7 +2100,8 @@ function commandContext() {
     items, item: selected(), marked: Boolean(state.marked), screen: state.screen, filter: state.filter, group: state.group, active: state.view.active,
     link: linkOf(selected()), undo: state.view.undo, github: state.view.github, slack: state.slack, obsidian: state.obsidian, native: Boolean(native),
     floaterTop3: state.floaterTop3, today: state.view.today, areas: areaKeys(), suggestions: state.marked ? [] : suggested, hotkeys: state.hotkeys, reviewsDue: state.view.reviewsDue ?? [], tour: state.view.tour,
-    back: state.query.trim() ? 'clear search' : state.filter ? 'clear filter' : state.group ? 'ungroup' : onScreen() ? 'home' : null,
+    back: state.query.trim() ? 'clear search' : state.filter ? 'clear filter' : state.group ? 'ungroup' : onScreen() ? 'home' : !state.picked && meetingOf(selected()) ? 'put away' : null,
+    meeting: (meetingOf(selected()) ?? meetingsHere()[0])?.id ?? null, question: asked(),
   };
 }
 
@@ -2133,6 +2266,11 @@ document.addEventListener('mousedown', () => {
 }, true);
 
 el.list.addEventListener('click', (e) => {
+  const who = e.target.closest('[data-who]')?.dataset.who;
+  if (who) {
+    RUN[{ yes: 'personYes', other: 'personOther', none: 'personNone' }[who]]();
+    return;
+  }
   const step = e.target.closest('[data-tour]')?.dataset.tour;
   if (step) {
     tour(step);
@@ -2201,6 +2339,7 @@ function setMode(mode) {
     if (state.prompt) closePrompt();
     if (state.mode === 'full') state.collapsedAt = Date.now();
   } else if (state.mode === 'floater' && Date.now() - state.collapsedAt > RETAIN_MS) {
+    if (withThings(state.view?.meetings ?? [])) setTimeout(showMeeting);
     state.screen = 'focus';
     state.filter = null;
     state.group = null;
@@ -2251,7 +2390,7 @@ const showTextSize = (percent) => toast(`Text ${percent}%`);
 
 window.tro = {
   setMode, capture: captureFrom, settings: openSettings, open: openLink, copy: copyText, hotkeys: showHotkeys,
-  collapseDelay: showCollapseDelay, vault: showVault, textSize: showTextSize, githubAdded, commands: toggleCommands,
+  collapseDelay: showCollapseDelay, vault: showVault, textSize: showTextSize, githubAdded, commands: toggleCommands, meeting: showMeeting,
 };
 
 const events = new EventSource('/api/events');

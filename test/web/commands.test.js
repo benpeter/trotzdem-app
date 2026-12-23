@@ -9,7 +9,7 @@ const ctx = (x = {}) => {
   const items = x.items ?? [task(x.item)];
   return {
     items, item: items[0] ?? null, marked: items.length > 1, screen: 'focus', filter: null, group: null, active: null, link: null, undo: false, slack: true, obsidian: null,
-    native: true, github: false, floaterTop3: true, today: '2026-12-15', areas: [['h', 'home'], ['w', 'work']], suggestions: [], hotkeys: null, reviewsDue: [], tour: null, ...x,
+    native: true, github: false, floaterTop3: true, today: '2026-12-15', areas: [['h', 'home'], ['w', 'work']], suggestions: [], hotkeys: null, reviewsDue: [], tour: null, meeting: null, question: null, ...x,
   };
 };
 const ids = (x) => commandsFor(ctx(x)).map((r) => r.id);
@@ -269,4 +269,16 @@ test('a folder without tasks offers the first tasks, and they can go again in on
   assert.ok(!ids(on).includes('tour'));
   assert.ok(ids({ tour: { left: [], lines: 5 } }).includes('tourEnd'));
   assert.ok(!ids({ tour: null }).some((id) => /^tour/.test(id)));
+});
+
+test('a question about someone in a meeting is answered with one key, and the meeting is put away with esc', () => {
+  const none = ids();
+  assert.ok(!none.some((id) => /^(person(Yes|Other|None)|meetingAway)$/.test(id)));
+  const q = { question: { name: 'Tobias Example', tag: 'tobi' }, meeting: 'calendar:1' };
+  assert.deepEqual(['y', 'Y', 'N'].map((k) => BY_KEY.get(k)), ['personYes', 'personOther', 'personNone']);
+  assert.equal(names(q).personYes, 'Yes, that is @tobi');
+  assert.deepEqual(['personOther', 'personNone', 'meetingAway'].map((id) => names(q)[id]), ['Another tag for Tobias Example…', 'Nobody I have a tag for', 'Put the meeting away']);
+  assert.equal(names({ question: { meeting: 'Team weekly', tag: 'team' } }).personYes, 'Yes, the meeting is @team');
+  assert.equal(found('meeting', q)[0], 'Put the meeting away');
+  assert.equal(bar({ back: 'put away' }).at(-3), 'esc put away');
 });

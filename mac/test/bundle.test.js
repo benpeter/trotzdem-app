@@ -23,12 +23,17 @@ const entitlements = (f) => spawnSync('codesign', ['-d', '--entitlements', '-', 
 
 test('the bundle holds what it runs, for Apple silicon, signed', () => {
   assert.deepEqual(machO.sort(), [
-    'MacOS/Trotzdem', 'MacOS/node', 'MacOS/tro-keychain', 'MacOS/tro-reminders',
+    'MacOS/Trotzdem', 'MacOS/node', 'MacOS/tro-calendar', 'MacOS/tro-keychain', 'MacOS/tro-reminders',
     'Resources/gateway/node_modules/onnxruntime-node/bin/napi-v6/darwin/arm64/libonnxruntime.1.dylib',
     'Resources/gateway/node_modules/onnxruntime-node/bin/napi-v6/darwin/arm64/onnxruntime_binding.node',
   ]);
   for (const f of machO) assert.equal(execFileSync('lipo', ['-archs', join(contents, f)], { encoding: 'utf8' }).trim(), 'arm64', f);
   execFileSync('codesign', ['--verify', '--deep', '--strict', app]);
+});
+
+test('macOS can say what the calendar is for', () => {
+  assert.match(plist('NSCalendarsFullAccessUsageDescription'), /only reads your calendar/);
+  assert.match(entitlements(app), /personal-information\.calendars/);
 });
 
 test('the licences of what ships are in it', () => {
@@ -64,7 +69,7 @@ test('the store edition is sandboxed and has nothing from Slack', { skip: !store
   assert.doesNotMatch(main, /tinyspeck/);
   // Without it the sandbox keeps Reminders unreachable: permission granted, and no lists.
   assert.match(main, /mach-lookup\.global-name<\/key>\s*<array>\s*<string>com\.apple\.remindd<\/string>/);
-  for (const f of ['node', 'tro-keychain', 'tro-reminders']) assert.match(entitlements(join(contents, 'MacOS', f)), /com\.apple\.security\.inherit/, f);
+  for (const f of ['node', 'tro-calendar', 'tro-keychain', 'tro-reminders']) assert.match(entitlements(join(contents, 'MacOS', f)), /com\.apple\.security\.inherit/, f);
   const symbols = execFileSync('nm', ['-u', join(contents, 'MacOS/Trotzdem')], { encoding: 'utf8', maxBuffer: 1 << 26 });
   assert.doesNotMatch(symbols, /_AXIsProcessTrusted|_AXUIElement/);
   assert.doesNotMatch(execFileSync('strings', ['-a', join(contents, 'MacOS/Trotzdem')], { encoding: 'utf8', maxBuffer: 1 << 26 }), /slack/i);

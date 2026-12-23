@@ -536,7 +536,7 @@ export function createApi({
       })),
       reminders: info,
       github: github ? await github.info() : null,
-      meetings: meetings ? await meetings.info() : { available: false },
+      meetings: meetings ? { ...await meetings.info(), people: vault.text(peopleFile) === null ? null : peopleFile } : { available: false },
       slack,
     };
   };

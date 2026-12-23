@@ -120,6 +120,8 @@ final class Gateway {
         if let models = Bundle.main.path(forResource: "models", ofType: nil) { args += ["--models", models] }
         // The helper that harvests Reminders (reminders.swift); macOS asks Trotzdem, which started it.
         if let helper = Bundle.main.path(forAuxiliaryExecutable: "tro-reminders") { args += ["--reminders", helper] }
+        // The helper that reads the calendar (calendar.swift), for the people in a meeting.
+        if let helper = Bundle.main.path(forAuxiliaryExecutable: "tro-calendar") { args += ["--calendar", helper] }
         // The helper that keeps GitHub tokens in the keychain (keychain.swift).
         if let helper = Bundle.main.path(forAuxiliaryExecutable: "tro-keychain") { args += ["--keychain", helper] }
         #if STORE
@@ -1131,8 +1133,9 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScr
         }.resume()
     }
 
-    func notify(_ title: String, _ body: String) {
-        gateway.note("notification: \(title)")
+    // meeting: one about a meeting, which a click opens; its text names people, so it stays out of the log.
+    func notify(_ title: String, _ body: String, meeting: Bool = false) {
+        gateway.note("notification: \(meeting ? "a meeting" : title)")
         let center = UNUserNotificationCenter.current()
         center.requestAuthorization(options: [.alert]) { granted, _ in
             DispatchQueue.main.async { self.gateway.note("notifications allowed: \(granted)") }
@@ -1140,8 +1143,20 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScr
             let content = UNMutableNotificationContent()
             content.title = title
             content.body = body
+            if meeting { content.categoryIdentifier = Controller.meetingCategory }
             center.add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
         }
+    }
+
+    static let meetingCategory = "meeting"
+    // A click on the one about a meeting opens Trotzdem at its tasks.
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                                withCompletionHandler done: @escaping () -> Void) {
+        if response.notification.request.content.categoryIdentifier == Controller.meetingCategory, response.actionIdentifier == UNNotificationDefaultActionIdentifier {
+            expand()
+            js("tro.meeting()")
+        }
+        done()
     }
 
     // Banners show while Trotzdem is the active app too.
@@ -1247,6 +1262,9 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScr
             post("api/github/accounts", ["token": NSPasteboard.general.string(forType: .string) ?? ""]) { ok, message, answer in
                 self.js("tro.githubAdded(\(self.quoted(ok ? answer?["added"] as? String ?? "" : message) ?? "''"), \(ok))")
             }
+        // Whom you are about to meet and how much there is for them; with privacy on, nothing says so.
+        case "meeting":
+            if !privacy { notify(body["title"] as? String ?? "", body["text"] as? String ?? "", meeting: true) }
         case "status": setStatus(body["text"] as? String ?? "")
         case "hotkeys": sendHotKeys()
         case "vault":

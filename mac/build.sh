@@ -133,6 +133,7 @@ xcrun appintentsmetadataprocessor --output "$res" --toolchain-dir "$(xcode-selec
 xcrun appintentsnltrainingprocessor --infoplist-path "$app/Contents/Info.plist" --temp-dir-path "$values/ssu" --bundle-id "$id" \
   --product-path "$res" --extracted-metadata-path "$res/Metadata.appintents" --archive-ssu-assets
 "${swift[@]}" reminders.swift -o "$macos/tro-reminders"
+"${swift[@]}" calendar.swift -o "$macos/tro-calendar"
 "${swift[@]}" keychain.swift -o "$macos/tro-keychain"
 
 # From the inside out. The hardened runtime, which notarisation wants, needs one team for all, so not ad hoc.
@@ -152,6 +153,7 @@ main=entitlements/full.plist
 if [ "$edition" = store ]; then
   code entitlements/store-child.plist "$macos/node"
   code entitlements/store-child.plist "$macos/tro-reminders"
+  code entitlements/store-child.plist "$macos/tro-calendar"
   code entitlements/store-child.plist "$macos/tro-keychain"
   main="$(mktemp)"
   cp entitlements/store.plist "$main"
@@ -163,6 +165,7 @@ if [ "$edition" = store ]; then
 else
   code entitlements/full-node.plist "$macos/node"
   code entitlements/full.plist "$macos/tro-reminders"
+  code entitlements/full.plist "$macos/tro-calendar"
   code - "$macos/tro-keychain"
 fi
 code "$main" "$app"

@@ -357,6 +357,37 @@ The Mac app's `tro-reminders` helper talks to Reminders. macOS ties the permissi
 signature; an ad-hoc build is a new app to it, so after a rebuild it asks again. Build with
 `SIGN="Apple Development: …"` to keep the permission across builds.
 
+## Meetings
+
+With "Show what I have for the people in a meeting" on (`⌘,`), your open tasks for someone show when you meet them. It is
+off at first, and macOS asks for the calendar when you turn it on. From 10 minutes before a meeting until it ends, a section
+under "Working on" says "In 8 min: Weekly with Mira", then "Now: Weekly with Mira", with the tasks tagged `#agenda/mira`,
+waiting ones too. They show there in place of where they usually are, and every key works on them. Another meeting that
+starts soon comes below, with its time. A task with a start date to come stays hidden unless it is waiting.
+
+- **Small window and menu bar** say "Mira: 3 things" until the meeting ends. A click opens the list there.
+- **Notification**: one per meeting, "Weekly with Mira: 3 things", without a sound. None once the meeting runs.
+- `esc` on one of these tasks puts the meeting away for this time, as does "Put the meeting away" in `⌘K`.
+- **Privacy mode** (`⌥⌘P`) keeps all of this out of the menu bar and sends no notification.
+- **Settings**: how long before (at the start, 2, 5, 10, 15 or 30 minutes), the notification, and which calendars to look in.
+
+A meeting with nothing for its people doesn't show. All-day events don't count, nor do those you declined or that were
+cancelled. Of a meeting with more than 15 invited, only people the note below knows count.
+
+**Who is who** is in `_org/tro-people.md`, one line per tag:
+
+```
+- @tobi: Tobias Example, tobias@example.com
+- @team: meeting "Team weekly"
+- nobody: Nick Example, nick@example.org
+```
+
+Mail addresses decide, or the title of a meeting. When a name looks like one of your tags, the meeting asks: "Is Tobias
+Example @tobi?" `y` is yes, `⇧Y` picks another tag, `⇧N` is nobody, and the answer goes into the note. Lines of your own
+stay as they are.
+
+Trotzdem only reads the calendar, on this Mac. Titles and names go neither to the network nor into its log.
+
 ## GitHub
 
 Trotzdem can show the state of the pull requests and issues your open tasks link to, and bring a waiting task

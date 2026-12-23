@@ -2,7 +2,8 @@
 // the hint bar, the key list (?) and the menu (⌘K) read it here; web/app.js runs them (RUN) and gives the context:
 // { items: the tasks the keys change, item: the selected one, marked: several, screen, filter, group, active, link, undo,
 //   slack, obsidian, native, github, floaterTop3, today, areas: [[key, name]], suggestions: [{ key, label }], hotkeys, reviewsDue,
-//   tour: the first tasks of a new folder ('offer', or { left, lines }), back: what esc does }.
+//   tour: the first tasks of a new folder ('offer', or { left, lines }), meeting: the id of the one whose task is selected, or that shows,
+//   question: whom it asks about ({ name or meeting, tag }), back: what esc does }.
 import { dayDiff, dayKeyLabels, resolveDate } from '../core/dates.js';
 import { hotkeyLabel } from '../core/hotkeys.js';
 
@@ -68,6 +69,10 @@ export const COMMANDS = [
 
   { id: 'tour', group: 'views', name: 'Show me how it works', words: 'tutorial welcome help start', when: (c) => c.tour === 'offer' },
   { id: 'tourEnd', group: 'views', name: 'Remove the first tasks', words: 'tutorial welcome tour delete', when: (c) => Boolean(c.tour?.lines) },
+  { id: 'personYes', group: 'views', keys: ['y'], key: 'y', name: (c) => (c.question?.meeting ? `Yes, the meeting is @${c.question.tag}` : `Yes, that is @${c.question?.tag}`), words: 'who person meeting', when: (c) => Boolean(c.question) },
+  { id: 'personOther', group: 'views', keys: ['Y'], key: '⇧Y', name: (c) => `Another tag for ${c.question?.name ?? c.question?.meeting}…`, words: 'who person meeting', when: (c) => Boolean(c.question) },
+  { id: 'personNone', group: 'views', keys: ['N'], key: '⇧N', name: 'Nobody I have a tag for', words: 'who person meeting no', when: (c) => Boolean(c.question) },
+  { id: 'meetingAway', group: 'views', name: 'Put the meeting away', words: 'hide calendar dismiss', when: (c) => Boolean(c.meeting) },
   { id: 'home', group: 'views', name: 'Home', words: 'today focus', when: (c) => c.screen !== 'focus' },
   { id: 'inbox', group: 'views', keys: ['i'], key: 'i', name: 'Inbox', hint: (c) => (c.screen === 'inbox' ? 'home' : 'inbox'), words: 'process triage', when: (c) => c.screen !== 'inbox' },
   { id: 'all', group: 'views', keys: ['⌘/'], key: '⌘/', name: 'All tasks', hint: 'all tasks', words: 'everything', when: (c) => c.screen !== 'all' },
@@ -265,6 +270,10 @@ export const HELP = [
   { group: 'views', id: 'review', text: 'review: d daily, w weekly, m monthly' },
   { group: 'views', id: 'finish', text: 'in a review: it is done' },
   { group: 'views', id: 'all', text: 'all tasks, with the search field and the words you typed' },
+  { group: 'views', keys: 'Now: Weekly', text: 'a meeting, with the tasks for the people in it, from some minutes before it starts (⌘, turns this on). esc on one of them puts it away' },
+  { group: 'views', id: 'personYes', text: 'when a meeting asks who someone is: yes, that tag' },
+  { group: 'views', id: 'personOther', text: 'another tag' },
+  { group: 'views', id: 'personNone', text: 'nobody I have a tag for' },
   { group: 'views', id: 'floaterTop3', text: 'show pins and top 3 in the floater' },
   { group: 'views', id: 'back', text: 'back one step: clear the search, the filter, the grouping, then home, then the floater' },
   { group: 'app', id: 'settings', text: 'settings' },
