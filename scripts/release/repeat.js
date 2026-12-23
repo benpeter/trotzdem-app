@@ -7,6 +7,18 @@ import { pathToFileURL } from 'node:url';
 const LIMIT = 8;
 const NO_RUNNER_RE = /^The job was not acquired by Runner/;
 
+// A question again when GitHub did not answer: over hours that happens.
+export const patient = (ask, sleep, tries = 5) => async (...args) => {
+  for (let i = 1; ; i += 1) {
+    try {
+      return await ask(...args);
+    } catch (e) {
+      if (i === tries) throw e;
+      await sleep(i * 15_000);
+    }
+  }
+};
+
 // api: a GET below the repository; rerun: the failed jobs of a run again. Resolves with whether all went well.
 export async function repeat({ id, api, rerun, sleep, log }) {
   const look = () => api(`actions/runs/${id}`);
@@ -51,8 +63,9 @@ export async function repeat({ id, api, rerun, sleep, log }) {
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   const gh = (...args) => execFileSync('gh', ['api', ...args], { encoding: 'utf8', maxBuffer: 1 << 26 });
   const at = (path) => `repos/${process.env.GITHUB_REPOSITORY}/${path}`;
+  const sleep = (ms) => new Promise((r) => { setTimeout(r, ms); });
   process.exitCode = await repeat({
-    id: Number(process.argv[2]), api: async (path) => JSON.parse(gh(at(path))), rerun: async (id) => gh('--method', 'POST', at(`actions/runs/${id}/rerun-failed-jobs`)),
-    sleep: (ms) => new Promise((r) => { setTimeout(r, ms); }), log: console.log,
+    id: Number(process.argv[2]), api: patient(async (path) => JSON.parse(gh(at(path))), sleep), rerun: async (id) => gh('--method', 'POST', at(`actions/runs/${id}/rerun-failed-jobs`)),
+    sleep, log: console.log,
   }) ? 0 : 1;
 }

@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { whatsNew } from '../../scripts/release/changes.js';
 import { itemsOf, notesOf } from '../../scripts/release/notes.js';
 import { publish } from '../../scripts/release/publish.js';
-import { repeat } from '../../scripts/release/repeat.js';
+import { patient, repeat } from '../../scripts/release/repeat.js';
 import { start } from '../../scripts/release/start.js';
 import { problems } from '../../scripts/release/title.js';
 
@@ -189,6 +189,15 @@ test('a test that failed, or a run someone stopped, is never repeated', async ()
     assert.deepEqual((await repeated({ 1: { outcomes: [jobs] } })).again, [], JSON.stringify(jobs));
   }
   assert.deepEqual((await repeated({ 1: { outcomes: [[NO_RUNNER], [RED]] } })).again, [1]);
+});
+
+test('GitHub not answering for a moment does not end the watch', async () => {
+  let asked = 0;
+  const flaky = (times) => patient(async (x) => { asked += 1; if (asked <= times) throw new Error('502'); return x; }, async () => {});
+  assert.deepEqual([await flaky(4)('a'), asked], ['a', 5]);
+  asked = 0;
+  await assert.rejects(flaky(9)('a'), /502/);
+  assert.equal(asked, 5);
 });
 
 test('after a version the release it started is watched too', async () => {
