@@ -193,3 +193,16 @@ test('a #number that is a tag stays one; it shows in the text only where it is a
   const plain = task('look at #12 and PR 13 #now');
   assert.deepEqual([githubText(plain, repos).text, plain.tags], [displayText(plain), ['#12', '#now']]);
 });
+
+test('web: the addresses a task links to and where they are in the shown text', () => {
+  const of = (text) => {
+    const g = githubText(task(text), repos);
+    return g.web.map((w) => [g.text.slice(w.at, w.end), w.url]);
+  };
+  assert.deepEqual(of('Oven: [oven](https://example.com/oven) or https://example.org/a. #wf'), [['oven', 'https://example.com/oven'], ['https://example.org/a', 'https://example.org/a']]);
+  assert.deepEqual(of('[Re: \\[new\\] oven](message://%3Ca@b%3E)'), [['Re: [new] oven', 'message://%3Ca@b%3E']]);
+  assert.deepEqual(of(`Fix it ${PR(12, 'acme/web#12')} and acme/api#7`), [['acme/web#12', 'https://github.com/acme/web/pull/12']]);
+  assert.deepEqual(of('[[Kitchen]] and [task](tro://task/x) and acme/web#12'), []);
+  // The text is the same with and without them.
+  for (const text of ['[#now stuff](https://a.example) x', 'a [ b ](https://a.example)  c', '[x](https://a.example)']) assert.equal(githubText(task(text), repos).text, displayText(task(text)));
+});

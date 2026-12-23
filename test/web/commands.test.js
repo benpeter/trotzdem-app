@@ -8,7 +8,7 @@ const task = (x) => ({ id: 'a:1', text: 'Buy bread', labels: [], tags: [], tier:
 const ctx = (x = {}) => {
   const items = x.items ?? [task(x.item)];
   return {
-    items, item: items[0] ?? null, marked: items.length > 1, screen: 'focus', filter: null, group: null, active: null, link: null, undo: false, slack: true, obsidian: null,
+    items, item: items[0] ?? null, marked: items.length > 1, screen: 'focus', filter: null, group: null, active: null, link: null, at: null, links: 0, undo: false, slack: true, obsidian: null,
     native: true, github: false, floaterTop3: true, today: '2026-12-15', areas: [['h', 'home'], ['w', 'work']], suggestions: [], hotkeys: null, reviewsDue: [], tour: null, meeting: null, question: null, ...x,
   };
 };
@@ -248,14 +248,44 @@ test('⏎ says pause on the active task, in the hint bar, the menu and the key l
   assert.equal(keyList('', ctx(on)).find((r) => r.key === '⏎').id, 'pause');
 });
 
-test('! is the key for priority, u is free, ← and → are in the key list', () => {
+test('! is the key for priority, u is free', () => {
   assert.equal(BY_KEY.get('!'), 'priority');
   assert.equal(BY_KEY.get('u'), undefined);
   assert.equal(find('priority high', ctx())[0].key, '! 1');
-  assert.deepEqual([BY_KEY.get('ArrowLeft'), BY_KEY.get('ArrowRight')], ['before', 'last']);
-  assert.match(list(), /^← back to the row you were on before the cursor jumped; again: the first row$/m);
-  assert.match(list(), /^→ the last row$/m);
   assert.doesNotMatch(list(), /\bu\b/);
+});
+
+test('← → stay in the task and go through its links; with ⌘ they are the jumps in the list', () => {
+  assert.deepEqual(['ArrowRight', 'ArrowLeft', '⌘ArrowRight', '⌘ArrowLeft', 'End', 'Home'].map((k) => BY_KEY.get(k)), ['linkNext', 'linkBack', 'last', 'before', 'last', 'first']);
+  assert.match(list(), /^→ highlight the task's first link, then the next/m);
+  assert.match(list(), /^← back one link, from the first to the task$/m);
+  assert.match(list(), /^⌘← back to the row you were on before the cursor jumped; again: the first row$/m);
+  assert.match(list(), /^⌘→ the last row$/m);
+  assert.match(list(), /^o ⌘⏎ open the highlighted link; without one the note/m);
+});
+
+test('with a link highlighted the hint bar and the menu name what opens', () => {
+  const on = { link: 'x', links: 3, at: { name: 'web-shop#12' }, back: 'back to the task' };
+  assert.deepEqual(bar(on).slice(0, 3), ['⏎ o open web-shop#12', 'x done', 'n new']);
+  assert.ok(bar(on).includes('← → links') && bar(on).includes('esc back to the task'));
+  assert.ok(!bar({ ...on, links: 1 }).includes('← → links'));
+  assert.deepEqual(bar({ ...on, item: { active: true }, active: task({ active: true }) })[0], '⏎ o open web-shop#12');
+  assert.equal(names(on).note, 'Open web-shop#12');
+  assert.deepEqual(commandsFor(ctx(on)).find((r) => r.id === 'note').key, 'o ⌘⏎');
+  assert.equal(found('open', on)[0], 'Open web-shop#12');
+  // ⏎ opens the link then, so it is not what works on the task.
+  assert.equal(commandsFor(ctx(on)).find((r) => r.id === 'activate').key, null);
+  assert.ok(ids(on).includes('linkNext') && ids(on).includes('linkBack'));
+  assert.ok(ids({ links: 2 }).includes('linkNext') && !ids({ links: 2 }).includes('linkBack') && !ids().includes('linkNext'));
+});
+
+test('⌘⏎ is o, but finishes a review where one is open', () => {
+  const key = (x) => commandsFor(ctx(x)).find((r) => r.id === 'note').key;
+  assert.equal(key(), 'o ⌘⏎');
+  assert.equal(key({ screen: 'daily' }), 'o');
+  assert.equal(BY_KEY.get('⌘Enter'), 'finish');
+  assert.equal(found('⌘⏎')[0], 'Open the note');
+  assert.equal(found('⌘⏎', { screen: 'daily' })[0], 'Finish the review');
 });
 
 test('a folder without tasks offers the first tasks, and they can go again in one step', () => {
