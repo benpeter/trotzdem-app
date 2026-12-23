@@ -1,5 +1,7 @@
 # Trotzdem app
 
+What it does, and the download for Mac: **[trotzdem.dev](https://trotzdem.dev)**
+
 A keyboard-first window for working through TRO tasks day to day. The tasks stay where they are:
 lines in a folder of Markdown notes. The app reads and edits those lines and keeps nothing outside the
 folder. It works with Obsidian but doesn't need it: an Obsidian vault is such a folder, and the tasks are
