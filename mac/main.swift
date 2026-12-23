@@ -375,6 +375,8 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScr
     let launchedAt = Date()
     // A tro:// link that came before the page could take it (opening Trotzdem with a link).
     var pendingLink: String?
+    // Whether someone is at the computer (presence.swift); looks while GitHub is on.
+    lazy var presence = Presence.ofThisMac { [weak self] away, done in self?.tellPresence(away, done) }
     #if !STORE
     // The Slack link whose workspace is being learned (learnSlackWorkspace); a newer one ends the watch.
     var slackWatch = 0
@@ -414,7 +416,10 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScr
         installHotKeyHandler()
         registerHotKeys()
         UNUserNotificationCenter.current().delegate = self
-        gateway.onStart = { [weak self] in self?.loadPage() }
+        gateway.onStart = { [weak self] in
+            self?.loadPage()
+            self?.presence.repeat()
+        }
         if let vault = VaultFolder.enter() {
             self.vault = vault
             gateway.start(vault: vault)
@@ -1074,6 +1079,16 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScr
         }
     }
 
+    // Not in the log: when someone was here is nobody's business.
+    func tellPresence(_ away: Bool, _ done: @escaping (Bool) -> Void) {
+        guard let base = gateway.base, let cookie = gateway.cookie else { return done(false) }
+        var req = TaskGateway.http(base, cookie: "\(cookie.name)=\(cookie.value)", "api/presence", ["away": away])
+        req.timeoutInterval = 5
+        URLSession.shared.dataTask(with: req) { _, res, _ in
+            DispatchQueue.main.async { done((res as? HTTPURLResponse)?.statusCode == 200) }
+        }.resume()
+    }
+
     #if !STORE
     // Listens for huddles while the settings say so (huddle.swift), and tells the settings page what macOS allows. Only
     // turning it on asks for the permission.
@@ -1291,6 +1306,8 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScr
         // Whom you are about to meet and how much there is for them; with privacy on, only how much.
         case "meeting":
             send(MeetingNotice.content(body, privacy: privacy))
+        // GitHub is on or off: only then it matters whether someone is here.
+        case "presence": body["on"] as? Bool ?? false ? presence.start() : presence.stop()
         case "status": setStatus(body["text"] as? String ?? "")
         #if !STORE
         case "huddles": huddles(on: body["on"] as? Bool, ask: body["ask"] as? Bool ?? false)

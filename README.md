@@ -459,7 +459,16 @@ date; the rest brings it back on the day. Trotzdem never finishes it for you and
 Trotzdem asks GitHub every minute, 5 minutes (the default), 15 minutes or hour, or only when it opens, and
 when you open the full window, at most once a minute. "Check now" asks at once. When GitHub can't be
 reached, the last known state stays, and the tooltip says from when it is. Merged and closed ones are asked for once
-an hour. A link no account can read has a crossed-out eye in front of it; the settings name its repository.
+an hour.
+
+While you're away from the computer it asks once an hour; "While you're away" in the settings makes that every 30 minutes, 2 or 4
+hours, just as often as otherwise, or not at all. It never asks more often than while you're there. You're away after 5
+minutes without keyboard, mouse or trackpad, in any app, and at once when the screen is locked or the display or the Mac
+sleeps. Back at the computer, GitHub is asked at once if the usual interval has passed since the last time, else when it has.
+For this, Trotzdem asks macOS how long ago the last input was, only while GitHub is on. It never sees what you type or
+click, needs no permission for it, and keeps no record of when you were there.
+
+A link no account can read has a crossed-out eye in front of it; the settings name its repository.
 
 It needs an account: without one it can't ask, and the settings and the top of the list say so. It takes as many as
 you have; for each repository it finds the one that can read it:

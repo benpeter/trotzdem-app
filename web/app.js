@@ -484,7 +484,12 @@ const putAway = (m) => meeting({ step: 'away', id: m.id }, 'Put away for this me
 // The Mac app shows the notification; the gateway hears that it did.
 const told = new Set();
 let huddlesTold = false;
+let presenceTold = null;
 function tellMeetings() {
+  if (native && state.view.presence !== presenceTold) {
+    presenceTold = state.view.presence;
+    native.postMessage({ type: 'presence', on: presenceTold });
+  }
   if (native && state.view.huddles !== huddlesTold) {
     huddlesTold = state.view.huddles;
     native.postMessage({ type: 'huddles', on: huddlesTold });
@@ -1640,6 +1645,9 @@ function showSettings(g) {
 const DELAYS = [0, 5, 10, 30, 60, 120, 300];
 // How often GitHub is asked, in minutes; 0 is only when Trotzdem opens (server/settings.js).
 const GITHUB_EVERY = [1, 5, 15, 60, 0];
+// The same while nobody is at the computer.
+const GITHUB_AWAY = ['same', 30, 60, 120, 240, 0];
+const AWAY_LABELS = { same: 'just as often', 30: 'every 30 minutes', 60: 'every hour', 120: 'every 2 hours', 240: 'every 4 hours', 0: 'not at all' };
 const EVERY_LABELS = { 1: 'every minute', 60: 'every hour', 0: 'only when Trotzdem opens' };
 // GitHub's pages for a new token, filled in with the least that works.
 const readOnlyToken = (owner) => 'https://github.com/settings/personal-access-tokens/new?name=Trotzdem&description=Reads+the+state+of+pull+requests+and+issues'
@@ -1863,6 +1871,9 @@ function changeGithub({ key, account, news, owner }, step) {
   else if (key === 'every') {
     const i = clamp(GITHUB_EVERY.indexOf(github.every) + step, 0, GITHUB_EVERY.length - 1);
     if (GITHUB_EVERY[i] !== github.every) saveSettings({ github: { every: GITHUB_EVERY[i] } });
+  } else if (key === 'away') {
+    const i = clamp(GITHUB_AWAY.indexOf(github.away) + step, 0, GITHUB_AWAY.length - 1);
+    if (GITHUB_AWAY[i] !== github.away) saveSettings({ github: { away: GITHUB_AWAY[i] } });
   } else if (key === 'check') {
     state.settings.gateway.github.running = true;
     request('/api/github/check', {}).then(showSettings, handleError);
@@ -1997,6 +2008,7 @@ function renderSettings() {
       const { every } = g.settings.github;
       const { checked: at, links, read, running } = g.github;
       if (row.key === 'every') return `‹ ${EVERY_LABELS[every] ?? `every ${every} minutes`} ›`;
+      if (row.key === 'away') return `‹ ${AWAY_LABELS[g.settings.github.away]} ›`;
       if (row.key === 'check') return running ? 'checking…' : at ? `last checked ${timeLabel(at)} <span class="size">${read} of ${links} links read</span>` : 'not checked yet';
       if (row.key === 'account') return accountHtml(row.account);
       return row.key === 'add' ? esc(state.settings.adding ?? '⏎ takes the token you copied') : 'opens GitHub';

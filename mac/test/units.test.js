@@ -106,3 +106,18 @@ test('the list of the top 3 goes to the iCloud that has reminders, never to anot
   assert.equal(run.stdout, '');
   assert.equal(run.status, 0);
 });
+
+test('someone at the computer or not: five minutes without input, locked, dark or asleep', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'tro-units-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const program = join(dir, 'presence');
+  const built = spawnSync('swiftc', ['-swift-version', '5', '-parse-as-library', join(mac, 'presence.swift'), join(mac, 'test/presence-checks.swift'), '-o', program], { encoding: 'utf8' });
+  assert.equal(built.status, 0, built.stderr);
+  const run = spawnSync(program, { encoding: 'utf8' });
+  assert.equal(run.stdout, '');
+  assert.equal(run.status, 0);
+  // It asks how long ago the last input was, and never listens to it.
+  const source = readFileSync(join(mac, 'presence.swift'), 'utf8') + readFileSync(join(mac, 'main.swift'), 'utf8');
+  assert.match(source, /secondsSinceLastEventType/);
+  assert.doesNotMatch(source, /CGEvent\.tapCreate|addGlobalMonitorForEvents|CGRequestListenEventAccess/);
+});
