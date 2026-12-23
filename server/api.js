@@ -101,7 +101,7 @@ export function createApi({
   const view = (name, filter = {}) => {
     need(!filter.group || GROUPS.includes(filter.group), `group by one of: ${GROUPS.join(', ')}`);
     const met = meetingsNow();
-    const v = { undo: undoStack.length > 0, tour: tour(), huddles: Boolean(meetings && settings.get().meetings.enabled && settings.get().meetings.slack), meetings: met.map(({ groups, size, people, ...m }) => ({ ...m, names: groups.map((g) => g.name) })), github: github?.on() ?? false, ...groupView(views[viewName(name)](vault.tasks(), today(), { pins: pins(), filter, github, repos: vault.repos(), asks: asks(), meetings: met }), filter.group, today()) };
+    const v = { undo: undoStack.length > 0, tour: tour(), huddles: Boolean(meetings && settings.get().meetings.enabled && settings.get().meetings.slack), meetings: met.map(({ groups, size, people, me, ...m }) => ({ ...m, names: groups.map((g) => g.name) })), github: github?.on() ?? false, ...groupView(views[viewName(name)](vault.tasks(), today(), { pins: pins(), filter, github, repos: vault.repos(), asks: asks(), meetings: met }), filter.group, today()) };
     // The app's own inbox note goes by what it is, whatever its file is called.
     const own = v.sections.find((s) => s.id === inbox);
     if (own) own.title = 'New';

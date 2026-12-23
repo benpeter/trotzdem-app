@@ -75,7 +75,8 @@ export function createCalendar({ bridge, settings, now = Date.now, log = () => {
     async info() {
       if (!settings().enabled) return { available: true, calendars: null, error: null };
       try {
-        return { available: true, calendars: await bridge.calendars(), error: null };
+        const calendars = await bridge.calendars();
+        return { available: true, calendars, error: calendars.length ? null : 'macOS lets Trotzdem read the calendar, but there is no calendar in it. If the Calendar app shows some, turn this off and on again.' };
       } catch (e) {
         return { available: true, calendars: null, error: e.message };
       }

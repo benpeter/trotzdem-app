@@ -90,7 +90,7 @@ export function createMeetings({ calendar, settings, now = Date.now, onChange })
     views({ tasks, people, today }) {
       const { notify } = settings();
       const soon = (m) => m.phase === 'soon' || (now() - m.start < JUST && (m.source !== 'calendar' || !settings().before));
-      return meetingViews(current(), { tasks, people, today }).map((m) => ({ ...m, notify: Boolean(notify && m.count && soon(m) && !notified.has(m.id)) }));
+      return meetingViews(current(), { tasks, people, today, own: [...new Set(calendar.meetings().map((m) => m.me))] }).map((m) => ({ ...m, notify: Boolean(notify && m.count && soon(m) && !notified.has(m.id)) }));
     },
     // ids: a meeting's, and that of the huddle it is held in.
     notified: (ids) => ids.forEach((id) => notified.add(id)),

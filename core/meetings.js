@@ -1,6 +1,7 @@
 // Whom you are meeting now, and the open tasks you have for them. A meeting is the same whatever says it (source): the
 // calendar (server/calendar.js) or a huddle in Slack:
-//   { source, id, title, start, end (null: not known), size: how many were asked, people: [{ name, address?, slack? }] }
+//   { source, id, title, start, end (null: not known), size: how many were asked, me?: one's own name in it,
+//     people: [{ name, address?, slack? }] }
 // Times are in milliseconds.
 import { fits, personName, tagName } from './people.js';
 
@@ -37,8 +38,10 @@ export function fromCalendar(events) {
     if (e.allDay || e.cancelled || e.declined || e.end - e.start > LONGEST) continue;
     const people = e.people.filter((p) => !p.me && !p.room && (p.address || p.name))
       .map((p) => ({ name: personName(p.name, p.address), ...(p.address ? { address: p.address.toLowerCase() } : {}) }));
+    const own = e.people.find((p) => p.me);
     const m = withPeople({
-      source: 'calendar', id: `calendar:${e.id}:${e.start}`, title: (e.title ?? '').trim(), start: e.start, end: e.end, size: e.people.filter((p) => !p.room).length, people: [],
+      source: 'calendar', id: `calendar:${e.id}:${e.start}`, title: (e.title ?? '').trim(), start: e.start, end: e.end, size: e.people.filter((p) => !p.room).length,
+      ...(own ? { me: personName(own.name, own.address) } : {}), people: [],
     }, people);
     // A copy that was forwarded, next to the original: once, by the original's title.
     const i = out.findIndex((x) => isCopy(x, m));
@@ -87,8 +90,9 @@ function joined(meetings, people) {
 }
 
 // What each meeting has: { …meeting, groups: [{ tag, name, tasks }], count, questions: [{ name, address?, slack?, tag } or
-// { meeting, tag }] }; those without anything are left out. meetings: from inWindow; people: the note (core/people.js).
-export function meetingViews(current, { tasks, people, today }) {
+// { meeting, tag }] }; those without anything are left out. meetings: from inWindow; people: the note (core/people.js); own: one's own
+// names, whose tags are offered for nobody.
+export function meetingViews(current, { tasks, people, today, own = [] }) {
   const meetings = joined(current, people);
   const open = tasks.filter((t) => !t.tags.includes('#doing') && (!t.start || t.start <= today || t.tags.includes('#wf')));
   const tags = [...new Set(open.flatMap(agenda))];
@@ -97,7 +101,8 @@ export function meetingViews(current, { tasks, people, today }) {
 
   function questionsOf(m) {
     const out = [];
-    const rest = new Set(tags);
+    const mine = [m.me, ...own].filter(Boolean);
+    const rest = new Set(tags.filter((tag) => !mine.some((name) => fits(name, tag))));
     for (const p of m.size > CROWD ? [] : m.people.filter((x) => !entryOf(x))) {
       const [best] = [...rest].map((tag) => {
         const entry = settled(tag);
