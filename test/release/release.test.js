@@ -281,3 +281,12 @@ test('the workflows: secrets only in the environment for tags, the store never b
   assert.match(readFileSync(join(root, 'scripts/release/start.js'), 'utf8'), /edition=download/);
   assert.doesNotMatch(readFileSync(join(root, 'scripts/release/start.js'), 'utf8') + workflow('version.yml') + workflow('repeat.yml'), /edition=store/);
 });
+
+test('CI runs once for a commit, and only a newer commit of the same pull request ends a run', () => {
+  const yml = workflow('ci.yml');
+  const on = yml.match(/^on:\n((?: .*\n)+)/m)[1];
+  assert.match(on, /^ {2}pull_request:/m);
+  assert.doesNotMatch(on, /^ {2}push:/m);
+  // A run for main or a tag has no pull request: its own id keeps it apart.
+  assert.match(yml, /group: ci-\$\{\{ github\.event\.pull_request\.number \|\| github\.run_id \}\}\n {2}cancel-in-progress: true/);
+});
