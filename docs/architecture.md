@@ -48,7 +48,7 @@ note), so it is two patches that undo together.
 | `GET /api/facets` | the areas, projects and free tags of open tasks, with counts, most used first |
 | `GET /api/suggest?id=&raw=` | labels suggested for a task from similar tasks (or a chat model), keyed `4` to `0`, and where they came from (`neighbours`, `model`, `off`) |
 | `GET /api/settings` | this Mac's settings (the suggestion model, the bar per kind of label, the Reminders harvest), the models on offer, and Reminders: whether the helper is there, its lists once the harvest is on, or why not, and `top3`: the title of the top 3's list, whether it is in iCloud, or what is in the way |
-| `POST /api/settings` | `{ suggest: { model, bars: { area, project, tag, wf } }, reminders: { enabled, after, top3: { enabled } } }`, any part of it; loads the new model in the background, and puts the top 3 in Reminders or takes them out |
+| `POST /api/settings` | `{ suggest: { model, bars: { area, project, tag, wf } }, reminders: { enabled, after, top3: { enabled } } }`, any part of it; loads a new model in the background, and puts the top 3 in Reminders or takes them out |
 | `GET /api/reminders/list?id=` | what a Reminders list would give, without taking it: `{ id, title, open, repeating }` |
 | `POST /api/reminders/confirm` | `{ list, after, open }`: the list to harvest from now on, and `complete` or `delete`; `open` is the number the question said, with more by now it fails with 409. Harvests at once; answers like `GET /api/settings`, with `harvested` |
 | `POST /api/reminders/harvest` | moves the open reminders of the confirmed list to the inbox now, and syncs the top 3; `{ added, skipped, error? }` |
