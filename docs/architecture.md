@@ -195,7 +195,8 @@ added again. The app starts the gateway, so macOS asks Trotzdem for the permissi
 
 Which list that is, and that its reminders are deleted, is only ever set by `POST /api/reminders/confirm`, with the number of
 reminders the question named; `POST /api/settings` refuses both, and no setting starts a harvest. The page looks through
-the lists on its own (`web/choice.js`). Turning the harvest on forgets the list. Every harvest that took something is
+the lists on its own (`web/choice.js`). Turning the harvest on forgets the list. Undoing a confirmation
+sets the list back first, reopens the reminders (`reopen <ids>`, all or none), and only then takes the lines out of the inbox. Every harvest that took something is
 logged with its number and what started it, never with titles.
 
 `server/top3.js` keeps today's top 3 in a list of their own, with five more commands of the helper

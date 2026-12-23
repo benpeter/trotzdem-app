@@ -128,6 +128,22 @@ func items(list id: String, completed: Bool = false) {
     })
 }
 
+// All or none: the tasks they became go from the notes only when every one is open again.
+func reopen(_ ids: [String]) {
+    let s = store()
+    do {
+        for id in ids {
+            guard let r = s.calendarItem(withIdentifier: id) as? EKReminder else { fail("one of them is gone from Reminders") }
+            r.isCompleted = false
+            try s.save(r, commit: false)
+        }
+        try s.commit()
+    } catch {
+        fail(error.localizedDescription)
+    }
+    output(["done": ids.count])
+}
+
 // Reminders that are gone already count as done.
 func finish(_ ids: [String], delete: Bool) {
     let s = store()
@@ -201,13 +217,14 @@ func rename(_ id: String, title: String) {
         case ("items", 2): items(list: args[1])
         case ("complete", 2...): finish(Array(args.dropFirst()), delete: false)
         case ("delete", 2...): finish(Array(args.dropFirst()), delete: true)
+        case ("reopen", 2...): reopen(Array(args.dropFirst()))
         case ("create-list", 2): createList(args[1])
         case ("delete-list", 2): deleteList(args[1])
         case ("all", 2): items(list: args[1], completed: true)
         case ("add", 4): add(list: args[1], title: args[2], url: args[3])
         case ("rename", 3): rename(args[1], title: args[2])
         default:
-            fail("usage: tro-reminders lists | items <list id> | complete <id>... | delete <id>... | create-list <title>"
+            fail("usage: tro-reminders lists | items <list id> | complete <id>... | delete <id>... | reopen <id>... | create-list <title>"
                 + " | delete-list <list id> | all <list id> | add <list id> <title> <url> | rename <id> <title>")
         }
     }

@@ -17,6 +17,8 @@ export function remindersBridge(helper) {
     items: (list) => run('items', list),
     complete: (ids) => run('complete', ...ids),
     remove: (ids) => run('delete', ...ids),
+    // All of them or none: one that is gone from Reminders is an error.
+    reopen: (ids) => run('reopen', ...ids),
     all: (list) => run('all', list),
     createList: (title) => run('create-list', title),
     deleteList: (list) => run('delete-list', list),
@@ -32,9 +34,12 @@ export function createHarvester({ bridge, settings, append, today, log = () => {
   const unfinished = new Set();
   let running = null;
   let lastError = null;
+  // What the last harvest completed: { patch: its lines in the inbox, ids }. Deleted ones cannot come back.
+  let taken = null;
 
   async function run() {
     const { enabled, list, after } = settings();
+    taken = null;
     if (!enabled || !list) return { added: 0, skipped: 0 };
     let items;
     try {
@@ -45,13 +50,14 @@ export function createHarvester({ bridge, settings, append, today, log = () => {
     // A repeating reminder stays: completing it makes the next one, which the next harvest would take.
     const skipped = items.filter((r) => r.recurring).length;
     const fresh = items.filter((r) => !r.recurring && !unfinished.has(r.id));
-    if (fresh.length) await append(fresh.map((r) => reminderLine(r, today())));
+    const patch = fresh.length ? await append(fresh.map((r) => reminderLine(r, today()))) : null;
     for (const r of fresh) unfinished.add(r.id);
     const ids = items.filter((r) => unfinished.has(r.id)).map((r) => r.id);
     if (!ids.length) return { added: fresh.length, skipped };
     try {
       await (after === 'delete' ? bridge.remove(ids) : bridge.complete(ids));
       for (const id of ids) unfinished.delete(id);
+      if (patch && after === 'complete') taken = { patch, ids: fresh.map((r) => r.id) };
     } catch (e) {
       return { added: fresh.length, skipped, error: e.message };
     }
@@ -81,6 +87,9 @@ export function createHarvester({ bridge, settings, append, today, log = () => {
       await running?.catch(() => {});
       return harvest(why);
     },
+    taken: () => taken,
+    reopen: (ids) => bridge.reopen(ids),
+    complete: (ids) => bridge.complete(ids),
     idle: async () => { await running; },
     // What a list would give, without taking it: { id, title, open, repeating }, or null when there is none.
     async look(id) {

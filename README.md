@@ -346,7 +346,8 @@ Trotzdem may use Reminders; then look through your lists with `←` `→`, start
 Looking takes nothing. `⏎` on a list asks first, with its name and the number of open reminders: "Move the 5 open reminders of
 “Shopping” to your inbox and complete them there?" Only a second `⏎` makes it the list and moves them; `esc`, or going
 elsewhere, leaves everything as it was. Having them deleted in Reminders instead of completed is asked the same way. After
-you turn the harvest off and on, choose the list again.
+you turn the harvest off and on, choose the list again. `⌘Z` takes a list you just confirmed back: the tasks leave the
+inbox, their reminders are open again, and the list is the one before. Reminders you had deleted can't come back.
 
 Every minute, and each time the full view opens, the open reminders of the confirmed list become inbox
 tasks, oldest first: the title, then the notes and the link, the priority (high, medium, low as
