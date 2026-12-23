@@ -7,10 +7,10 @@ import { createDelete } from '/delete.js';
 import { createIdle } from '/idle.js';
 import { linkStep, linkStops, linkWords } from '/links.js';
 import { browse, modelNote, questionOf, shown as shownChoice, shownModel } from '/choice.js';
-import { LINKS, OPTIONS, PAGES, noteOf, pageName, pageRows, search as findSettings, settingRows } from '/settings.js';
+import { LINKS, OPTIONS, PAGES, noteOf, pageName, pageRows, search as findSettings, settingRows, delayLabel, nextDelay } from '/settings.js';
 import { asking, headline, inShort, notice, withThings } from '/meetings.js';
 import { obsidianUrl, parseTaskUrl, slackLink, taskUrl } from '/core/links.js';
-import { quick, tokenAt } from '/core/quick.js';
+import { quick, signsAt, tokenAt, valuesAt } from '/core/quick.js';
 import { setPriority, setProject, setTag } from '/core/task.js';
 import { setBody, setTitle, taskBody, taskTitle } from '/core/title.js';
 import { letterKeys, movedId } from '/core/views.js';
@@ -934,6 +934,9 @@ function collapse() {
 
 // Prompt line: find, new task, edit text, exact dates
 
+// The signs come when typing pauses for this long (ms), so a list doesn't flash up at each space.
+const SIGNS_AFTER = 400;
+
 function openPrompt(kind, { label, value = '', placeholder = '', item = null, items = item ? [item] : [] }) {
   state.prompt = { kind, item, items, given: value.trim(), pick: -1, closed: false, plain: [], taken: [], fresh: [] };
   if (QUICK.includes(kind) || kind === 'line') loadFacets();
@@ -1014,11 +1017,18 @@ function offers(p) {
       const list = { '@': () => people().map((x) => `@${x}`), '+': () => names(projects).map((x) => `+${x}`), '#': () => ['#now', '#next', '#later', ...names(areas).map((x) => `#a/${x}`), ...names(tags)] }[token.sign]();
       return { ...token, list: ranked(list, token.typed).filter((x) => x.name !== token.sign + token.typed) };
     }
-    const { offer } = p.kind === 'capture' ? understood(p) : {};
-    return { list: offer ? [{ name: offer.src, at: [], label: offer.label, day: true }] : [] };
+    if (p.kind !== 'capture') return { list: [] };
+    const cursor = el.input.selectionStart;
+    const values = valuesAt(value, cursor, state.view.today);
+    if (values) return { ...values, list: values.list.map((x) => ({ ...x, at: [] })) };
+    const { offer, found } = understood(p);
+    const day = offer ? [{ name: offer.src, at: [], label: offer.label, day: true }] : [];
+    // The signs, unless esc sent them away for this task; while words are typed they wait for a pause.
+    const signs = p.noSigns || p.typing ? null : signsAt(value, cursor, found);
+    return { ...signs, signs: Boolean(signs), list: [...day, ...(signs?.list ?? []).map((x) => ({ name: x.sign, at: [], label: x.meaning, sign: true }))] };
   };
   const o = some();
-  return { ...o, list: p.closed ? [] : o.list.slice(0, 6) };
+  return { ...o, list: p.closed ? [] : o.list.slice(0, p.kind === 'capture' ? 8 : 6) };
 }
 
 // What the text says, for a new task or a title. What was there before the person typed stays text.
@@ -1042,6 +1052,17 @@ function pickOne(list, typed) {
 
 // Takes an offer into the text; in a field for one name that is the answer.
 async function take(p, o, x) {
+  // A sign is the start of something: its values come next.
+  if (x.sign) {
+    const { value } = el.input;
+    const head = value.slice(0, o.from) + x.name + (/[@#+!]/.test(x.name) ? '' : ' ');
+    const tail = value.slice(o.to).trimStart();
+    el.input.value = tail ? `${head} ${tail}` : head;
+    el.input.setSelectionRange(head.length, head.length);
+    p.pick = -1;
+    render();
+    return;
+  }
   if (x.day) p.taken.push(x.name);
   const text = x.day ? el.input.value.trimEnd() : el.input.value.slice(0, o.from) + x.name;
   const rest = x.day ? '' : el.input.value.slice(o.to).trimStart();
@@ -1058,7 +1079,7 @@ function renderPrompt() {
   const o = p ? offers(p) : { list: [] };
   if (p) p.pick = Math.min(p.pick, o.list.length - 1);
   el.offers.hidden = !o.list.length;
-  el.offers.innerHTML = o.list.map((x, i) => `<div role="option" id="offer-${i}" data-n="${i}" aria-selected="${i === p.pick}"${i === p.pick ? ' class="sel"' : ''}><span class="name">${lit(x.name, x.at)}</span>${x.label ? `<span class="is">${esc(x.label)}</span>` : ''}${i === Math.max(p.pick, 0) ? '<kbd>tab</kbd>' : ''}</div>`).join('');
+  el.offers.innerHTML = o.list.map((x, i) => `<div role="option" id="offer-${i}" data-n="${i}" aria-selected="${i === p.pick}"${x.sign ? ` aria-label="${esc(`${x.label}, ${x.name}`)}"` : ''}${i === p.pick || x.sign ? ` class="${[i === p.pick && 'sel', x.sign && 'sign'].filter(Boolean).join(' ')}"` : ''}><span class="name">${lit(x.name, x.at)}</span>${x.label ? `<span class="is">${esc(x.label)}</span>` : ''}${i === Math.max(p.pick, 0) ? '<kbd>tab</kbd>' : ''}</div>`).join('');
   el.offers.querySelector('.sel')?.scrollIntoView({ block: 'nearest' });
   el.input.setAttribute('aria-expanded', o.list.length > 0);
   if (p?.pick >= 0) el.input.setAttribute('aria-activedescendant', `offer-${p.pick}`);
@@ -1070,6 +1091,10 @@ function renderPrompt() {
     ...(given(q).length ? [`<span>${k('⇧tab', 'last one as text')}</span>`] : []),
     ...(q.unknown && !o.list.length ? [`<span>${esc(q.unknown.src)} is new: ${k('⌘N', 'adds it')}</span>`] : []),
   ].join('');
+  // The list stands under what was understood, so both can be read.
+  el.offers.style.top = q && el.understood.innerHTML ? `${el.understood.getBoundingClientRect().bottom - el.prompt.getBoundingClientRect().top + 4}px` : '';
+  // A list nobody chose from yet is silent: VoiceOver hears once, in the empty field, that there is one.
+  if (o.signs && o.list.length && p.pick < 0 && !el.input.value) el.said.textContent = `You can add: ${o.list.map((x) => x.label.split(',')[0]).join(', ')}. Down arrow to choose, or just type.`;
 }
 
 function openProjectPrompt(items) {
@@ -1319,12 +1344,21 @@ el.input.addEventListener('input', () => {
     state.query = el.input.value;
     scheduleLoad();
   } else if (state.prompt) {
-    Object.assign(state.prompt, { pick: -1, closed: false });
+    const p = state.prompt;
+    Object.assign(p, { pick: -1, closed: false, typing: p.kind === 'capture' && el.input.value !== '' });
+    clearTimeout(p.pause);
+    if (p.typing) {
+      p.pause = setTimeout(() => {
+        p.typing = false;
+        if (state.prompt === p) render();
+      }, SIGNS_AFTER);
+    }
     render();
   }
 });
 // The cursor may have come to another word.
 el.input.addEventListener('click', () => state.prompt && render());
+el.input.addEventListener('keyup', (e) => state.prompt?.kind === 'capture' && ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key) && render());
 el.offers.addEventListener('mousedown', (e) => e.preventDefault());
 el.offers.addEventListener('click', async (e) => {
   const option = e.target.closest('[data-n]');
@@ -1351,6 +1385,7 @@ el.input.addEventListener('keydown', async (e) => {
     // In running text it closes only the list.
     if (free && o.list.length) {
       p.closed = true;
+      if (o.signs) p.noSigns = true;
       render();
     } else closePrompt();
     return;
@@ -1657,8 +1692,6 @@ function showSettings(g) {
   render();
 }
 
-// How long the Mac app keeps the full view after Trotzdem loses focus, in seconds.
-const DELAYS = [0, 5, 10, 30, 60, 120, 300];
 // How often GitHub is asked, in minutes; 0 is only when Trotzdem opens (server/settings.js).
 const GITHUB_EVERY = [1, 5, 15, 60, 0];
 // The same while nobody is at the computer.
@@ -1673,8 +1706,6 @@ const CLASSIC_TOKEN = 'https://github.com/settings/tokens/new?description=Trotzd
 let madeFor = null;
 const inWords = (list) => new Intl.ListFormat('en-GB').format(list);
 const few = (list) => (list.length > 5 ? inWords([...list.slice(0, 4), `${list.length - 4} more`]) : inWords(list));
-
-const delayLabel = (s) => (s === 0 ? 'right away' : s < 60 ? `after ${s} s` : `after ${s / 60} min`);
 
 // Recording a shortcut: the next key with ⌘, ⌥ or ⌃ is it; ⌫ goes back to the default, esc keeps the old one.
 // The app lets go of its shortcuts meanwhile, so pressing one of them reaches the page.
@@ -1834,8 +1865,7 @@ function changeSetting(row, step) {
     return;
   }
   if (row.kind === 'delay') {
-    const i = DELAYS.findIndex((d) => d >= state.settings.collapseDelay);
-    native.postMessage({ type: 'setCollapseDelay', seconds: DELAYS[clamp((i < 0 ? DELAYS.length - 1 : i) + step, 0, DELAYS.length - 1)] });
+    native.postMessage({ type: 'setCollapseDelay', seconds: nextDelay(state.settings.collapseDelay, step) });
     return;
   }
   if (row.kind === 'github') {

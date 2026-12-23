@@ -14,9 +14,10 @@ TRO is the method (tiers, top 3, reviews) and keeps its name, as do the `tro://`
 On macOS it is a small translucent floater that shows the task you're working on, and optionally
 your pinned tasks and today's top 3. The menu bar shows the task you're working on too. Click
 either, press `⌃⌥T` or `⌥⌘T`, or `⌘-Tab` to Trotzdem, and it expands to the full view. `esc` or the
-shortcut shrinks it back at once (and the app you came from gets the keyboard again); click anywhere
-else and it shrinks 30 seconds later, unless you come back first (`⌘,` changes the wait, down to
-right away); until then other windows can cover it. Back within 30 seconds of it shrinking, the full view is where you left it (the inbox,
+shortcut shrinks it back at once (and the app you came from gets the keyboard again). The floater stays on top of
+everything; the full view is a window like any other, which other windows can cover. While it is covered, the shortcut
+brings it back to the front. Go to another app and it shrinks 30 seconds later, unless you come back first (`⌘,` changes
+the wait, from right away to never). Back within 30 seconds of it shrinking, the full view is where you left it (the inbox,
 say); after that it opens on the focus list. The floater can be moved and resized; it remembers its size, position and screen, and
 the full view remembers its size, or the place the Window menu gave it (below).
 
@@ -218,6 +219,11 @@ In a new task (`n`) you can type what the keys `d`, `@`, `+`, `#` and `!` would 
 | `Order tiles +kitchen` | the project, if it is in use |
 | `#a/home`, `#now`, `#errand` | tags, as your notes write them |
 | `!1` to `!5` | priority, highest to lowest |
+| `📅 fri`, `🛫 mon`, `🔁 every week` | due date, start date (hidden until then), repeat; anywhere in the text, with the days from above |
+
+You don't have to know the signs. In the empty field, and when you pause at the start of a word, a list shows `📅` `🛫` `@` `#` `+` `!` `🔁`
+with what they mean. Typing a meaning finds its sign, too (`due`, `person`, `repeat`). `tab` or `↓` takes one, and its values come next: days for
+the dates, people for `@`. `⏎` still adds the task, and `esc` sends the signs away until the next task.
 
 While you type `@`, `+` or `#`, a list shows the ones in use: `tab` takes the first, `↑` `↓` choose another, `tab` or `⏎` takes that
 one, `esc` closes the list. `⇧tab` turns the last thing understood back into plain text, and once more the one before. A person

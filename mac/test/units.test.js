@@ -121,3 +121,14 @@ test('someone at the computer or not: five minutes without input, locked, dark o
   assert.match(source, /secondsSinceLastEventType/);
   assert.doesNotMatch(source, /CGEvent\.tapCreate|addGlobalMonitorForEvents|CGRequestListenEventAccess/);
 });
+
+test('the full view is an ordinary window, the floater floats, and it can stay for good', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'tro-units-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const program = join(dir, 'window');
+  const built = spawnSync('swiftc', ['-swift-version', '5', '-parse-as-library', join(mac, 'window.swift'), join(mac, 'test/window-checks.swift'), '-o', program], { encoding: 'utf8' });
+  assert.equal(built.status, 0, built.stderr);
+  const run = spawnSync(program, { encoding: 'utf8' });
+  assert.equal(run.stdout, '');
+  assert.equal(run.status, 0);
+});

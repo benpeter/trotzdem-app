@@ -95,7 +95,8 @@ and the mail or Slack icon), for `→` `←` and for the frame `web/app.js` draw
 and what the key list says. The key handler, the hint bar, the key list (`?`) and the menu of `⌘K` read it; the last two are one card in the page; `RUN` in `web/app.js` does
 the work, and `Controller.command` in `mac/main.swift` what only the app can. A test fails when a key has no entry.
 
-`core/quick.js` reads a new task typed in one go: what is sure, what is only offered, and what stays text. The page shows it
+`core/quick.js` reads a new task typed in one go: what is sure, what is only offered, and what stays text. It also has the signs the
+field offers (`SIGNS`) and the values after each, so nothing is offered that isn't understood. The page shows it
 and sends the text and the rest apart (`set`), so the gateway writes the line with the same functions the keys use.
 
 `server/github.js` asks GitHub about the references in open tasks (`core/mentions.js` finds them; a short mention of one the task names in full is only a link), once the settings
@@ -138,15 +139,20 @@ Chrome are named in a temporary exception for Apple events (`mac/entitlements/st
 `com.apple.remindd` in one for Mach lookups: EventKit reads Reminders through it, and the calendars
 entitlement opens only `com.apple.CalendarAgent`.
 
-`mac/main.swift` is a non-activating floating panel with a web view, the same kind of window as
-Spotlight. It takes the keyboard without taking focus from the app you were in, and collapses a
-while after it loses the keyboard (`collapseDelay` in its defaults, 30 s; the page reads it with
-`collapseDelay` and sets it with `setCollapseDelay`); getting the keyboard back in time keeps it open.
-While it waits it is an ordinary window (normal level, ordered behind the other app's front window),
-so the app you went to covers it; the floater and the full view with the keyboard float on top.
+`mac/main.swift` has one window, a panel with a web view, in two roles (`mac/window.swift`). The floater is on the floating
+level, in all Spaces and over full-screen apps, and a click on it takes no focus from the app you are in. The full view is
+an ordinary window: on the normal level, in the Space it was opened in, and Trotzdem is the active app while it has the
+keyboard. macOS fixes whether a click on a window activates its app when the window is made, so this one is non-activating
+and the full view activates Trotzdem itself (`bringForward`); where macOS refuses that,
+as after a global shortcut, it opens its own bundle, which activates it like a click in the Dock. The app that was active before is remembered: it gets the
+keyboard back when the full view shrinks, and `⌥⌘]` reads it when the full view is in front.
 
-Because the panel doesn't activate Trotzdem, the menu bar stays the other app's and menu key equivalents
-never fire. `Panel.performKeyEquivalent` sends the app's own keys itself: `⌘Q` `⌘R`, the Edit keys,
+The full view shrinks a while after another app came to the front (`collapseDelay` in its defaults, 30 s, -1 for never; the
+page reads it with `collapseDelay` and sets it with `setCollapseDelay`); coming back in time keeps it open. Covered by other
+windows, it gets small first and floats after that. `mac/test/window.test.js` checks all this on the screen of the CI
+machine.
+
+With the floater the menu bar is the other app's and menu key equivalents never fire. `Panel.performKeyEquivalent` sends the app's own keys itself: `⌘Q` `⌘R`, the Edit keys,
 the View menu's `⌘+` `⌘−` `⌘0`, and the Window menu's `⌘M` `⌘W` `⌘H` and `⌃🌐` keys (the floater is Trotzdem's minimized window). The Window menu is Trotzdem's own rather than
 `NSApp.windowsMenu`, whose items AppKit fills in, because the full view opens beside the floater
 (`fullFrame`). Fill, Center, a half or a quarter is kept as `fullPlaced` in the defaults, and the

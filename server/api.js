@@ -475,7 +475,7 @@ export function createApi({
     let out = line;
     for (const { kind, value, create = false } of set) {
       const [action, x] = {
-        due: ['due', value], priority: ['priority', value], project: ['project', value],
+        due: ['due', value], start: ['start', value], repeat: ['repeat', value], priority: ['priority', value], project: ['project', value],
         person: ['tags', [...parseTaskLine(out).tags.filter(isFreeTag), `#agenda/${value}`]],
       }[kind] ?? [];
       need(action, `unknown: ${kind}`);
