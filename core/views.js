@@ -9,6 +9,7 @@ export const TOP3_TAG = '#top3';
 export const WF_TAG = '#wf';
 export const TIERS = ['now', 'next', 'later'];
 
+const HUB_RE = /^https?:\/\/(?:[\w-]+\.)?github\.com\//i;
 const tierOf = (t) => TIERS.find((x) => t.tags.includes(`#${x}`)) ?? null;
 // Unprocessed in TRO terms: no tier and not waiting for.
 export const isInbox = (t) => !tierOf(t) && !t.tags.includes(WF_TAG);
@@ -70,7 +71,7 @@ const byDue = (a, b) => {
 
 // repos: the repositories the notes name (core/mentions.js).
 // github: the states of a task's GitHub links and whether it is back from waiting (server/github.js), when that is on.
-export function toItem(t, today, { pinned = false, github = null, repos, asks = null } = {}) {
+export function toItem(t, today, { pinned = false, github = null, sources = null, repos, asks = null } = {}) {
   const { text, links, web } = githubText(t, repos);
   const area = t.tags.find((x) => x.startsWith('#a/'))?.slice(3) ?? null;
   return {
@@ -108,10 +109,14 @@ export function toItem(t, today, { pinned = false, github = null, repos, asks = 
     mail: mailLink(t.description),
     slack: slackLink(t.description),
     link: firstLink(t.description),
+    // A page of GitHub's it links to, for the logo.
+    hub: links[0]?.url ?? web.find((w) => HUB_RE.test(w.url))?.url ?? null,
     refs: github?.refs(t) ?? [],
     back: github?.back(t) ?? null,
     news: github?.news(t) ?? null,
     ask: asksAgain(t, today, asks),
+    // Why nobody waits for it any more, when a source made it (server/sources.js).
+    gone: sources?.gone(t) ?? null,
   };
 }
 
@@ -124,11 +129,11 @@ export function movedId(id, before, after) {
 }
 
 // meetings: whom one meets now or in a moment, with their tasks (core/meetings.js); those show there, not in their place.
-export function focusView(all, today, { pins = [], filter = {}, github = null, repos, asks = null, meetings = [] } = {}) {
+export function focusView(all, today, { pins = [], filter = {}, github = null, sources = null, repos, asks = null, meetings = [] } = {}) {
   const active = all.find((t) => t.tags.includes(ACTIVE_TAG)) ?? null;
   const tasks = all.filter((t) => matchesFilter(t, filter));
   const pinned = resolvePins(pins, all);
-  const item = (t) => toItem(t, today, { pinned: pinned.includes(t), github, repos, asks });
+  const item = (t) => toItem(t, today, { pinned: pinned.includes(t), github, sources, repos, asks });
   // Waiting tasks with news on GitHub, and those that ask again.
   const back = (t) => Boolean(github?.back(t)) || asksAgain(t, today, asks);
   // Pinned tasks show even before their start date: pinning says "keep this in view". So do those that are back.
@@ -173,11 +178,11 @@ function countsOf(tasks) {
 }
 
 // The inbox to process, one section per file: files with the oldest task first, tasks in file order.
-export function inboxView(all, today, { pins = [], filter = {}, github = null, repos, asks = null } = {}) {
+export function inboxView(all, today, { pins = [], filter = {}, github = null, sources = null, repos, asks = null } = {}) {
   const active = all.find((t) => t.tags.includes(ACTIVE_TAG)) ?? null;
   const tasks = all.filter((t) => matchesFilter(t, filter));
   const pinned = resolvePins(pins, all);
-  const item = (t) => toItem(t, today, { pinned: pinned.includes(t), github, repos, asks });
+  const item = (t) => toItem(t, today, { pinned: pinned.includes(t), github, sources, repos, asks });
   const files = new Map();
   for (const t of tasks.filter(isInbox)) files.set(t.path, [...(files.get(t.path) ?? []), t]);
   const oldest = (list) => list.map((t) => t.created ?? '').sort()[0];
@@ -192,11 +197,11 @@ export function inboxView(all, today, { pins = [], filter = {}, github = null, r
 }
 
 // Every open task, the active and deferred ones too: by tier, then waiting for and the inbox.
-export function allView(all, today, { pins = [], filter = {}, github = null, repos, asks = null } = {}) {
+export function allView(all, today, { pins = [], filter = {}, github = null, sources = null, repos, asks = null } = {}) {
   const active = all.find((t) => t.tags.includes(ACTIVE_TAG)) ?? null;
   const tasks = all.filter((t) => matchesFilter(t, filter));
   const pinned = resolvePins(pins, all);
-  const item = (t) => toItem(t, today, { pinned: pinned.includes(t), github, repos, asks });
+  const item = (t) => toItem(t, today, { pinned: pinned.includes(t), github, sources, repos, asks });
   const waiting = (t) => t.tags.includes(WF_TAG);
   const of = (pred) => tasks.filter(pred).sort((a, b) => byPriority(a, b) || byDue(a, b)).map(item);
   const sections = [
@@ -326,11 +331,11 @@ export function groupView(v, by, today) {
   return { ...v, sections: sections.filter((s) => s.tasks.length), group: by };
 }
 
-export function reviewView(kind, all, today, { pins = [], filter = {}, github = null, repos, asks = null } = {}) {
+export function reviewView(kind, all, today, { pins = [], filter = {}, github = null, sources = null, repos, asks = null } = {}) {
   const active = all.find((t) => t.tags.includes(ACTIVE_TAG)) ?? null;
   const tasks = all.filter((t) => matchesFilter(t, filter));
   const pinned = resolvePins(pins, all);
-  const item = (t) => toItem(t, today, { pinned: pinned.includes(t), github, repos, asks });
+  const item = (t) => toItem(t, today, { pinned: pinned.includes(t), github, sources, repos, asks });
   const { sections, notes } = REVIEW_BUILDERS[kind](tasks, today, item);
   return {
     today,

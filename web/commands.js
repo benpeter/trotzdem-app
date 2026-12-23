@@ -85,6 +85,8 @@ export const COMMANDS = [
 
   { id: 'settings', group: 'app', keys: ['⌘,'], key: '⌘,', name: 'Settings', hint: 'settings', words: 'preferences options', when: () => true },
   { id: 'github', group: 'app', name: 'Check GitHub now', words: 'PR pull request issue refresh sync', when: (c) => c.github },
+  { id: 'update', group: 'app', name: (c) => (c.update?.state === 'link' ? `Get ${c.update.version}` : `Install ${c.update?.version}`), words: 'update upgrade new version', when: (c) => ['out', 'link'].includes(c.update?.state) },
+  { id: 'updateCheck', group: 'app', name: 'Check for a new version', words: 'update upgrade', when: (c) => Boolean(c.updates) },
   { id: 'larger', group: 'app', key: '⌘+', name: 'Larger text', words: 'font size zoom in bigger', native: true },
   { id: 'smaller', group: 'app', key: '⌘−', name: 'Smaller text', words: 'font size zoom out', native: true },
   { id: 'normal', group: 'app', key: '⌘0', name: 'Normal text size', words: 'font zoom reset', native: true },
@@ -344,6 +346,10 @@ export function hintBar(c) {
   const t = c.item;
   if (c.question && !c.at) {
     return [{ key: 'y', label: 'yes' }, { key: '⇧Y', label: 'another tag' }, { key: '⇧N', label: c.question.meeting ? 'no' : 'nobody' }, ...(t ? [h('activate'), h('done')] : []), ...last];
+  }
+  if (c.onUpdate) {
+    const yes = c.updateBusy ? [] : [{ key: '⏎', label: c.update.ask ? 'yes' : c.update.state === 'link' ? 'open its page' : 'install' }];
+    return [...yes, { key: '↓', label: 'to the tasks' }, ...last];
   }
   // The name of a link has only letters, digits and signs of an address.
   const enter = c.at ? { key: '⏎ o', label: `open ${c.at.name}` } : h('activate');

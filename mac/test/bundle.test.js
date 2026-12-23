@@ -72,6 +72,7 @@ test('the store edition is sandboxed and has nothing from Slack', { skip: !store
   const main = entitlements(app);
   assert.match(main, /com\.apple\.security\.app-sandbox/);
   assert.doesNotMatch(main, /tinyspeck/);
+  assert.deepEqual(files.filter((f) => /server\/(?:update|swap)\.js$/.test(f)), [], 'it does not update itself');
   // Without it the sandbox keeps Reminders unreachable: permission granted, and no lists.
   assert.match(main, /mach-lookup\.global-name<\/key>\s*<array>\s*<string>com\.apple\.remindd<\/string>/);
   for (const f of ['node', 'tro-calendar', 'tro-keychain', 'tro-reminders']) assert.match(entitlements(join(contents, 'MacOS', f)), /com\.apple\.security\.inherit/, f);

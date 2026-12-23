@@ -49,6 +49,8 @@ const PRIORITY_MARK = { 0: '‼', 1: '!', 2: '·', 4: '↓', 5: '⇣' };
 const DATE_HINT = 'fri, 3, 2w, 24.12., 2027-01-05';
 // Reopened within this time, the full view is where you left it; later, the focus list from the top.
 const RETAIN_MS = 30_000;
+// An update takes this long at most until the page is there again.
+const BACK_WITHIN = 5 * 60_000;
 // Screens besides the focus list: the inbox and the TRO reviews.
 const SCREENS = { all: 'All tasks', inbox: 'Inbox', daily: 'Daily review', weekly: 'Weekly review', monthly: 'Monthly review' };
 // Chords that work without a selected task.
@@ -174,7 +176,7 @@ function syncSelection() {
   const list = rows();
   const items = list.map((r) => r.item);
   const follow = (id) => movedId(id, state.shown, items);
-  const on = onQuestion();
+  const on = onTop();
   state.selId = follow(state.selId);
   state.anchorId = follow(state.anchorId);
   if (state.link) state.link.id = follow(state.link.id);
@@ -196,8 +198,11 @@ function syncSelection() {
 
 // The question of a meeting is selected in place of a task (state.asking: { id: the task to go back to }): then no key
 // changes a task. It ends when another task is selected, and with the last question.
-const onQuestion = () => Boolean(state.asking && state.asking.id === state.selId && asked());
-const selected = () => (onQuestion() ? null : rows()[state.selIndex]?.item ?? null);
+// Without a question, the line about a new version can be selected there in the same way.
+const onTop = () => Boolean(state.asking && state.asking.id === state.selId && (asked() || updateLine()));
+const onQuestion = () => Boolean(onTop() && asked());
+const onUpdate = () => onTop() && !asked();
+const selected = () => (onTop() ? null : rows()[state.selIndex]?.item ?? null);
 
 // The tasks the keys change: the selected ones in list order, else the one the cursor is on.
 function targets() {
@@ -210,9 +215,9 @@ const forTasks = (label) => (state.marked ? `${label} · ${targets().length} tas
 
 function move(delta) {
   const list = rows();
-  const on = onQuestion();
+  const on = onTop();
   // ↑ from the first task is the question over it, ↓ comes back.
-  if (asked() && delta < 0 && state.selIndex === 0) {
+  if ((asked() || updateLine()) && delta < 0 && state.selIndex === 0) {
     Object.assign(state, { asking: { id: state.selId }, marked: null, link: null });
     render();
     return;
@@ -299,9 +304,12 @@ function meta(t, at, { tier = false, top3 = false, pin = true, wf = true } = {})
   const out = [];
   if (t.back) out.push(`<span class="back ${t.back.replaceAll(' ', '-')} ${t.news.kind}" title="${esc(newsText(t))}">${esc(t.back)}</span>`);
   else if (t.ask) out.push(`<span class="back" title="It waited until ${esc(relativeLabel(t.start, state.view.today))} · w waits on">ask again</span>`);
+  // A source made it and nobody waits for it any more; it was changed since, so it stays.
+  if (t.gone && !t.back) out.push(`<span class="back gone" title="Nobody waits for this any more. It stays because you changed it.">${esc(t.gone)}</span>`);
   const framed = (html) => (at?.icon ? `<span class="at" aria-current="true">${html}</span>` : html);
   if (t.mail) out.push(framed(`<a class="mail" href="${esc(t.mail)}" title="Open the mail (l)">${ENVELOPE}</a>`));
   else if (t.slack) out.push(framed(`<a class="slack" href="${esc(t.slack)}" title="${state.slack ? 'Open in Slack' : 'Open the link'} (l)">${BUBBLE}</a>`));
+  if (t.hub) out.push(`<a class="hub" href="${esc(t.hub)}" title="Open on GitHub" aria-label="Open on GitHub">${octicon(['mark-github', ''])}</a>`);
   if (pin && t.pinned) out.push('<span class="tag pin">pinned</span>');
   if (top3 && t.top3) out.push('<span class="tag">top 3</span>');
   if (wf && t.wf) out.push('<span class="tag waiting">waiting</span>');
@@ -485,6 +493,13 @@ const putAway = (m) => meeting({ step: 'away', id: m.id }, 'Put away for this me
 // The Mac app shows the notification; the gateway hears that it did.
 const told = new Set();
 let huddlesTold = false;
+// A task a source took out, because nobody waits for it any more: said once, in the full view.
+let lastWent;
+function tellWent() {
+  const { went } = state.view;
+  if (went && lastWent !== undefined && went.id !== lastWent && state.mode === 'full') toast(`${went.text}: ${went.word}, so it’s gone${went.undo ? ' · ⌘Z brings it back' : ''}`, 6000);
+  lastWent = went?.id ?? null;
+}
 let presenceTold = null;
 function tellMeetings() {
   if (native && state.view.presence !== presenceTold) {
@@ -529,21 +544,79 @@ function toMeeting() {
   }
 }
 
+// A new version, or the question whether to look for one (server/update.js): one quiet line over the list.
+const updateLine = () => (onScreen() || state.group || offered() ? null : state.view?.update ?? null);
+const updateBusy = (u) => ['getting', 'checking', 'ready', 'installing'].includes(u.state);
+function updateHtml() {
+  const u = updateLine();
+  if (!u) return '';
+  const on = onUpdate();
+  const button = (does, key, text) => `<button data-update="${does}">${key ? `<b>${key}</b> ` : ''}${text}</button>`;
+  const yes = on ? '⏎' : '↑ ⏎';
+  const no = on ? 'esc' : '';
+  const words = u.ask ? 'Look for a new version once a day? Trotzdem asks GitHub, without an account.'
+    : u.state === 'getting' ? `Getting ${u.version}: ${u.progress} %` : u.state === 'checking' ? `Checking ${u.version}…` : updateBusy(u) ? `${u.version} is here. Trotzdem restarts…`
+      : `${u.version} is out${u.error ? `. ${u.error}` : ''}`;
+  const buttons = u.ask ? button('yes', yes, 'yes') + button('no', no, 'no')
+    : updateBusy(u) ? '' : button('yes', yes, u.state === 'link' ? 'opens its page' : u.error ? 'tries again' : 'installs it') + button('news', '', 'what’s new') + button('no', no, 'not now');
+  return `<p class="update${on ? ' sel' : ''}"><span>${esc(words)}</span>${buttons}</p>`;
+}
+async function update(body) {
+  try {
+    showSettings(await request('/api/update', body));
+    await load();
+  } catch (e) {
+    handleError(e);
+  }
+}
+function updateYes() {
+  const u = updateLine() ?? state.view?.update;
+  if (!u || updateBusy(u)) return null;
+  if (u.ask) return update({ step: 'answer', yes: true });
+  return u.state === 'link' ? openUrl(u.url) : update({ step: 'get' });
+}
+const updateNo = () => (updateLine()?.ask ? update({ step: 'answer', yes: false }) : updateBusy(updateLine()) ? null : update({ step: 'hide' }));
+// The new version is there and checked: the app quits, and the new one opens where this one was. Not while something is typed.
+let restarting = false;
+async function restart() {
+  if (!native || restarting || state.view.update?.state !== 'ready' || state.prompt || state.commands) return;
+  restarting = true;
+  const { screen, filter, group, query, selId, selIndex, shown } = state;
+  localStorage.setItem('tro.place', JSON.stringify({ at: Date.now(), screen, filter, group, query, selId, selIndex, shown: shown.filter((t) => t.id === selId).map(({ id, raw, path }) => ({ id, raw, path })) }));
+  try {
+    await request('/api/update', { step: 'install' });
+    native.postMessage({ type: 'restart' });
+  } catch (e) {
+    restarting = false;
+    localStorage.removeItem('tro.place');
+    handleError(e);
+  }
+}
+// Back in the list where it was before an update.
+function comeBack() {
+  const place = JSON.parse(localStorage.getItem('tro.place') ?? 'null');
+  localStorage.removeItem('tro.place');
+  if (!place || Date.now() - place.at > BACK_WITHIN) return;
+  const { at, ...was } = place;
+  Object.assign(state, was, { collapsedAt: Date.now() });
+}
+
 function renderList() {
   syncSelection();
   if (rows().length) cursor.settle(listKey(), state.selIndex);
   if (!linkAt()) state.link = null;
-  if (!state.link && !onQuestion()) el.said.textContent = '';
+  if (!state.link && !onTop()) el.said.textContent = '';
   if (deleting.asked() && !deleting.asked(deleteKey())) deleting.cancel();
   const v = state.view;
   const list = rows();
   let html = '';
   if (v.review?.notes.length) html += `<div class="notes">${v.review.notes.map(esc).join('<br>')}</div>`;
   if (!onScreen()) {
-    html = v.active ? activeCard(v.active, state.selIndex === 0 && !onQuestion())
+    html = v.active ? activeCard(v.active, state.selIndex === 0 && !onTop())
       : `<div class="active-card empty"><div class="eyebrow">Working on</div><div class="title">${v.sections.length ? 'Nothing yet. Pick a task and press ⏎' : 'Nothing yet'}</div></div>`;
   }
   if (offered()) html = FIRST;
+  html = updateHtml() + html;
   let section = null;
   const heads = meetingsHere();
   const top = heads.find((m) => m.questions.includes(asked())) ?? heads[0];
@@ -563,7 +636,7 @@ function renderList() {
       if (heads.length && section !== 'picked' && !(meeting && !heads.some((m) => m.id === meeting))) headsTo(meeting);
       if (!meeting || state.group || v.meetings.find((m) => m.id === meeting)?.names.length > 1) html += `<div class="label">${esc(sectionTitle(section))}</div>`;
     }
-    html += row(r.item, i, i === state.selIndex && !onQuestion(), {
+    html += row(r.item, i, i === state.selIndex && !onTop(), {
       tier: section === 'picked', pin: section !== 'pinned', wf: section !== 'waiting', top3: state.screen === 'daily',
     });
   }
@@ -575,6 +648,10 @@ function renderList() {
   else if (list.length === (v.active ? 1 : 0)) html += offered() ? '' : `<div class="empty-list">${emptyHome(v.counts)}</div>`;
   if (!onScreen() && v.tour?.left?.length) html += '<div class="empty-list">These first tasks show the keys. <button data-tour="end">Remove them all</button></div>';
   el.list.innerHTML = html;
+  if (onUpdate()) {
+    const says = el.list.querySelector('.update').textContent.replace(/\s+/g, ' ').trim();
+    if (el.said.textContent !== says) el.said.textContent = says;
+  }
   if (onQuestion()) {
     const says = `${el.list.querySelector('.met.on .meet').textContent}. ${el.list.querySelector('.met.on .who').firstChild.textContent}${asked().tag}? y yes, Shift Y another tag, Shift N ${asked().meeting ? 'no' : 'nobody'}.`;
     if (el.said.textContent !== says) el.said.textContent = says;
@@ -632,12 +709,13 @@ let revealed = null;
 function reveal() {
   // The meeting that stays on top covers the rows under it.
   el.scroll.style.scrollPaddingTop = `${el.list.querySelector('.met.top')?.offsetHeight ?? 0}px`;
-  const at = JSON.stringify([listKey(), state.selId, linkAt()?.key ?? null, onQuestion(), deleting.asked()]);
+  const at = JSON.stringify([listKey(), state.selId, linkAt()?.key ?? null, onTop(), deleting.asked()]);
   const how = state.reveal ?? (at !== revealed && 'near');
   Object.assign(state, { reveal: null });
   revealed = at;
   if (!how) return;
   if (how === 'top' || state.selIndex === 0) el.scroll.scrollTop = 0;
+  if (onTop()) el.scroll.scrollTop = 0;
   for (const x of ['.sel', '.ask', '.at']) el.list.querySelector(x)?.scrollIntoView({ block: 'nearest' });
 }
 
@@ -710,6 +788,8 @@ function render() {
   else renderFloater();
   postStatus();
   tellMeetings();
+  tellWent();
+  restart();
   scheduleSuggest();
 }
 
@@ -1868,6 +1948,15 @@ function changeSetting(row, step) {
     native.postMessage({ type: 'setCollapseDelay', seconds: nextDelay(state.settings.collapseDelay, step) });
     return;
   }
+  if (row.kind === 'update') {
+    const g = state.settings.gateway;
+    if (row.key === 'look') update({ step: 'answer', yes: !g.settings.updates.check });
+    else if (row.key === 'install') {
+      state.settings = null;
+      updateYes();
+    } else if (row.key === 'now') update({ step: 'check' });
+    return;
+  }
   if (row.kind === 'github') {
     changeGithub(row, step);
     return;
@@ -1922,6 +2011,7 @@ function changeGithub({ key, account, news, owner }, step) {
   const { github } = state.settings.gateway.settings;
   if (key === 'github') saveSettings({ github: { enabled: !github.enabled } });
   else if (key === 'back') saveSettings({ github: { back: { [news]: !github.back[news] } } });
+  else if (key === 'make') saveSettings({ github: { make: { [news]: !github.make[news] } } });
   else if (key === 'cli') saveSettings({ github: { cli: !github.cli } });
   else if (key === 'every') {
     const i = clamp(GITHUB_EVERY.indexOf(github.every) + step, 0, GITHUB_EVERY.length - 1);
@@ -2057,6 +2147,7 @@ function renderSettings() {
       return `${esc(hotkeyLabel(h.spec))}${h.taken ? ' <span class="warn">taken by another app</span>' : ''}`;
     }
     if (row.kind === 'vault') return esc(state.settings.vault);
+    if (row.kind === 'update') return row.key === 'version' ? esc(g.updates.version ?? '') : row.key === 'install' ? esc(state.view.update?.state === 'link' ? 'opens its page' : 'restarts Trotzdem') : g.updates.checked ? `last checked ${timeLabel(g.updates.checked)}` : 'not checked yet';
     if (row.kind === 'areas') return esc(foldersText(g.settings.areas)) || 'none';
     if (row.kind === 'delay') return `‹ ${delayLabel(state.settings.collapseDelay)} ›`;
     if (row.kind === 'model') {
@@ -2082,8 +2173,8 @@ function renderSettings() {
     return `‹ ${Math.round(g.settings.suggest.bars[row.key] * 100)}% ›`;
   };
   const { reminders, github, meetings } = g?.settings ?? {};
-  const switches = ['enabled', 'top3', 'github', 'cli', 'back', 'meetings', 'meetingNotice', 'huddles', 'calendar'];
-  const checked = (row) => (row.kind === 'toggle' ? state.prefs[row.key] : row.key === 'meetings' ? meetings.enabled : row.key === 'meetingNotice' ? meetings.notify : row.key === 'huddles' ? meetings.slack : row.key === 'calendar' ? !meetings.skip.includes(row.of) : row.key === 'github' ? github.enabled : row.key === 'cli' ? github.cli : row.key === 'back' ? github.back[row.news] : row.key === 'top3' ? reminders.top3.enabled : reminders.enabled);
+  const switches = ['look', 'enabled', 'top3', 'github', 'cli', 'back', 'make', 'meetings', 'meetingNotice', 'huddles', 'calendar'];
+  const checked = (row) => (row.kind === 'toggle' ? state.prefs[row.key] : row.key === 'look' ? Boolean(g.settings.updates.check) : row.key === 'meetings' ? meetings.enabled : row.key === 'meetingNotice' ? meetings.notify : row.key === 'huddles' ? meetings.slack : row.key === 'calendar' ? !meetings.skip.includes(row.of) : row.key === 'github' ? github.enabled : row.key === 'cli' ? github.cli : row.key === 'back' ? github.back[row.news] : row.key === 'make' ? github.make[row.news] : row.key === 'top3' ? reminders.top3.enabled : reminders.enabled);
   const isSwitch = (row) => row.kind === 'toggle' || switches.includes(row.key);
   const plain = (text) => `<p class="note">${esc(text)}</p>`;
   const warn = (text) => `<p class="note warn">${esc(text)}</p>`;
@@ -2166,6 +2257,7 @@ const RUN = {
   activate: (e) => {
     if (e.repeat) return null;
     if (offered()) return tour('start');
+    if (onUpdate()) return updateYes();
     if (e.key === 'Enter' && linkAt()) return openAt(e);
     return selected()?.active ? RUN.pause() : act(selected(), 'activate');
   },
@@ -2209,6 +2301,8 @@ const RUN = {
   },
   personNone: () => asked() && answerWho(null),
   meetingAway: () => (meetingOf(selected()) ?? meetingsHere()[0]) && putAway(meetingOf(selected()) ?? meetingsHere()[0]),
+  update: updateYes,
+  updateCheck: () => update({ step: 'check' }).then(() => { if (!state.view.update?.version) toast('No newer version is out'); }),
   tour: () => tour('start'),
   tourEnd: () => tour('end'),
   home: () => setScreen('focus'),
@@ -2232,6 +2326,8 @@ const RUN = {
     if (linkAt()) {
       state.link = null;
       render();
+    } else if (onUpdate()) {
+      updateNo();
     } else if (onQuestion()) {
       putAway(meetingsHere().find((m) => m.questions.includes(asked())));
     } else if (state.marked) {
@@ -2350,7 +2446,8 @@ function commandContext() {
     items, item: selected(), marked: Boolean(state.marked), screen: state.screen, filter: state.filter, group: state.group, active: state.view.active,
     link: linkOf(selected()), links: selected() ? stopsOf(selected()).length : 0, at: linkAt(), undo: state.view.undo, github: state.view.github, slack: state.slack, obsidian: state.obsidian, native: Boolean(native),
     floaterTop3: state.floaterTop3, today: state.view.today, areas: areaKeys(), suggestions: state.marked ? [] : suggested, hotkeys: state.hotkeys, reviewsDue: state.view.reviewsDue ?? [], tour: state.view.tour,
-    back: linkAt() ? 'back to the task' : onQuestion() ? 'put away' : state.query.trim() ? 'clear search' : state.filter ? 'clear filter' : state.group ? 'ungroup' : onScreen() ? 'home' : !state.picked && meetingOf(selected()) ? 'put away' : null,
+    update: state.view.update, updates: state.view.updates, onUpdate: onUpdate(), updateBusy: onUpdate() && updateBusy(state.view.update),
+    back: linkAt() ? 'back to the task' : onUpdate() ? updateBusy(state.view.update) ? null : state.view.update.ask ? 'no' : 'not now' : onQuestion() ? 'put away' : state.query.trim() ? 'clear search' : state.filter ? 'clear filter' : state.group ? 'ungroup' : onScreen() ? 'home' : !state.picked && meetingOf(selected()) ? 'put away' : null,
     meeting: (meetingOf(selected()) ?? meetingsHere()[0])?.id ?? null, question: asked(),
   };
 }
@@ -2528,6 +2625,13 @@ el.list.addEventListener('click', (e) => {
     RUN[{ yes: 'personYes', other: 'personOther', none: 'personNone' }[who]]();
     return;
   }
+  const does = e.target.closest('[data-update]')?.dataset.update;
+  if (does) {
+    if (does === 'news') openUrl(updateLine().url);
+    else if (does === 'yes') updateYes();
+    else updateNo();
+    return;
+  }
   const step = e.target.closest('[data-tour]')?.dataset.tour;
   if (step) {
     tour(step);
@@ -2555,7 +2659,7 @@ el.list.addEventListener('click', (e) => {
 
 el.list.addEventListener('dblclick', async (e) => {
   const r = e.target.closest('[data-i]');
-  if (!r || e.target.closest('a.gh, a.mail, a.slack')) return;
+  if (!r || e.target.closest('a.gh, a.hub, a.mail, a.slack')) return;
   const item = rows()[Number(r.dataset.i)]?.item;
   if (item && !item.active) await act(item, 'activate');
 });
@@ -2564,7 +2668,7 @@ el.counts.addEventListener('click', () => setScreen(inInbox() ? 'focus' : 'inbox
 
 // GitHub, mail and Slack links open in the browser, Mail or Slack; a click on one does not select its row.
 document.addEventListener('click', (e) => {
-  const a = e.target.closest?.('a.gh, a.mail, a.slack');
+  const a = e.target.closest?.('a.gh, a.hub, a.mail, a.slack');
   if (!a) return;
   e.preventDefault();
   e.stopPropagation();
@@ -2685,5 +2789,6 @@ request('/api/health').then((h) => {
   state.obsidian = h.obsidian;
   render();
 }, () => {});
+comeBack();
 render();
 native?.postMessage({ type: 'ready' });

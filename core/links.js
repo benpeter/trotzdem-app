@@ -48,7 +48,7 @@ export function firstLink(text) {
 // A task text for a mail: its subject linking to the message by its Message-ID. Brackets and
 // #numbers ("PR #12") are escaped so they stay text, not tags.
 export const escapeLabel = (s) => s.replace(/[[\]]/g, '\\$&').replace(/(^|\s)#/g, '$1\\#');
-const encodeParens = (url) => url.replace(/[()]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+export const encodeParens = (url) => url.replace(/[()]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
 const encodeId = (id) => encodeParens(encodeURI(id));
 
 export function mailTaskText({ subject = '', messageId }) {
@@ -64,7 +64,7 @@ const added = (number) => new RegExp(String.raw`^(.*?)(?:${REPO})? · (Pull[ -]R
 const AUTHOR_RE = / (?:by|von) [\w-]+(?:\[bot\])?$/;
 
 // In plain text brackets matter to Markdown only where a link could begin.
-const escapeText = (s) => (/[[\]]/.test(s.replace(/\[[^[\]^][^[\]]*\](?!\()/g, '')) ? escapeLabel(s) : s.replace(/(^|\s)#/g, '$1\\#'));
+export const escapeText = (s) => (/[[\]]/.test(s.replace(/\[[^[\]^][^[\]]*\](?!\()/g, '')) ? escapeLabel(s) : s.replace(/(^|\s)#/g, '$1\\#'));
 
 // Its title, and the reference as the link: Fix the header [acme/web#12](https://github.com/acme/web/pull/12).
 function githubTaskText(title, url, { owner, name, kind, number }) {

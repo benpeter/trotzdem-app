@@ -12,9 +12,10 @@ test('settings start from the defaults, are kept in a file, and refuse what is n
     suggest: { model: 'e5-small', bars: { area: 0.5, project: 0.3, tag: 0.5, wf: 0.5 } },
     reminders: { enabled: false, list: null, after: 'complete', top3: { enabled: false, list: null, items: {} } },
     slack: { workspaces: {} },
-    github: { enabled: false, every: 5, away: 60, cli: false, accounts: [], back: { done: true, approved: true, changes: true, comments: true, commits: false, checks: false, conflicts: false } },
+    github: { enabled: false, every: 5, away: 60, cli: false, accounts: [], back: { done: true, approved: true, changes: true, comments: true, commits: false, checks: false, conflicts: false }, make: { enabled: false, review: true, changes: true, assigned: true, mention: false, team: false, checks: false } },
     areas: {},
     waiting: { since: null },
+    updates: { check: null },
     tour: { folders: [] },
     meetings: { enabled: false, before: 10, notify: true, skip: [], slack: false },
   });
@@ -89,7 +90,7 @@ test('GitHub is off by default; how often, GitHub CLI and the accounts can be se
   const s = await openSettings(file);
   await s.set({ github: { enabled: true, every: 15, accounts: [{ id: 'a1', login: 'priya', kind: 'classic' }] } });
   await s.set({ github: { cli: true, back: { checks: true, done: false } } });
-  assert.deepEqual((await openSettings(file)).get().github, { enabled: true, every: 15, away: 60, cli: true, accounts: [{ id: 'a1', login: 'priya', kind: 'classic' }], back: { done: false, approved: true, changes: true, comments: true, commits: false, checks: true, conflicts: false } });
+  assert.deepEqual((await openSettings(file)).get().github, { enabled: true, every: 15, away: 60, cli: true, accounts: [{ id: 'a1', login: 'priya', kind: 'classic' }], back: { done: false, approved: true, changes: true, comments: true, commits: false, checks: true, conflicts: false }, make: { enabled: false, review: true, changes: true, assigned: true, mention: false, team: false, checks: false } });
   await assert.rejects(s.set({ github: { every: 2 } }), /github.every/);
   for (const away of ['same', 30, 60, 120, 240, 0]) assert.equal((await s.set({ github: { away } })).github.away, away);
   for (const away of [5, 'never', null]) await assert.rejects(s.set({ github: { away } }), /github.away/);
