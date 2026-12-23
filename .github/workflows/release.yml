@@ -1,23 +1,52 @@
-# A tag vX.Y.Z publishes the download on GitHub. Running this workflow by hand on such a tag sends the App
-# Store edition to App Review, released once Apple approves. A tag with a suffix (vX.Y.Z-rc1) is a rehearsal
-# of both: a draft release, and Apple's check of the store package without an upload.
+# Publishes a tag. version.yml tags a new version and starts this for its download; a tag vX.Y.Z pushed by hand does the same.
+# The App Store edition goes to App Review only by hand: run this on the tag with the edition "store"; Apple's approval releases
+# it. A tag with a suffix (vX.Y.Z-rc1) is a rehearsal of both: a draft release, and Apple's check of the store package without
+# an upload. docs/release.md
 name: Release
 on:
   push:
     tags: ['v[0-9]+.[0-9]+.[0-9]+', 'v[0-9]+.[0-9]+.[0-9]+-*']
   workflow_dispatch:
+    inputs:
+      edition:
+        description: What to publish of this tag
+        type: choice
+        options: [download, store]
+        required: true
+        default: download
 permissions:
   contents: read
-concurrency: release
+# One run at a time for a tag and an edition. Not for all of them: of several that wait GitHub keeps only the last.
+concurrency: release-${{ github.ref_name }}-${{ inputs.edition || 'download' }}
 env:
   BUILD: ${{ github.run_number }}.${{ github.run_attempt }}
 jobs:
+  # What is out already is not built again.
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      out: ${{ steps.out.outputs.out }}
+    steps:
+      - name: A version tag
+        run: '[[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]'
+      - id: out
+        run: |
+          out="$(gh release view "$GITHUB_REF_NAME" --json isDraft,assets --jq '(.isDraft | not) and any(.assets[]; .name == "Trotzdem.zip")' || echo false)"
+          echo "The download is out: $out"
+          echo "out=$out" >> "$GITHUB_OUTPUT"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+
   test:
+    needs: check
+    if: needs.check.outputs.out != 'true' || inputs.edition == 'store'
     uses: ./.github/workflows/ci.yml
 
   download:
-    needs: test
-    if: github.event_name == 'push'
+    needs: [check, test]
+    if: needs.check.outputs.out != 'true' && inputs.edition != 'store'
     runs-on: macos-26
     timeout-minutes: 60
     environment: release
@@ -26,6 +55,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0 # the notes need the version before
           persist-credentials: false
       - run: npm ci --ignore-scripts
       - name: Certificate and API key
@@ -42,9 +72,7 @@ jobs:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
       - name: Release
-        run: |
-          case "$GITHUB_REF_NAME" in *-*) kind=(--draft --prerelease) ;; *) kind=() ;; esac
-          gh release create "$GITHUB_REF_NAME" mac/build/Trotzdem.zip --verify-tag --generate-notes ${kind[@]+"${kind[@]}"}
+        run: node scripts/release/publish.js "$GITHUB_REF_NAME" mac/build/Trotzdem.zip
         env:
           GH_TOKEN: ${{ github.token }}
       - if: always()
@@ -52,7 +80,7 @@ jobs:
 
   store:
     needs: test
-    if: github.event_name == 'workflow_dispatch' || contains(github.ref_name, '-')
+    if: inputs.edition == 'store' || (github.event_name == 'push' && contains(github.ref_name, '-'))
     runs-on: macos-26
     timeout-minutes: 120
     environment: release
