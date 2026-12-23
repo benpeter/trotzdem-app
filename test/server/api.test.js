@@ -331,7 +331,7 @@ test('daily review start clears stale top 3 and tiers orphaned ones; done stamps
 
 test('the focus view says which reviews are due', async () => {
   const { call } = await setup({
-    'a.md': '- [ ] A #now',
+    'a.md': '- [ ] A #now\n- [ ] B #next',
     [STATE]: '---\ntro-last-daily: "2026-12-15"\ntro-last-weekly: "2026-12-01"\ntro-last-monthly: "2026-12-01"\n---\n',
   });
   assert.deepEqual((await call('GET', '/api/view')).body.reviewsDue, ['weekly']);
@@ -570,7 +570,7 @@ test('a vault without a state note gets one with the first review or processed t
   const { act, call, file } = await setup({ 'a.md': '- [ ] A #now', 'Inbox.md': '- [ ] B' });
   await call('POST', '/api/review', { kind: 'weekly', step: 'done' });
   assert.equal(await file(STATE), `---\ndoNotTrackTasks: true\ntro-last-daily:\ntro-last-weekly: "${today}"\ntro-last-monthly:\ntro-last-process:\n---\n`);
-  assert.deepEqual((await call('GET', '/api/view')).body.reviewsDue, ['daily', 'monthly']);
+  assert.deepEqual((await call('GET', '/api/view')).body.reviewsDue, ['daily']);
   await act('B', 'tier', 'now');
   assert.equal(await file(STATE), `---\ndoNotTrackTasks: true\ntro-last-daily:\ntro-last-weekly: "${today}"\ntro-last-monthly:\ntro-last-process: "${today}"\n---\n`);
   await call('POST', '/api/undo');

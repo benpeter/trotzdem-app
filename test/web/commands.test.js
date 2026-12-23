@@ -9,7 +9,7 @@ const ctx = (x = {}) => {
   const items = x.items ?? [task(x.item)];
   return {
     items, item: items[0] ?? null, marked: items.length > 1, screen: 'focus', filter: null, group: null, active: null, link: null, undo: false, slack: true, obsidian: null,
-    native: true, github: false, floaterTop3: true, today: '2026-12-15', areas: [['h', 'home'], ['w', 'work']], suggestions: [], hotkeys: null, reviewsDue: [], ...x,
+    native: true, github: false, floaterTop3: true, today: '2026-12-15', areas: [['h', 'home'], ['w', 'work']], suggestions: [], hotkeys: null, reviewsDue: [], tour: null, ...x,
   };
 };
 const ids = (x) => commandsFor(ctx(x)).map((r) => r.id);
@@ -256,4 +256,17 @@ test('! is the key for priority, u is free, ← and → are in the key list', ()
   assert.match(list(), /^← back to the row you were on before the cursor jumped; again: the first row$/m);
   assert.match(list(), /^→ the last row$/m);
   assert.doesNotMatch(list(), /\bu\b/);
+});
+
+test('a folder without tasks offers the first tasks, and they can go again in one step', () => {
+  const offer = { items: [], tour: 'offer' };
+  assert.deepEqual(bar(offer), ['⏎ show me how it works', 'esc start empty', 'n new', '⌘K commands', '? keys']);
+  assert.ok(ids(offer).includes('tour') && !ids(offer).includes('tourEnd'));
+  assert.ok(!bar({ ...offer, screen: 'inbox' }).includes('esc start empty'));
+  const on = { tour: { left: ['due'], lines: 5 } };
+  assert.equal(found('remove the first', on)[0], 'Remove the first tasks');
+  assert.equal(found('tutorial', on)[0], 'Remove the first tasks');
+  assert.ok(!ids(on).includes('tour'));
+  assert.ok(ids({ tour: { left: [], lines: 5 } }).includes('tourEnd'));
+  assert.ok(!ids({ tour: null }).some((id) => /^tour/.test(id)));
 });

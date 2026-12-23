@@ -195,6 +195,21 @@ test('reviews fall due: daily each day, weekly after 7 days, monthly after 30', 
   assert.deepEqual(reviewsDue({}, today), ['daily', 'weekly', 'monthly']);
 });
 
+test('a review falls due once there is something in it; one never done, once a task is as old as its round', () => {
+  const due = (last, ...lines) => reviewsDue(last, today, parseFile('a.md', lines.join('\n')).tasks);
+  assert.deepEqual(due({}), []);
+  assert.deepEqual(due({}, '- [ ] A', '- [ ] B #now ➕ 2026-12-15'), []);
+  assert.deepEqual(due({}, '- [ ] B #now ➕ 2026-12-14'), ['daily']);
+  assert.deepEqual(due({}, '- [ ] B #next ➕ 2026-12-08', '- [ ] C #later ➕ 2026-11-15'), []);
+  assert.deepEqual(due({}, '- [ ] B #next ➕ 2026-12-07', '- [ ] C #later ➕ 2026-11-14'), ['weekly', 'monthly']);
+  // No creation date: it may be old.
+  assert.deepEqual(due({}, '- [ ] B #next'), ['weekly']);
+  const before = { daily: '2026-12-14', weekly: '2026-12-01', monthly: '2026-12-01' };
+  assert.deepEqual(due(before, '- [ ] B #now ➕ 2026-12-15'), ['daily']);
+  assert.deepEqual(due(before, '- [ ] B #next ➕ 2026-12-15'), ['weekly']);
+  assert.deepEqual(due({ ...before, daily: today }, '- [ ] B #now'), []);
+});
+
 test('items carry their repeat rule', () => {
   assert.equal(toItem(parseFile('a.md', '- [ ] A #now 🔁 every week 📅 2026-12-15').tasks[0], today).recurrence, 'every week');
 });
