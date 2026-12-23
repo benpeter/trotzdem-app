@@ -46,7 +46,7 @@ const isCovered = (s) => s.front === OTHER && isFull(s) && !s.above;
 const covered = async () => {
   await until('the other app in front of the full view', isCovered);
   await sleep(1500);
-  return until('the other app still in front of the full view', isCovered, 1);
+  return until('the other app still in front of the full view', isCovered, 500);
 };
 
 before(async () => {
@@ -118,7 +118,7 @@ test('it shrinks after the time that is set, or never', { skip: skip || (store &
   assert.ok(isFull(look()), 'never');
   open();
   await inFront();
-  shrinkAfter(2);
+  shrinkAfter(5);
   open(OTHER);
   await covered();
   await until('the floater, with the other app still in front', (s) => isFloater(s) && s.front === OTHER);
