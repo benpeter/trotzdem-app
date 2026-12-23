@@ -3,21 +3,24 @@
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 const app = resolve(process.env.APP ?? 'mac/build/full/Trotzdem.app');
 const read = (...args) => execFileSync(...args, { encoding: 'utf8' }).trim();
-const id = read('plutil', ['-extract', 'CFBundleIdentifier', 'raw', join(app, 'Contents/Info.plist')]);
 const OTHER = 'com.apple.calculator';
 const ESC = 53;
 const T = 17;
 const skip = process.env.CI ? false : 'it would take the screen of whoever is at this Mac';
+const id = skip ? '' : read('plutil', ['-extract', 'CFBundleIdentifier', 'raw', join(app, 'Contents/Info.plist')]);
 let dir;
 let vault;
 
+const { data, store } = JSON.parse(skip ? '{}' : readFileSync(join(app, 'Contents/Resources/config.json'), 'utf8'));
+const library = store ? join(homedir(), 'Library/Containers', id, 'Data/Library') : join(homedir(), 'Library');
+const log = () => { try { return readFileSync(join(library, 'Logs', data, 'gateway.log'), 'utf8').split('\n').slice(-12).join('\n'); } catch { return 'none'; } };
 const tool = (...args) => read(join(dir, 'look'), args.map(String));
 const look = () => {
   const { windows, ...rest } = JSON.parse(tool('look'));
@@ -31,7 +34,7 @@ const until = async (what, ok, ms = 20_000) => {
     seen = look();
     if (ok(seen)) return seen;
   }
-  throw new Error(`not seen: ${what}; instead ${JSON.stringify(seen)}`);
+  throw new Error(`not seen: ${what}; instead ${JSON.stringify(seen)}; the log:\n${log()}`);
 };
 const isFull = (s) => s.ours?.layer === 0 && s.ours.w >= 360 && s.ours.h >= 300;
 const isFloater = (s) => s.ours?.layer === 3 && s.ours.h < 200;
@@ -99,7 +102,7 @@ test('keys and clicks', { skip, timeout: 120_000 }, async (t) => {
   await inFront();
 });
 
-test('it shrinks after the time that is set, or never', { skip: skip || (read('plutil', ['-extract', 'store', 'raw', join(app, 'Contents/Resources/config.json')]) === 'true' && 'the sandbox keeps its settings elsewhere'), timeout: 120_000 }, async () => {
+test('it shrinks after the time that is set, or never', { skip: skip || (store && 'the sandbox keeps its settings elsewhere'), timeout: 120_000 }, async () => {
   shrinkAfter(-1);
   open();
   await inFront();

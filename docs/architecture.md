@@ -132,7 +132,8 @@ entitlement opens only `com.apple.CalendarAgent`.
 level, in all Spaces and over full-screen apps, and a click on it takes no focus from the app you are in. The full view is
 an ordinary window: on the normal level, in the Space it was opened in, and Trotzdem is the active app while it has the
 keyboard. macOS fixes whether a click on a window activates its app when the window is made, so this one is non-activating
-and the full view activates Trotzdem itself (`bringForward`). The app that was active before is remembered: it gets the
+and the full view activates Trotzdem itself (`bringForward`); where macOS refuses that,
+as after a global shortcut, it opens its own bundle, which activates it like a click in the Dock. The app that was active before is remembered: it gets the
 keyboard back when the full view shrinks, and `⌥⌘]` reads it when the full view is in front.
 
 The full view shrinks a while after another app came to the front (`collapseDelay` in its defaults, 30 s, -1 for never; the

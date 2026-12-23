@@ -373,6 +373,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScr
     static let screenItemTag = 7
     // The app that was active before us, to hand the keyboard back to when Trotzdem collapses.
     var previousApp: NSRunningApplication?
+    var activating = false
     let launchedAt = Date()
     // A tro:// link that came before the page could take it (opening Trotzdem with a link).
     var pendingLink: String?
@@ -798,9 +799,22 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScr
     // The full view in front of all windows, with the keyboard, and Trotzdem the active app.
     func bringForward() {
         if !NSApp.isActive, let front = NSWorkspace.shared.frontmostApplication, front != .current { previousApp = front }
+        if !NSApp.isActive { NSApp.activate(ignoringOtherApps: true) }
         panel.orderFrontRegardless()
         panel.makeKey()
-        if !NSApp.isActive { NSApp.activate(ignoringOtherApps: true) }
+        guard !NSApp.isActive, !activating else { return }
+        // macOS may leave an app inactive that asks for itself, as after a shortcut: then it is opened as from the Dock.
+        activating = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+            guard let self else { return }
+            self.activating = false
+            guard self.mode == "full", self.panel.isKeyWindow, !NSApp.isActive else { return }
+            self.gateway.note("window: opened to be active")
+            let how = NSWorkspace.OpenConfiguration()
+            how.activates = true
+            how.addsToRecentItems = false
+            NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: how)
+        }
     }
 
     func collapse(returnFocus: Bool) {

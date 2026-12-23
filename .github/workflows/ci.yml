@@ -27,7 +27,9 @@ jobs:
       - name: Windows of the full edition
         run: APP=mac/build/full/Trotzdem.app npm run test:window
       - name: App Store edition
+        if: ${{ !cancelled() }}
         run: mac/build.sh store && APP=mac/build/store/Trotzdem.app npm run test:app
         env: *apart
       - name: Windows of the App Store edition
+        if: ${{ !cancelled() }}
         run: APP=mac/build/store/Trotzdem.app npm run test:window
