@@ -55,6 +55,8 @@ const NOTES = {
     + `the token; until then it reads only public ones. An owner the page doesn’t offer allows no such token: take a classic one${cli ? ', or GitHub CLI' : ''}.`,
   tokens: 'Tokens are kept in this Mac’s keychain. ⏎ on an account opens its page on GitHub, for a new token or an SSO approval; ⌫ removes it. A token that only reads works for one owner, so several '
     + 'need one each, and GitHub may not show it all checks. A classic one covers them all, but could also write. Trotzdem only reads.',
+  away: 'The second interval applies once the Mac has been idle for 5 minutes, is locked or asleep, and never asks more often than the first. When you’re back, GitHub is asked at once if it is time. '
+    + 'Trotzdem looks only at how long ago the last input was, not at what you type.',
   back: 'It then shows under Today and says why. w sends it back to waiting, until something new. Your own comments and commits don’t count, nor do those of bots.',
 };
 export function noteOf(row, s) {
@@ -128,7 +130,8 @@ export function settingRows(s, { all = false } = {}) {
         if (!owners.length) github('readOnly', 'Make a token that only reads', { act: true, note: 'readOnly', ...more });
         github('classic', 'Make a classic token', { act: true, note: 'tokens', ...more });
       }
-      github('every', 'Check GitHub', more);
+      github('every', 'Check GitHub', { ...(s.native && { note: 'away' }), ...more });
+      if (s.native) github('away', 'While you’re away', { note: 'away', ...more });
       github('check', 'Check now', { act: true, ...more });
       for (const [key, label] of BACK) github('back', label, { news: key, of: key, section: 'Bring a waiting task back when', note: 'back', ...more });
     });

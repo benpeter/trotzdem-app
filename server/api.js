@@ -101,7 +101,7 @@ export function createApi({
   const view = (name, filter = {}) => {
     need(!filter.group || GROUPS.includes(filter.group), `group by one of: ${GROUPS.join(', ')}`);
     const met = meetingsNow();
-    const v = { undo: undoStack.length > 0, tour: tour(), huddles: Boolean(meetings && settings.get().meetings.enabled && settings.get().meetings.slack), meetings: met.map(({ groups, size, people, me, ...m }) => ({ ...m, names: groups.map((g) => g.name) })), github: github?.on() ?? false, ...groupView(views[viewName(name)](vault.tasks(), today(), { pins: pins(), filter, github, repos: vault.repos(), asks: asks(), meetings: met }), filter.group, today()) };
+    const v = { undo: undoStack.length > 0, tour: tour(), presence: Boolean(github?.on()), huddles: Boolean(meetings && settings.get().meetings.enabled && settings.get().meetings.slack), meetings: met.map(({ groups, size, people, me, ...m }) => ({ ...m, names: groups.map((g) => g.name) })), github: github?.on() ?? false, ...groupView(views[viewName(name)](vault.tasks(), today(), { pins: pins(), filter, github, repos: vault.repos(), asks: asks(), meetings: met }), filter.group, today()) };
     // The app's own inbox note goes by what it is, whatever its file is called.
     const own = v.sections.find((s) => s.id === inbox);
     if (own) own.title = 'New';
@@ -578,13 +578,20 @@ export function createApi({
       if (body?.meetings) await meetings?.changed();
       // Which news brings tasks back is decided here; the rest asks GitHub again.
       if (body?.github?.back) await github?.switched();
-      if (Object.keys(body?.github ?? {}).some((k) => k !== 'back')) github?.check({ all: true });
+      if (Object.keys(body?.github ?? {}).some((k) => !['back', 'away'].includes(k))) github?.check({ all: true });
       return settingsBody();
     },
     // The full view opened: both ways with Reminders now, instead of within the minute.
     'POST /api/reminders/harvest': () => {
       top3?.sync();
       return reminders ? reminders.harvest() : { added: 0, skipped: 0, error: 'harvesting Reminders needs the Mac app' };
+    },
+    // From the Mac app: whether someone is at the computer, for how often GitHub is asked.
+    'POST /api/presence': async ({ body }) => {
+      need(github, 'GitHub is not set up');
+      need(typeof body?.away === 'boolean', 'away must be true or false');
+      github.presence(body.away);
+      return { ok: true };
     },
     // GitHub (server/github.js): now, or with { opened } as the full view opening asks for it, at most once a minute.
     'POST /api/github/check': async ({ body }) => {
