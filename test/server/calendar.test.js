@@ -177,6 +177,14 @@ test('calendars can be left out, and what goes wrong is said without a word from
   assert.deepEqual((await t.view()).meetings, []);
 });
 
+test('access without a calendar in it is said, not kept quiet', async () => {
+  const t = await setup();
+  t.mac.calendars = [];
+  const s = (await t.call('GET', '/api/settings')).body.meetings;
+  assert.deepEqual(s.calendars, []);
+  assert.match(s.error, /no calendar/);
+});
+
 test('it asks every five minutes, and at once after a sleep, a change or a moved meeting', async () => {
   const t = await setup({ now: '08:00' });
   assert.equal(t.mac.asked.length, 1);

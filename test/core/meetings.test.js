@@ -22,7 +22,7 @@ const brief = (v) => v.map((m) => [m.title, m.phase, m.groups.map((g) => [g.name
 
 test('what counts as a meeting: not all day, declined, cancelled or alone; rooms and oneself are no people', () => {
   assert.equal(cal({}).length, 1);
-  assert.deepEqual(cal({})[0], { source: 'calendar', id: `calendar:e1:${at('10:00')}`, title: 'Weekly with Mira', start: at('10:00'), end: at('10:30'), size: 2, people: [{ name: 'Mira Example', address: 'mira@example.com' }] });
+  assert.deepEqual(cal({})[0], { source: 'calendar', id: `calendar:e1:${at('10:00')}`, title: 'Weekly with Mira', start: at('10:00'), end: at('10:30'), size: 2, me: 'Priya Example', people: [{ name: 'Mira Example', address: 'mira@example.com' }] });
   for (const x of [{ allDay: true }, { declined: true }, { cancelled: true }, { end: at('10:00') + 13 * 3600e3 }]) assert.deepEqual(cal(x), [], JSON.stringify(x));
   assert.deepEqual(cal({ people: [me, mira, person('Room 4', 'room@example.com', { room: true })] })[0].people.length, 1);
   assert.deepEqual(cal({ people: [mira, { ...mira, name: '' }] })[0].people, [{ name: 'Mira Example', address: 'mira@example.com' }]);
@@ -109,6 +109,17 @@ test('a tag can be a meeting: by its title, also asked about', () => {
   // An event of one's own is no meeting to ask about, unless the note names it.
   assert.deepEqual(views(cal({ ...team, people: [] })), []);
   assert.equal(views(cal({ ...team, people: [] }), { people: parsePeople('- @team: meeting "Team weekly"') }).length, 1);
+});
+
+test('a tag that fits one\'s own name is offered for nobody, and for no title', () => {
+  const mine = parseFile('c.md', '- [ ] Own #now #agenda/priya\n- [ ] Oven #now #agenda/mira').tasks;
+  const asks = (x, own) => meetingViews(inWindow(cal(x), { now: at('10:05'), before: 10 }), { tasks: mine, people: [], today, own }).flatMap((m) => m.questions.map((q) => q.tag));
+  assert.deepEqual(asks({ title: 'Priya + Mira 1:1' }), ['mira']);
+  assert.deepEqual(asks({ title: 'Priya + Oskar 1:1', people: [me, person('Oskar Example', 'oskar@example.com')] }), []);
+  assert.deepEqual(asks({ title: 'Sync', people: [me, person('Priya Other', 'priya@example.org')] }), []);
+  // Known from other meetings, where this one doesn't say who one is, as a huddle doesn't.
+  assert.deepEqual(asks({ title: 'Priya + Oskar', people: [person('Oskar Example', 'oskar@example.com')] }, ['Priya Example']), []);
+  assert.deepEqual(asks({ title: 'Priya + Oskar', people: [person('Oskar Example', 'oskar@example.com')] }), ['priya']);
 });
 
 test('above fifteen invited only those known by address count, without questions', () => {
