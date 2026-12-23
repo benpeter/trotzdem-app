@@ -24,6 +24,7 @@ What this doesn't cover, so only add a plugin you trust:
 
 - With your sign-in it can do on that service whatever your account can, unless the sign-in itself allows less.
 - What it reads on one of its servers it can send to another of its servers.
+- It gets what is chosen in its own settings, including the names of projects, areas, tags and people from your notes, and can send that to its servers. Names that aren't chosen there stay with Trotzdem.
 - A service that repeats the headers of a request in its answer would show the plugin your token.
 - Apple has marked the command that starts the sandbox, `sandbox-exec`, as deprecated. It works in macOS 27. Without it, plugins stop.
 

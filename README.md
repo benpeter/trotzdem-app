@@ -586,7 +586,7 @@ A plugin makes tasks from another service, the way Trotzdem does it with GitHub.
 - A new version waits for your yes, and says what more it may do.
 - When you remove it, you choose whether the tasks you haven't changed stay.
 
-A plugin runs apart from everything else. It can't read your notes, your files or your sign-in, and reaches only the servers it named. It does act there as you, so add only plugins you trust.
+A plugin runs apart from everything else. It can't read your notes, your files or your sign-in, and reaches only the servers it named. It does get what you choose in its own settings, including names of projects, areas, tags and people, and could send that to those servers. It also acts there as you, so add only plugins you trust.
 [docs/plugins.md](docs/plugins.md) has the details, and how to write one.
 
 ## Shortcuts and Spotlight

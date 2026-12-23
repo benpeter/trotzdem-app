@@ -33,7 +33,7 @@ export function pluginRows(s) {
 
   add('add', null, 'Add a plugin from GitHub', {
     act: true, shows: 'owner/repository',
-    says: 'A plugin makes tasks from another service. It runs by itself, without your files, your notes or the network: Trotzdem asks its servers for it. You see what it may do before it is added.',
+    says: 'A plugin makes tasks from another service. It runs by itself, without your files, your notes or the network: Trotzdem asks its servers for it. It does get what you choose in its own settings, including names of projects, areas, tags and people, and could send that to its servers. You see what it may do before it is added.',
     does: (ui) => ui.type({ label: 'Plugin', placeholder: 'owner/repository on GitHub', done: async (value) => { await ui.step({ step: 'look', repo: value }); ui.on('plugin:add'); } }),
     asking: Boolean(pending),
     question: pending && {
