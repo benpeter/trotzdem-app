@@ -379,6 +379,8 @@ test('GET /api/settings has the settings and the models; POST changes them and w
   assert.equal(w.body.settings.suggest.model, 'ollama');
   assert.equal(w.body.settings.suggest.bars.project, 0.4);
   assert.equal(warmed, 1);
+  for (const patch of [{ suggest: { bars: { wf: 0.4 } } }, { github: { every: 15 } }]) assert.equal((await call('POST', '/api/settings', patch)).status, 200);
+  assert.equal(warmed, 1, 'only a model is loaded, and only when one is chosen');
   assert.equal((await call('POST', '/api/settings', { suggest: { bars: { wf: -1 } } })).status, 400);
 });
 
