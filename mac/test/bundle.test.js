@@ -163,6 +163,8 @@ test('a GitHub token is kept in the keychain over a restart, reads a waiting tas
   const added = await call('/api/github/accounts', { token: TOKEN });
   assert.equal(added.status, 200, await added.clone().text());
   assert.ok(inKeychain());
+  // Once the page has seen that GitHub is on, the app says whether someone is at the computer.
+  await until('whether someone is there', async () => (await (await call('/api/settings')).json()).github.presence);
   await quit();
   github.requests.length = 0;
   start();
