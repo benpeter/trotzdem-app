@@ -34,6 +34,9 @@ these types and refuses it for the others. It also refuses `BREAKING CHANGE:` wi
 GitHub wraps the description at about 72 characters when it squashes. The notes join such lines again, so a merge with GitHub's
 button needs nothing more. What a merge would write is the field `viewerMergeBodyText(mergeType: SQUASH)` of a pull request in GitHub's GraphQL API.
 
+CI (`ci.yml`) runs once for each commit of a pull request, on what it gives together with `main`; a newer commit ends the run
+before it. A branch without a pull request gets one by hand: `gh workflow run ci.yml --ref <branch>`.
+
 ## What happens then
 
 1. `version.yml` runs the tests on `main`. Then semantic-release looks at the commits since the last version tag. If one of
