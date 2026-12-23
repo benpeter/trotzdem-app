@@ -873,6 +873,9 @@ function collapse() {
 
 // Prompt line: find, new task, edit text, exact dates
 
+// The signs come when typing pauses for this long (ms), so a list doesn't flash up at each space.
+const SIGNS_AFTER = 400;
+
 function openPrompt(kind, { label, value = '', placeholder = '', item = null, items = item ? [item] : [] }) {
   state.prompt = { kind, item, items, given: value.trim(), pick: -1, closed: false, plain: [], taken: [], fresh: [] };
   if (QUICK.includes(kind) || kind === 'line') loadFacets();
@@ -1268,8 +1271,6 @@ async function dateAct(items, field, date) {
 }
 
 el.prompt.addEventListener('submit', (e) => e.preventDefault());
-// The signs come when typing pauses for this long (ms), so a list doesn't flash up at each space.
-const SIGNS_AFTER = 400;
 el.input.addEventListener('input', () => {
   if (state.prompt?.kind === 'find') {
     state.query = el.input.value;
