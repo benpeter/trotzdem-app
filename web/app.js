@@ -6,7 +6,7 @@ import { createCursor } from '/cursor.js';
 import { createDelete } from '/delete.js';
 import { linkStep, linkStops, linkWords } from '/links.js';
 import { browse, questionOf, shown as shownChoice } from '/choice.js';
-import { LINKS, OPTIONS, PAGES, noteOf, pageName, pageRows, search as findSettings, settingRows } from '/settings.js';
+import { LINKS, OPTIONS, PAGES, noteOf, pageName, pageRows, search as findSettings, settingRows, delayLabel, nextDelay } from '/settings.js';
 import { headline, inShort, notice, withThings } from '/meetings.js';
 import { obsidianUrl, parseTaskUrl, slackLink, taskUrl } from '/core/links.js';
 import { quick, tokenAt } from '/core/quick.js';
@@ -1581,8 +1581,6 @@ function showSettings(g) {
   render();
 }
 
-// How long the Mac app keeps the full view after Trotzdem loses focus, in seconds.
-const DELAYS = [0, 5, 10, 30, 60, 120, 300];
 // How often GitHub is asked, in minutes; 0 is only when Trotzdem opens (server/settings.js).
 const GITHUB_EVERY = [1, 5, 15, 60, 0];
 const EVERY_LABELS = { 1: 'every minute', 60: 'every hour', 0: 'only when Trotzdem opens' };
@@ -1594,8 +1592,6 @@ const CLASSIC_TOKEN = 'https://github.com/settings/tokens/new?description=Trotzd
 let madeFor = null;
 const inWords = (list) => new Intl.ListFormat('en-GB').format(list);
 const few = (list) => (list.length > 5 ? inWords([...list.slice(0, 4), `${list.length - 4} more`]) : inWords(list));
-
-const delayLabel = (s) => (s === 0 ? 'right away' : s < 60 ? `after ${s} s` : `after ${s / 60} min`);
 
 // Recording a shortcut: the next key with ⌘, ⌥ or ⌃ is it; ⌫ goes back to the default, esc keeps the old one.
 // The app lets go of its shortcuts meanwhile, so pressing one of them reaches the page.
@@ -1745,8 +1741,7 @@ function changeSetting(row, step) {
     return;
   }
   if (row.kind === 'delay') {
-    const i = DELAYS.findIndex((d) => d >= state.settings.collapseDelay);
-    native.postMessage({ type: 'setCollapseDelay', seconds: DELAYS[clamp((i < 0 ? DELAYS.length - 1 : i) + step, 0, DELAYS.length - 1)] });
+    native.postMessage({ type: 'setCollapseDelay', seconds: nextDelay(state.settings.collapseDelay, step) });
     return;
   }
   if (row.kind === 'github') {

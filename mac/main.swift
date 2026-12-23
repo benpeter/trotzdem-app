@@ -226,8 +226,9 @@ enum FrameStore {
 
 // MARK: - Views
 
-// A non-activating panel takes the keyboard without activating the app (like Spotlight), so the
-// app the user came from stays active. The menu bar is that app's, so our shortcuts live here.
+// A non-activating panel, for the floater: a click on it leaves the app the user is in active. macOS keeps that for the
+// life of a window, so the full view activates Trotzdem itself (Controller.bringForward). The shortcuts live here, since
+// the menu bar is the other app's until then.
 final class Panel: NSPanel {
     var onReload: (() -> Void)?
     var onPlace: ((String) -> Void)?
@@ -263,7 +264,7 @@ final class Panel: NSPanel {
         guard flags == .command, let key = event.charactersIgnoringModifiers?.lowercased() else {
             return super.performKeyEquivalent(with: event)
         }
-        // The panel doesn't activate Trotzdem, so the menu never sees these keys: they are sent from here.
+        // While Trotzdem isn't the active app the menu never sees these keys: they are sent from here.
         // ⌘C goes to the menu's own action, which copies the selected task (Controller.copyCommand).
         let actions: [String: Selector] = [
             "x": #selector(NSText.cut(_:)), "c": #selector(Controller.copyCommand(_:)),
@@ -358,10 +359,10 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScr
         ("mail", "mailHotkey", "cmd+opt+]", mailHotKeyID),
     ]
     var hotKeyTaken: [String: Bool] = [:]
-    // How long the full view stays when Trotzdem loses focus before it shrinks to the floater (seconds;
-    // 0 at once). Coming back meanwhile keeps it; the settings change it.
+    // How long the full view stays when Trotzdem loses focus before it shrinks to the floater (window.swift).
+    // Coming back meanwhile keeps it; the settings change it.
     var collapseDelay: Double {
-        get { UserDefaults.standard.object(forKey: "collapseDelay") as? Double ?? 30 }
+        get { Shrink.kept(UserDefaults.standard.object(forKey: "collapseDelay") as? Double) }
         set { UserDefaults.standard.set(newValue, forKey: "collapseDelay") }
     }
     var collapseTimer: Timer?
@@ -593,10 +594,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScr
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = true
-        panel.level = .floating
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
-        panel.hidesOnDeactivate = false
-        panel.isFloatingPanel = true
+        WindowRole.floater.apply(to: panel)
         panel.isMovable = false
         panel.minSize = floaterMin
         panel.delegate = self
@@ -765,7 +763,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScr
         js("tro.textSize(\(Int((size * 100).rounded())))")
     }
 
-    func animate(to frame: NSRect) {
+    func animate(to frame: NSRect, then: (() -> Void)? = nil) {
         programmatic = true
         let reduce = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         NSAnimationContext.runAnimationGroup({ ctx in
@@ -777,22 +775,32 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScr
             self.programmatic = false
             if self.mode == "full" { self.lastFullFrame = self.panel.frame }
             self.panel.invalidateShadow()
+            then?()
         })
     }
 
     func expand() {
         if NSApp.isHidden { NSApp.unhideWithoutActivation() }
         if mode == "full" {
-            panel.makeKeyAndOrderFront(nil)
+            bringForward()
             return
         }
         mode = "full"
+        WindowRole.full.apply(to: panel)
         panel.minSize = fullMin
-        panel.makeKeyAndOrderFront(nil)
+        bringForward()
         layoutDrag()
         js("tro.setMode('full')")
         animate(to: fullFrame())
         panel.makeFirstResponder(web)
+    }
+
+    // The full view in front of all windows, with the keyboard, and Trotzdem the active app.
+    func bringForward() {
+        if !NSApp.isActive, let front = NSWorkspace.shared.frontmostApplication, front != .current { previousApp = front }
+        panel.orderFrontRegardless()
+        panel.makeKey()
+        if !NSApp.isActive { NSApp.activate(ignoringOtherApps: true) }
     }
 
     func collapse(returnFocus: Bool) {
@@ -800,7 +808,6 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScr
         collapseTimer = nil
         guard mode == "full" else { return }
         mode = "floater"
-        panel.level = .floating
         js("tro.setMode('floater')")
         panel.minSize = floaterMin
         layoutDrag()
@@ -809,12 +816,21 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScr
             panel.setFrame(floaterFrame, display: false)
             programmatic = false
             panel.orderOut(nil)
-        } else {
+            WindowRole.floater.apply(to: panel)
+        } else if returnFocus {
+            WindowRole.floater.apply(to: panel)
             animate(to: floaterFrame)
+        } else {
+            // Behind the app that is in use it gets small first, and only then floats.
+            animate(to: floaterFrame) { [weak self] in
+                guard let self, self.mode == "floater", !self.privacy else { return }
+                WindowRole.floater.apply(to: self.panel)
+                self.panel.orderFrontRegardless()
+            }
         }
         guard returnFocus else { return }
         if NSApp.isActive {
-            // Reached by ⌘-Tab or launched: Trotzdem is the active app, so give activation back.
+            // Trotzdem is the active app: give that back to the one before.
             if let previous = (previousApp.flatMap { $0.isTerminated ? nil : $0 }) ?? appBehind() {
                 NSApp.yieldActivation(to: previous)
                 previous.activate()
@@ -895,29 +911,12 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScr
     // Right after launch Trotzdem has not seen another app step back yet: take the owner of the topmost
     // ordinary window instead.
     func appBehind() -> NSRunningApplication? {
-        otherWindows().lazy.compactMap { NSRunningApplication(processIdentifier: $0.pid) }
-            .first { $0.activationPolicy == .regular }
-    }
-
-    // Other apps' ordinary windows on screen, front to back.
-    func otherWindows() -> [(pid: pid_t, number: Int)] {
         let me = ProcessInfo.processInfo.processIdentifier
         let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
-        return windows.compactMap { w in
-            guard (w[kCGWindowLayer as String] as? Int) == 0, let pid = w[kCGWindowOwnerPID as String] as? pid_t, pid != me,
-                  let number = w[kCGWindowNumber as String] as? Int else { return nil }
-            return (pid, number)
-        }
-    }
-
-    // While it waits to shrink, the full view is an ordinary window, so the app you went to covers it.
-    // Changing its level puts it on top of the ordinary windows, so it then goes behind the front one.
-    func stepBack() {
-        panel.level = .normal
-        DispatchQueue.main.async { [weak self] in
-            guard let self, self.panel.level == .normal, let front = self.otherWindows().first else { return }
-            self.panel.order(.below, relativeTo: front.number)
-        }
+        return windows.lazy.compactMap { w -> NSRunningApplication? in
+            guard (w[kCGWindowLayer as String] as? Int) == 0, let pid = w[kCGWindowOwnerPID as String] as? pid_t, pid != me else { return nil }
+            return NSRunningApplication(processIdentifier: pid)
+        }.first { $0.activationPolicy == .regular }
     }
 
     func togglePrivacy() {
@@ -1009,8 +1008,15 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScr
         "com.apple.Safari": ("Safari", "currentTab", "name"),
     ]
 
-    func captureFromApp() {
+    // The app the task is in: the one in front, or with the full view in front the one before it.
+    func appInUse() -> NSRunningApplication? {
         let front = NSWorkspace.shared.frontmostApplication
+        guard front == nil || front == .current else { return front }
+        return previousApp.flatMap { $0.isTerminated ? nil : $0 } ?? appBehind()
+    }
+
+    func captureFromApp() {
+        let front = appInUse()
         let id = front?.bundleIdentifier ?? ""
         gateway.note("add from app: \(id)")
         if let front, let browser = Controller.browsers[id] { return capturePage(front, browser) }
@@ -1019,7 +1025,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScr
         #if STORE
         default: notify("Nothing to add", "Select a message in Mail or open a page in Chrome or Safari, then press the shortcut.")
         #else
-        case Controller.slackID: captureSlack()
+        case Controller.slackID: if let front { captureSlack(front) }
         default: notify("Nothing to add", "Select a message in Mail, point at one in Slack or open a page in Chrome or Safari, then press the shortcut.")
         #endif
         }
@@ -1098,8 +1104,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScr
     }
 
     // The message comes from Slack's accessibility tree (mac/slack.swift); the gateway titles it.
-    func captureSlack() {
-        guard let slack = NSWorkspace.shared.frontmostApplication else { return }
+    func captureSlack(_ slack: NSRunningApplication) {
         guard AXIsProcessTrusted() else {
             // macOS lists Trotzdem under Accessibility and offers to open the settings.
             AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
@@ -1196,21 +1201,23 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScr
     func windowDidResignKey(_ note: Notification) {
         guard mode == "full" else { return }
         collapseTimer?.invalidate()
-        guard collapseDelay > 0 else {
-            collapse(returnFocus: false)
-            return
-        }
-        stepBack()
-        collapseTimer = Timer.scheduledTimer(withTimeInterval: collapseDelay, repeats: false) { [weak self] _ in
-            guard let self, !self.panel.isKeyWindow else { return }
-            self.collapse(returnFocus: false)
+        collapseTimer = nil
+        switch Shrink.after(collapseDelay) {
+        case .stay: break
+        case .now: collapse(returnFocus: false)
+        case .later(let seconds):
+            collapseTimer = Timer.scheduledTimer(withTimeInterval: seconds, repeats: false) { [weak self] _ in
+                guard let self, !self.panel.isKeyWindow else { return }
+                self.collapse(returnFocus: false)
+            }
         }
     }
 
     func windowDidBecomeKey(_ note: Notification) {
-        panel.level = .floating
         collapseTimer?.invalidate()
         collapseTimer = nil
+        // Clicked while another app is active.
+        if mode == "full", !NSApp.isActive { bringForward() }
     }
 
     func windowDidMove(_ note: Notification) {
@@ -1303,7 +1310,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScr
         case "licences": openLicences()
         case "collapseDelay": js("tro.collapseDelay(\(collapseDelay))")
         case "setCollapseDelay":
-            if let seconds = body["seconds"] as? Double, seconds >= 0, seconds <= 3600 { collapseDelay = seconds }
+            if let seconds = body["seconds"] as? Double, Shrink.valid(seconds) { collapseDelay = seconds }
             js("tro.collapseDelay(\(collapseDelay))")
         // While the settings record a shortcut, the app lets go of its own, so pressing one reaches the page.
         case "recordHotkey":

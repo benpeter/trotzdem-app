@@ -10,7 +10,8 @@
   "scripts": {
     "test": "node --test --test-timeout=10000 'test/**/*.test.js'",
     "test:mac": "node --test mac/test/units.test.js",
-    "test:app": "node --test --test-concurrency=1 mac/test/bundle.test.js mac/test/window.test.js",
+    "test:app": "node --test mac/test/bundle.test.js",
+    "test:window": "node --test mac/test/window.test.js",
     "start": "node server/main.js"
   },
   "dependencies": {

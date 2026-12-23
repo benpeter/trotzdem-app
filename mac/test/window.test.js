@@ -1,5 +1,5 @@
 // The windows of a built Trotzdem.app as macOS shows them, with Calculator as the other app. It takes the screen and the
-// keyboard, so it runs in CI only (npm run test:app).
+// keyboard, so it runs in CI only: APP=mac/build/full/Trotzdem.app npm run test:window
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';

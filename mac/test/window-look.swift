@@ -20,7 +20,10 @@ case "click":
         usleep(80_000)
     }
 case "key":
-    press(CGKeyCode(args[1])!, CGEventFlags([args.contains("cmd") ? .maskCommand : [], args.contains("opt") ? .maskAlternate : []]))
+    var flags: CGEventFlags = []
+    if args.contains("cmd") { flags.insert(.maskCommand) }
+    if args.contains("opt") { flags.insert(.maskAlternate) }
+    press(CGKeyCode(args[1])!, flags)
 default:
     let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
     let windows: [[String: Any]] = list.compactMap { w in

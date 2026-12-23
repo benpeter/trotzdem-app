@@ -13,6 +13,14 @@ export const OPTIONS = [
   ['suggest', 'Suggest an area, project, tags and waiting for from similar tasks', true],
   ['where', 'Ask where you stopped when you pause or switch tasks', true],
 ];
+// How long the Mac app keeps the full view after another app came to the front, in seconds; -1 is never (mac/window.swift).
+const DELAYS = [0, 5, 10, 30, 60, 120, 300, -1];
+export const delayLabel = (s) => (s < 0 ? 'never' : s === 0 ? 'right away' : s < 60 ? `after ${s} s` : `after ${s / 60} min`);
+export function nextDelay(now, step) {
+  const longest = DELAYS.length - 2;
+  const i = now < 0 ? longest + 1 : DELAYS.findIndex((d) => d >= now);
+  return DELAYS[Math.max(0, Math.min((i < 0 ? longest : i) + step, longest + 1))];
+}
 // The gateway's suggestion settings: the bar each kind of label has to clear.
 const BARS = [['area', 'Area'], ['project', 'Project'], ['tag', 'Tags'], ['wf', 'Waiting for']];
 // The Mac app's global shortcuts: what each does, by the name main.swift keeps it under.
@@ -40,7 +48,7 @@ const SWITCHES = {
 
 // What is said about a row, by its `note`; rows after each other with the same one share it.
 const NOTES = {
-  delay: 'After Trotzdem loses focus. Coming back in time keeps the full view; esc shrinks it at once.',
+  delay: 'After you go to another app. Coming back in time keeps the full view; esc shrinks it at once. With never it stays, behind the windows of other apps, until you shrink it.',
   areas: 'The tasks of a folder belong to its area, without a tag of their own.',
   bars: 'A label is offered when the similar tasks that have it carry this share of their weight. Lower offers more, and more wrong ones.',
   hotkeys: '⏎ records a new one, ⌫ puts the default back.',
