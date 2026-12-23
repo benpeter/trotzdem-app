@@ -29,7 +29,9 @@ function withoutComments(text) {
 export const saysBreaking = (body) => BREAKING_RE.test(body);
 
 // The items of the section, each on one line without its marker, and what else is in it. A list inside an item is taken as
-// items too; the lines after a blank one, or not indented, are no item: so no "Co-authored-by" becomes one.
+// items too. GitHub wraps the text when it squashes, without an indent, so the lines right after an item belong to it, up to a
+// blank one, the line GitHub draws (---------) or a trailer such as "Co-authored-by: …".
+const ENDS_ITEM_RE = /^(?:-{3,}|[A-Za-z]+(?:-[A-Za-z]+)+: .*|#{3,} .*)$/;
 export function whatsNew(body) {
   const lines = withoutComments(body.replace(/\r\n?/g, '\n')).split('\n');
   const start = lines.findIndex((l) => /^## +what[’']s new\s*$/i.test(l));
@@ -43,9 +45,12 @@ export function whatsNew(body) {
     // The empty one of the template.
     if (/^\s*[-*+]\s*$/.test(line)) { open = false; continue; }
     if (item) items.push(item.trim());
-    else if (open && /^\s+\S/.test(line)) items.push(`${items.pop()} ${line.trim()}`);
-    else if (line.trim()) other.push(line.trim());
-    open = Boolean(item) || (open && /^\s+\S/.test(line));
+    else if (open && line.trim() && !ENDS_ITEM_RE.test(line)) items.push(`${items.pop()} ${line.trim()}`);
+    else {
+      open = false;
+      if (line.trim()) other.push(line.trim());
+    }
+    if (item) open = true;
   }
   return { items, other };
 }

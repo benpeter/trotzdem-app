@@ -1,12 +1,17 @@
 name: CI
 on:
-  # main has its tests in version.yml.
-  push:
-    branches: ['**', '!main']
+  # Once for each commit, on what the pull request gives together with main: a run on the branch too would take a second Mac
+  # for the same code. A branch without a pull request runs it by hand: gh workflow run ci.yml --ref <branch>
   pull_request:
+  workflow_dispatch:
+  # version.yml, for main.
   workflow_call:
 permissions:
   contents: read
+# A newer commit of a pull request ends the run of the one before; every other run stands alone.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 jobs:
   test:
     runs-on: macos-26
