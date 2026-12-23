@@ -16,4 +16,14 @@ enum MeetingNotice {
         }
         return content
     }
+
+    static func ids(of requests: [UNNotificationRequest]) -> [String] {
+        requests.filter { $0.content.categoryIdentifier == category }.map(\.identifier)
+    }
+
+    // Out of Notification Centre, where they would go on naming people.
+    static func takeBack() {
+        let center = UNUserNotificationCenter.current()
+        center.getDeliveredNotifications { center.removeDeliveredNotifications(withIdentifiers: ids(of: $0.map(\.request))) }
+    }
 }

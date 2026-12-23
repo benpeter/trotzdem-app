@@ -925,6 +925,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScr
         UserDefaults.standard.set(privacy, forKey: "privacy")
         setStatus(statusText)
         if privacy {
+            MeetingNotice.takeBack()
             if mode == "full" { collapse(returnFocus: true) } else { panel.orderOut(nil) }
         } else {
             panel.orderFrontRegardless()

@@ -369,7 +369,8 @@ starts soon comes below, with its time. A task with a start date to come stays h
 - **Notification**: one per meeting, "Weekly with Mira: 3 things", without a sound. None once the meeting runs.
 - `esc` on one of these tasks puts the meeting away for this time, as does "Put the meeting away" in `⌘K`.
 - **Privacy mode** (`⌥⌘P`) keeps all of this out of the menu bar. The notification then says only how much there is: "3 things for
-  your next meeting".
+  your next meeting". Turning it on
+  also removes those with names that are still in Notification Centre.
 - **Settings**: how long before (at the start, 2, 5, 10, 15 or 30 minutes), the notification, and which calendars to look in.
 
 A meeting with nothing for its people doesn't show. All-day events don't count, nor do those you declined or that were
