@@ -170,7 +170,7 @@ and `?` for every key (both below). After a key that asks for a second one, it s
 | `⇧⌘C` | copy a link to the task (below) |
 | `⌘Z` | undo |
 | `⌘K` | all commands (below) |
-| `⌘,` | settings: type to find one; `⌘1` to `⌘6` and `tab` change the page |
+| `⌘,` | settings: type to find one; `⌘1`, `⌘2` … and `tab` change the page |
 | `⌘+` `⌘−` `⌘0` | larger text, smaller, back to normal (below) |
 | `⌘M` `⌘W` | minimize to the floater |
 | `⌘H` | hide Trotzdem |
@@ -576,6 +576,19 @@ many of your links it reads and which repositories it can't. A new token takes t
 login that reads nothing more; tokens for different owners stay side by side. An organisation with single sign-on has to approve a classic
 token first; the settings say when. Tokens are kept in this Mac's keychain, and `⌫` on an account removes its token.
 
+## Plugins
+
+A plugin makes tasks from another service, the way Trotzdem does it with GitHub. This is in the download only.
+
+- Add one in the settings (`⌘,`) under Plugins: `⏎`, then `owner/repository` on GitHub. You see which servers it asks, how it signs in and what it sets on your tasks before you say yes.
+- It has its own settings there, such as which customer means which project and area. In such a table, `⏎` on a row lets you type what the tasks get: `+bakery #a/work !2`.
+- It can put tasks in your top 3 or pin them only if you turn that on.
+- A new version waits for your yes, and says what more it may do.
+- When you remove it, you choose whether the tasks you haven't changed stay.
+
+A plugin runs apart from everything else. It can't read your notes, your files or your sign-in, and reaches only the servers it named. It does act there as you, so add only plugins you trust.
+[docs/plugins.md](docs/plugins.md) has the details, and how to write one.
+
 ## Shortcuts and Spotlight
 
 Trotzdem brings three actions, in Shortcuts and in Spotlight, without you building a shortcut first:
@@ -638,7 +651,7 @@ from Hugging Face into `~/Library/Caches/TRO/models` when you choose it with `�
 the task says how far the download is.
 
 `⌘,` opens the settings, on the page you were on last. There are six pages: General, Tasks, Meetings, Reminders, GitHub and Shortcuts,
-with `⌘1` to `⌘6`, `tab` for the next one, or "Settings: GitHub" and the others in `⌘K`. The field on top finds a setting by its
+with `⌘1`, `⌘2` and so on, `tab` for the next one, or "Settings: GitHub" and the others in `⌘K`. The field on top finds a setting by its
 name, its page or what is said about it, also one that waits for a switch; `⏎` then shows it on its page. `↑` `↓` go to the settings
 and back up into the field.
 

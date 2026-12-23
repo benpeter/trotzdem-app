@@ -602,6 +602,38 @@ export function createGithub({ api = GITHUB, tasks, repos, settings, save, state
       check({ all: true });
     },
 
+    // Download only, from here
+    // A file or a word about a repository, as text: without an account, then by each of them. Null when nobody may read it.
+    async file(path, { accept, most }) {
+      const say = (message) => { throw new RangeError(message); };
+      const tokens = [null, ...await accounts()];
+      let limited = false;
+      for (const a of tokens) {
+        const token = a && await tokenOf(a).catch(() => null);
+        if (a && !token) continue;
+        let res;
+        try {
+          res = await fetch(`${api.replace(/\/graphql$/, '')}${path}`, { headers: { accept, 'user-agent': 'Trotzdem', ...(token && { authorization: `Bearer ${token}` }) }, redirect: 'manual', signal: AbortSignal.timeout(20_000) });
+        } catch { say('GitHub can’t be reached'); }
+        if (res.status >= 300 && res.status < 400) say('The repository has another name now');
+        if (res.status !== 200) {
+          limited ||= res.status === 429 || res.headers.get('x-ratelimit-remaining') === '0';
+          await res.body?.cancel();
+          continue;
+        }
+        const chunks = [];
+        let size = 0;
+        for await (const c of res.body) {
+          size += c.length;
+          if (size > most) say('A file of it is too large');
+          chunks.push(c);
+        }
+        return Buffer.concat(chunks).toString('utf8');
+      }
+      return limited ? say('GitHub asks to wait. Try again in a few minutes.') : null;
+    },
+    // to here.
+
     // For the settings.
     async info() {
       const base = { tokens: Boolean(keychain), cli: Boolean(cli), presence };

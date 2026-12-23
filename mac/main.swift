@@ -1460,6 +1460,13 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScr
             post("api/github/accounts", ["token": NSPasteboard.general.string(forType: .string) ?? ""]) { ok, message, answer in
                 self.js("tro.githubAdded(\(self.quoted(ok ? answer?["added"] as? String ?? "" : message) ?? "''"), \(ok))")
             }
+        #if !STORE
+        // The same for a plugin that needs a token.
+        case "pluginToken":
+            post("api/plugins", ["step": "token", "id": body["id"] as? String ?? "", "token": NSPasteboard.general.string(forType: .string) ?? ""]) { ok, message, _ in
+                self.js("tro.pluginToken(\(self.quoted(ok ? "" : message) ?? "''"), \(ok))")
+            }
+        #endif
         // Whom you are about to meet and how much there is for them; with privacy on, only how much.
         case "meeting":
             send(MeetingNotice.content(body, privacy: privacy))

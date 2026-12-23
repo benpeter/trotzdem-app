@@ -51,7 +51,7 @@ test('nothing is lost: every setting of the long page is on one of the pages, on
 });
 
 test('the pages, in their order, and what is on them', () => {
-  assert.deepEqual(PAGES.map((p) => p.name), ['General', 'Tasks', 'Meetings', 'Reminders', 'GitHub', 'Shortcuts']);
+  assert.deepEqual(PAGES.map((p) => p.name), ['General', 'Tasks', 'Meetings', 'Reminders', 'GitHub', 'Shortcuts', 'Plugins']);
   const page = (id) => labels(pageRows(on(), id));
   assert.deepEqual(page('general'), ['Folder', 'Areas by folder', 'Look for a new version once a day', 'Check now for a new version', 'Shrink to the floater', 'Say where I stopped when I’m back at my desk', 'Privacy policy', 'Source code', 'Licences']);
   assert.deepEqual(page('shortcuts'), ['Show or hide Trotzdem', 'New task from the clipboard', 'Task from Mail, Slack or the browser', 'Privacy']);

@@ -33,7 +33,9 @@ test('every switch in the settings shows a box, ticked or empty, and says so to 
   const js = readFileSync(new URL('../../web/app.js', import.meta.url), 'utf8');
   const [, render] = js.match(/^function renderSettings\(\) \{(.*?)^\}/ms);
   // One place draws them, for the rows that are switches and no others.
-  assert.match(render, /const isSwitch = \(row\) => row\.kind === 'toggle' \|\| switches\.includes\(row\.key\);/);
+  assert.match(render, /const isSwitch = \(row\) => \(row\.does \? row\.check !== undefined : row\.kind === 'toggle' \|\| switches\.includes\(row\.key\)\);/);
+  // A row that brings its own words comes before what is said by key: a plugin's “top3” is not that of Reminders.
+  assert.ok(render.indexOf('if (row.does) return') > 0 && render.indexOf('if (row.does) return') < render.indexOf("if (row.key === 'top3')"));
   assert.match(render, /role="checkbox" aria-checked="\$\{checked\(row\)\}"/);
   assert.match(render, /<span class="box" aria-hidden="true">/);
   assert.doesNotMatch(render, /'✓' : ''/);

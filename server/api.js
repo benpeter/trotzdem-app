@@ -83,6 +83,7 @@ export function createApi({
   newId = () => `tro-${randomUUID().slice(0, 6)}`, suggester = null, settings = null, reminders = null, remindersBridge = null, titler = null,
   github = null, sources = null, meetings = null, updates = null, slackWorkspaces = null, models = Object.keys(MODELS), builtin = [], slack = true, now = Date.now,
   memory: remembered = null,
+  plugins = null, // download only
 }) {
   const memory = remembered ?? createMemory(today);
   const undoStack = [];
@@ -105,6 +106,10 @@ export function createApi({
     return vault.hasTasks() || toured() ? null : 'offer';
   };
   const setToured = () => settings.set({ tour: { folders: [...settings.get().tour.folders, vault.root] } });
+  // Something asks a server now and then, less often while nobody is at the computer.
+  const watching = () => Boolean(github?.on()
+    || plugins?.on() // download only
+  );
   const pins = () => parsePins(vault.text(pinsFile) ?? '');
   // Finished tasks, all or those of a day.
   const doneTasks = (day = null) => vault.allTasks().filter((t) => t.done && (!day || t.done === day) && vault.statusTypes.get(t.status) === 'DONE' && inTroScope(t)).map(finished);
@@ -132,7 +137,7 @@ export function createApi({
     const met = meetingsNow();
     // A review and what got done are about all of it.
     if (focus && !focus.lifted && ['focus', 'inbox', 'all'].includes(viewName(name))) filter = { ...filter, focus };
-    const v = { undo: undoStack.length > 0, went, update: updates?.line() ?? null, updates: updates?.info().available ?? false, tour: tour(), presence: Boolean(github?.on() || settings?.get().desk?.back), focus, huddles: Boolean(meetings && settings.get().meetings.enabled && settings.get().meetings.slack), meetings: met.map(({ groups, size, people, me, ...m }) => ({ ...m, names: groups.map((g) => g.name) })), github: github?.on() ?? false, ...groupView(views[viewName(name)](vault.tasks(), today(), { pins: pins(), filter, github, sources, repos: vault.repos(), asks: asks(), meetings: met, old: memory.picked, ...(filter.done ? { done: doneTasks(today()) } : {}) }), group, today()) };
+    const v = { undo: undoStack.length > 0, went, update: updates?.line() ?? null, updates: updates?.info().available ?? false, tour: tour(), presence: Boolean(watching() || settings?.get().desk?.back), focus, huddles: Boolean(meetings && settings.get().meetings.enabled && settings.get().meetings.slack), meetings: met.map(({ groups, size, people, me, ...m }) => ({ ...m, names: groups.map((g) => g.name) })), github: github?.on() ?? false, ...groupView(views[viewName(name)](vault.tasks(), today(), { pins: pins(), filter, github, sources, repos: vault.repos(), asks: asks(), meetings: met, old: memory.picked, ...(filter.done ? { done: doneTasks(today()) } : {}) }), group, today()) };
     // The app's own inbox note goes by what it is, whatever its file is called.
     const own = v.sections.find((s) => s.id === inbox);
     if (own) own.title = 'New';
@@ -625,7 +630,14 @@ export function createApi({
 
   // The way of the sources to the notes (server/sources.js).
   const notes = {
-    add: (line) => vault.append(inbox, line),
+    // A pin names a task by its block id, so the line gets it before it is written.
+    ready: (line, set) => (set?.pin ? setBlockLink(line, newId()) : line),
+    async add(line, set) {
+      await vault.append(inbox, line);
+      if (!set?.pin) return;
+      const task = vault.tasks().find((t) => t.raw === line);
+      if (task) await pin(task.id, line);
+    },
     // Takes a task out again. Undo brings it back and tells the source; right after a key ⌘Z is about that key first.
     async drop(task, word, onUndo) {
       const { patches } = await remove(task.id, task.raw, { processed: false });
@@ -654,6 +666,7 @@ export function createApi({
       updates: updates?.info() ?? null,
       meetings: meetings ? { ...await meetings.info(), people: vault.text(peopleFile) === null ? null : peopleFile } : { available: false },
       slack,
+      ...(plugins && { plugins: await plugins.info() }), // download only
     };
   };
 
@@ -773,6 +786,13 @@ export function createApi({
       top3?.sync();
       return reminders ? reminders.harvest('window opened') : { added: 0, skipped: 0, error: 'harvesting Reminders needs the Mac app' };
     },
+    // Download only, from here
+    // Plugins (server/plugins/index.js): { step, … }. Answers like GET /api/settings, with `open`, an address for the browser, for a sign-in.
+    'POST /api/plugins': async ({ body }) => {
+      const answer = await refused(() => plugins.step(body ?? {}));
+      return { ...(await settingsBody()), ...answer };
+    },
+    // to here.
     // From the Mac app: whether someone is at the computer, for how often GitHub is asked, and the seconds since the last
     // input (idle). back: where one stopped, after a break of BREAK or more.
     'POST /api/presence': async ({ body }) => {
@@ -780,6 +800,7 @@ export function createApi({
       need(typeof away === 'boolean', 'away must be true or false');
       need(typeof idle === 'number' && idle >= 0, 'idle must be a number of seconds');
       github?.presence(away);
+      plugins?.presence(away); // download only
       const since = gone;
       gone = away ? gone ?? now() - idle * 1000 : null;
       return { ok: true, back: !away && since !== null && now() - since >= BREAK && settings?.get().desk?.back ? stoppedAt() : null };
@@ -1005,6 +1026,7 @@ export function createApi({
   };
 
   // The store edition reads nothing from Slack; its links still open.
+  if (!plugins) delete routes['POST /api/plugins']; // download only
   if (!slack) for (const r of ['POST /api/capture/slack', 'POST /api/slack/workspace']) delete routes[r];
 
   async function handle(req) {

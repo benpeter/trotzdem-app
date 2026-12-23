@@ -76,6 +76,16 @@ test('Shortcuts, Siri and Spotlight get the three intents, in English and German
   assert.ok(readdirSync(meta).some((f) => /nlu|ssu/.test(f)), 'what Siri matches phrases with');
 });
 
+test('the store edition loads no code that is not in it, and has no way to', { skip: !store }, () => {
+  const own = files.filter((f) => /\/gateway\/(?:server|core|web)\//.test(f) && !f.includes('node_modules'));
+  assert.ok(own.length > 30);
+  assert.deepEqual(own.filter((f) => /plugins/.test(f)), []);
+  for (const f of own.filter((x) => /\.(?:js|html)$/.test(x))) {
+    assert.doesNotMatch(readFileSync(join(contents, f), 'utf8').replace(/\.obsidian\/plugins|(?:Tasks|tasks-)[ -]?plugin|the plugin regex/g, ''), /plugin|\/\/ download only$|\/\/ Download only, from here|\/\/ to here\./im, f);
+  }
+  assert.doesNotMatch(execFileSync('strings', ['-a', join(contents, 'MacOS/Trotzdem')], { encoding: 'utf8', maxBuffer: 1 << 26 }), /plugin(?:Token|s)/);
+});
+
 test('the store edition is sandboxed and has nothing from Slack', { skip: !store }, () => {
   const main = entitlements(app);
   assert.match(main, /com\.apple\.security\.app-sandbox/);

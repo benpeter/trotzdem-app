@@ -1,11 +1,13 @@
 // The settings: which there are, on which page, what is said about each, and the search over all of them. app.js draws them
 // and changes their values.
 import { rate } from './commands.js';
+import { pluginRows } from './plugins.js'; // download only
 
 export const PAGES = [
   { id: 'general', name: 'General' }, { id: 'tasks', name: 'Tasks' }, { id: 'meetings', name: 'Meetings' }, { id: 'reminders', name: 'Reminders' },
   { id: 'github', name: 'GitHub' }, { id: 'shortcuts', name: 'Shortcuts' },
 ];
+PAGES.push({ id: 'plugins', name: 'Plugins' }); // download only
 
 // Kept in the page: [key, label, default].
 export const OPTIONS = [
@@ -78,13 +80,14 @@ const NOTES = {
   back: 'It then shows under Today and says why. w sends it back to waiting, until something new. Your own comments and commits don’t count, nor do those of bots.',
 };
 export function noteOf(row, s) {
+  if (row.says) return row.says;
   const note = NOTES[row.note];
   return typeof note === 'function' ? note(s.gateway.github, s.gateway.updates) : note ?? null;
 }
 
 // s: what the app and the gateway said so far, null where they didn't: { hotkeys, collapseDelay, vault, huddles, gateway: the
 // answer of /api/settings, slack, native }. all: also what waits for a switch, with `needs` (what to do first) and `first`
-// (the id of the row for that).
+// (the id of the row for that). A row can bring what it shows and does itself: { check or shows, says, warn, does(ui, step), question }.
 export function settingRows(s, { all = false } = {}) {
   const rows = [];
   const add = (page, kind, key, label, more = {}) => rows.push({ id: [kind, key, more.of].filter(Boolean).join(':'), page, kind, key, label, ...more });
@@ -168,6 +171,7 @@ export function settingRows(s, { all = false } = {}) {
     });
   }
 
+  if (g?.plugins) rows.push(...pluginRows(s)); // download only
   if (s.hotkeys) for (const [key, label] of HOTKEYS) add('shortcuts', 'hotkey', key, key === 'mail' && s.slack ? 'Task from Mail, Slack or the browser' : label, { section: 'From any app', note: 'hotkeys' });
   for (const [key, [label]] of Object.entries(LINKS)) add('general', 'link', key, label, { section: 'About Trotzdem', act: true });
   return rows;

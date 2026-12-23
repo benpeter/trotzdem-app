@@ -3,13 +3,13 @@
 // out again. GitHub is one (server/github.js).
 //
 // An item: { id: of the request, kind: a word of the source's own for it, key: what it is about, as keysOf finds it in a task, url, name: of the link, title, lead:
-// what to do (or null), set: what the task gets, { area, project, tags, person, priority, due, start, waiting } }.
+// what to do (or null), set: what the task gets, { area, project, tags, person, priority, due, start, waiting, top3, pin } }.
 // gone: the requests that are over, [{ id, word: why }].
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { escapeLabel, escapeText, encodeParens } from '../core/links.js';
 import { newTaskLine, setArea, setDate, setPriority, setProject, setTag } from '../core/task.js';
-import { WF_TAG } from '../core/views.js';
+import { TIERS, TOP3_TAG, WF_TAG } from '../core/views.js';
 
 const LONGEST = 200;
 const DAY = 24 * 60 * 60_000;
@@ -52,7 +52,14 @@ export function lineFor({ lead = null, title, name, url, set = {} }, today) {
   if (set.area) line = setArea(line, set.area);
   if (set.project) line = setProject(line, set.project);
   for (const tag of set.tags ?? []) line = setTag(line, tag, true);
+  if (set.person) line = setTag(line, `#agenda/${set.person}`, true);
   if (set.waiting) line = setTag(line, WF_TAG, true);
+  // As t does it: for today, and #now.
+  if (set.top3) {
+    if (!TIERS.some((x) => (set.tags ?? []).includes(`#${x}`))) line = setTag(line, '#now', true);
+    line = setTag(line, TOP3_TAG, true);
+    if (!set.due) line = setDate(line, 'due', today);
+  }
   if (set.priority) line = setPriority(line, String(set.priority));
   for (const field of ['due', 'start']) if (set[field]) line = setDate(line, field, set[field]);
   return line;
@@ -87,9 +94,9 @@ export function createSources({ notes, tasks, state, today, now = Date.now, log 
         }
         continue;
       }
-      const line = lineFor(item, today());
+      const line = notes().ready?.(lineFor(item, today()), item.set) ?? lineFor(item, today());
       made[item.key] = { line, ids: [item.id], kinds: { [item.id]: item.kind ?? null }, gone: null };
-      await notes().add(line);
+      await notes().add(line, item.set);
       written += 1;
       // The next request about the same is this task's too.
       const task = tasks().find((t) => t.raw === line);
@@ -139,6 +146,34 @@ export function createSources({ notes, tasks, state, today, now = Date.now, log 
       last = mine;
       return mine;
     },
+    // Requests that had no turn and get none: what was there before a source was turned on. again: they do, after all.
+    async skip(source, ids) {
+      const { offered } = of(source);
+      for (const id of ids) offered[id] ??= now();
+      await state.save();
+    },
+    async again(source, ids) {
+      const { offered, made } = of(source);
+      const had = new Set(Object.values(made).flatMap((m) => m.ids));
+      for (const id of ids) if (!had.has(id)) delete offered[id];
+      await state.save();
+    },
+    // Takes out the tasks of a source that nobody touched; resolves with how many. count: only says it.
+    release(source, word, { count = false } = {}) {
+      const mine = last.catch(() => {}).then(async () => {
+        const keysOf = finders.get(source);
+        let n = 0;
+        for (const [key, m] of Object.entries(of(source).made)) {
+          const task = tasks().find((t) => untouched(t, m) && keysOf(t).includes(key));
+          if (!task) continue;
+          if (!count) await notes().drop(task, word, () => {});
+          n += 1;
+        }
+        return n;
+      });
+      last = mine;
+      return mine;
+    },
     // The requests whose tasks are still open.
     live(source) {
       return Object.entries(of(source).made).filter(([, m]) => !m.missing && !m.gone).flatMap(([key, m]) => m.ids.map((id) => ({ id, key, kind: m.kinds[id] })));
@@ -153,6 +188,7 @@ export function createSources({ notes, tasks, state, today, now = Date.now, log 
     },
     forget(source) {
       delete state.sources[source];
+      finders.delete(source);
       return state.save();
     },
   };

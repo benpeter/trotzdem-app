@@ -134,10 +134,23 @@ const updates = values.app && !store ? (await import('./update.js')).createUpdat
   log: (line) => console.log(line),
   onChange: () => vault.emit('change', null),
 }) : null;
+// Download only, from here
+// Plugins (server/plugins/), which need macOS's sandbox for themselves.
+const plugins = store ? null : await (await import('./plugins/index.js')).createPlugins({
+  dir: join(dirname(settingsFile), 'plugins'),
+  github: github.file,
+  keychain: values.keychain ? keychainBridge(values.keychain) : null,
+  sources,
+  tasks: () => vault.tasks(),
+  log: (line) => console.log(line),
+  onChange: () => vault.emit('change', null),
+});
+// to here.
 // Titles for tasks from Slack, by a chat model in the gateway, kept with the other models.
 const titler = store ? null : createTitler({ load: (spec) => loadChat(spec, where) });
 const api = createApi({
   vault, vaultName, inbox: values.inbox, suggester, settings, reminders, remindersBridge: bridge, titler, github, sources, meetings, updates,
+  plugins, // download only
   memory: await openMemory(join(dirname(settingsFile), 'memory.json'), () => ymd(new Date())),
   slack: !store,
   slackWorkspaces: store ? null : slackWorkspaces,
@@ -163,6 +176,7 @@ const round = () => {
   syncTop3();
   github.tick();
   updates?.tick();
+  plugins?.tick(); // download only
 };
 setInterval(round, 60_000).unref();
 round();

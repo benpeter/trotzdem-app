@@ -69,6 +69,7 @@ note), so it is two patches that undo together.
 | `POST /api/meetings` | `{ step, id, view, filter }` for a meeting of the view's `meetings`: `notified` (its notification was shown), `away` (put it away for this time), `answer` with `question` (one of its `questions`) and `tag`, null for nobody, which goes into `_org/tro-people.md` |
 | `POST /api/meetings/huddle` | `{ people: [{ name, slack }] }` from the Mac app every 5 seconds during a Slack huddle, `people: null` once it is over |
 | `POST /api/update` | `{ step }`, only in the download: `answer` with `yes` (look once a day or not), `check`, `get` (fetch and check the version on offer), `install` (hand over to `swap.js`; the app then quits) or `hide` (put this version away). Answers like `GET /api/settings`; the view's `update` is the line over the list |
+| `POST /api/plugins` | `{ step, … }`, only in the download: `look` (`repo`), `install` (`commit`) or `no`, then with `id` `set` (`enabled`, `allowed`, `settings`, `row`), `check`, `all`, `signIn` (the answer's `open` is for the browser), `token`, `signOut`, `lookForUpdate`, `update` (`commit`) and `remove` (`tasks`: `keep` or `take`). Answers like `GET /api/settings`, whose `plugins` has them all |
 | `POST /api/undo` | revert the last change |
 | `GET /api/health` | vault name, task count, today |
 
@@ -130,6 +131,11 @@ it out where an open task has the key already, and takes an untouched line out a
 Which ids were offered and which lines were made is in `sources.json` next to the settings file, so a deleted task doesn't return.
 GitHub is the first source (`server/github-requests.js`): one search per kind that is on and account, with the requests' own times,
 of which only those after the switch was turned on count. A request that a search no longer finds isn't over for that; it is looked up, and only its state ends it.
+
+`server/plugins/`, in the download only, lets repositories on GitHub be sources ([plugins.md](plugins.md)). `manifest.js` checks what a plugin says of itself and puts its rights into words, `run.js` runs one call
+in a sandboxed process (`host.mjs` is what runs in there), `broker.js` makes its requests, `signin.js` does OAuth and tokens, and `index.js` installs, updates and removes, and hands what a plugin says is new to `server/sources.js`.
+A plugin's file, its commit and its settings are in `plugins/` next to the settings file; the file only runs while its SHA-256 is the one that was installed. The page's side is `web/plugins.js`: rows that bring what they show and do.
+`mac/build.sh` leaves these files out of the App Store edition, and every line that ends in `// download only` or stands between `// Download only, from here` and `// to here.` A test looks for what is left.
 
 `server/update.js`, in the download only, reads the latest release from GitHub's API, without an account and only after a yes. It takes a published
 `vX.Y.Z` with a `Trotzdem.zip` whose size and SHA-256 GitHub names, and offers it when its version is higher. What was fetched has to have that

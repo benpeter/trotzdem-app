@@ -724,7 +724,7 @@ function hints() {
   if (COMPLETING.includes(p?.kind)) {
     return hintLine(...choose, k('⏎', open && p.pick >= 0 ? 'takes it' : PROMPT_ENTER[p.kind] ?? 'save'), ...(NEW_KEY[p.kind] ? [k('⌘N', NEW_KEY[p.kind])] : []), k('esc', 'cancel'));
   }
-  if (p) return hintLine(k('⏎', 'save'), k('esc', 'cancel'));
+  if (p) return hintLine(...choose, k('⏎', 'save'), k('esc', 'cancel'));
   if (deleting.asked()) return hintLine(k('⌫', targets().length > 1 ? `delete ${targets().length} tasks` : 'delete'), k('esc', 'keep'));
   const where = state.marked ? [lead(`${targets().length} tasks`)] : onScreen() ? [lead(SCREENS[state.screen])] : [];
   return hintLine(...where, ...hintBar(commandContext()).map(({ key, label }) => k(key, label)));
@@ -1100,7 +1100,7 @@ const SIGNS_AFTER = 400;
 
 function openPrompt(kind, { label, value = '', placeholder = '', item = null, items = item ? [item] : [] }) {
   state.prompt = { kind, item, items, given: value.trim(), pick: -1, closed: false, plain: [], taken: [], fresh: [] };
-  if (QUICK.includes(kind) || kind === 'line') loadFacets();
+  if (NAMING.includes(kind)) loadFacets();
   state.chord = null;
   el.label.textContent = label;
   el.input.value = value;
@@ -1113,7 +1113,9 @@ function openPrompt(kind, { label, value = '', placeholder = '', item = null, it
 
 function closePrompt() {
   whereClock.stop();
+  const back = state.prompt?.back;
   state.prompt = null;
+  back?.();
   deleting.closed();
   el.prompt.hidden = true;
   el.input.blur();
@@ -1179,6 +1181,8 @@ const NEW_KEY = { project: 'new project', tags: 'save with new tags' };
 
 // Fields that understand @person, +project and #tag in the text, and in a new task the day at its end (core/quick.js).
 const QUICK = ['capture', 'title'];
+// These offer them too.
+const NAMING = [...QUICK, 'line', 'setting'];
 
 // What the field offers now, and which part of its text that replaces: { from, to, list: [{ name, at, label? }] }.
 function offers(p) {
@@ -1196,7 +1200,7 @@ function offers(p) {
       const have = new Set(words.slice(0, -1).map(tagOf));
       return { from: value.length - typed.length, to: value.length, list: typed ? ranked(names(tags).filter((x) => !have.has(x)), tagOf(typed)) : [] };
     }
-    if (!QUICK.includes(p.kind) && p.kind !== 'line') return { list: [] };
+    if (!NAMING.includes(p.kind)) return { list: [] };
     const token = tokenAt(value, el.input.selectionStart);
     if (token && (token.sign === '#' || p.kind !== 'line')) {
       const list = { '@': () => people().map((x) => `@${x}`), '+': () => names(projects).map((x) => `+${x}`), '#': () => ['#now', '#next', '#later', ...names(areas).map((x) => `#a/${x}`), ...names(tags)] }[token.sign]();
@@ -1251,7 +1255,7 @@ async function take(p, o, x) {
   if (x.day) p.taken.push(x.name);
   const text = x.day ? el.input.value.trimEnd() : el.input.value.slice(0, o.from) + x.name;
   const rest = x.day ? '' : el.input.value.slice(o.to).trimStart();
-  const one = !QUICK.includes(p.kind) && p.kind !== 'line' && p.kind !== 'tags';
+  const one = !NAMING.includes(p.kind) && p.kind !== 'tags';
   el.input.value = one ? x.name : `${text} ${rest}`;
   if (!one) el.input.setSelectionRange(text.length + 1, text.length + 1);
   p.pick = -1;
@@ -1346,6 +1350,21 @@ async function submitPrompt(p, value, withMeta, withNew = false) {
   if (p.kind === 'find') {
     if (withMeta) await capture(value, false);
     else toList();
+    return;
+  }
+  if (p.kind === 'setting') {
+    p.back();
+    state.prompt.back = null;
+    try {
+      await p.done(value);
+      closePrompt();
+    } catch (e) {
+      // The line stays, to be put right.
+      state.settings = null;
+      state.prompt.back = p.back;
+      handleError(e);
+      render();
+    }
     return;
   }
   if (p.kind === 'folders') {
@@ -1579,7 +1598,7 @@ el.input.addEventListener('keydown', async (e) => {
   if (!p) return;
   if (e.isComposing) return;
   const o = offers(p);
-  const free = QUICK.includes(p.kind) || p.kind === 'line';
+  const free = NAMING.includes(p.kind);
   if (p.kind === 'step' && e.key === '-' && !el.input.value && !e.metaKey && !e.ctrlKey && !e.altKey) {
     e.preventDefault();
     if (!e.repeat) await giveUp(p);
@@ -1852,7 +1871,7 @@ function openSettings(page = state.view?.noAccount ? 'github' : lastPage) {
 }
 
 // The rows that show: those of the page, or what was found.
-const said = () => ({ ...state.settings, slack: state.slack, native: Boolean(native) });
+const said = () => ({ ...state.settings, facets: { ...state.facets, people: people() }, slack: state.slack, native: Boolean(native) });
 const shownSettings = () => (el.find.value.trim() ? findSettings(el.find.value, said()) : pageRows(said(), state.settings.page));
 // A row can be gone, or have moved, since one was on it.
 function currentSetting() {
@@ -1871,12 +1890,11 @@ function toSetting(i) {
   const was = s.on;
   s.sel = Math.min(i, shownSettings().length - 1);
   s.on = s.sel < 0 ? null : shownSettings()[s.sel].id;
-  if (s.on !== was) s.choice = null;
+  if (s.on !== was) Object.assign(s, { choice: null, ask: null });
 }
 function settingsPage(page, on = null) {
   const s = state.settings;
-  s.removing = null;
-  s.choice = null;
+  Object.assign(s, { removing: null, choice: null, ask: null });
   stopRecording();
   lastPage = page;
   s.page = page;
@@ -1942,11 +1960,39 @@ function stopRecording() {
   native?.postMessage({ type: 'recordHotkey', on: false });
 }
 
+// A row that brings what it does itself (settings.js) gets this to do it with.
+const hasQuestion = (row) => Boolean(row.question) && (row.asking || state.settings.ask === row.id);
+const settingsUi = {
+  // Download only, from here
+  step: (body) => request('/api/plugins', body).then((g) => { showSettings(g); if (g.open) openUrl(g.open); }),
+  plugin: (id) => state.settings?.gateway.plugins.list.find((p) => p.id === id),
+  token: (id) => native.postMessage({ type: 'pluginToken', id }),
+  // to here.
+  open: openUrl,
+  toast,
+  ask(id) { state.settings.ask = id; },
+  on(id) { if (state.settings) Object.assign(state.settings, { on: id, sel: 0 }); },
+  // A line to type, in the prompt; then back to where one was.
+  type({ label, value = '', placeholder = '', done }) {
+    const was = state.settings;
+    const typed = el.find.value;
+    state.settings = null;
+    loadFacets();
+    openPrompt('setting', { label, value, placeholder });
+    Object.assign(state.prompt, { done, back() { state.settings = was; el.find.value = typed; loadSettings(); } });
+  },
+};
+const does = (fn, step = 1) => Promise.resolve().then(() => fn(settingsUi, step)).catch(handleError).then(render);
+
 function settingsKey(key) {
   const s = state.settings;
   const row = currentSetting();
   if (key !== 'Backspace') s.removing = null;
-  if (s.choice && key === 'Escape') s.choice = null;
+  const answer = row && hasQuestion(row) ? row.question[key] : null;
+  if (answer) {
+    s.ask = null;
+    if (answer[1]) does(answer[1]);
+  } else if (s.choice && key === 'Escape') s.choice = null;
   else if (key === 'Enter' && isChoice(row)) {
     if (s.choice) confirmChoice();
     return;
@@ -1980,7 +2026,7 @@ function settingsKey(key) {
 // While the settings are open every key is theirs. In the field they type, but for those that lead out of it.
 function onSettingsKey(e) {
   const inField = e.target === el.find;
-  const page = e.metaKey && !e.shiftKey && !e.altKey && !e.ctrlKey ? /^[1-6]$/.exec(e.key)?.[0] : null;
+  const page = e.metaKey && !e.shiftKey && !e.altKey && !e.ctrlKey ? PAGES[e.key - 1] && e.key : null;
   if (page || e.key === 'Tab') {
     const at = PAGES.findIndex((p) => p.id === state.settings.page);
     e.preventDefault();
@@ -2049,6 +2095,10 @@ async function confirmChoice() {
 }
 
 function changeSetting(row, step) {
+  if (row.does) {
+    does(row.does, step);
+    return;
+  }
   if (row.kind === 'hotkey') return;
   if (row.kind === 'link') {
     if (row.key === 'licences') RUN.licences();
@@ -2181,6 +2231,14 @@ function githubAdded(text, ok) {
   render();
 }
 
+// Download only, from here
+// The Mac app is back with the token for a plugin, or with what is wrong.
+function pluginToken(text, ok) {
+  toast(ok ? 'The token is kept in the keychain' : text);
+  if (state.settings) loadSettings();
+}
+// to here.
+
 // What the token just added can see, right under "Add an account".
 function addedHtml({ added }) {
   if (!added) return '';
@@ -2248,6 +2306,12 @@ async function saveSettings(patch) {
 
 const TICK = '<svg viewBox="0 0 12 12"><path d="M2.5 6.3 5 8.8 9.6 3.6"/></svg>';
 
+// What a row asks before it does it: { title, lines, <key>: [label, what then] }.
+const KEY_LABEL = { Enter: '⏎', Escape: 'esc' };
+function questionHtml({ title, lines, ...keys }) {
+  return `<div class="note ask"><p><b>${esc(title)}</b></p>${lines.map((x) => `<p>${esc(x)}</p>`).join('')}${Object.entries(keys).filter(([, x]) => x).map(([key, [label]]) => `<button type="button" data-choice="${key}"><kbd>${KEY_LABEL[key] ?? key}</kbd> ${esc(label)}</button>`).join('')}</div>`;
+}
+
 // Under the row: what is still to be confirmed, or the question.
 function choiceHtml({ key, list, after, asked, model }, g) {
   const button = (does, text) => `<button type="button" data-choice="${does}">${text}</button>`;
@@ -2270,6 +2334,7 @@ function renderSettings() {
   const typed = el.find.value.trim();
   const value = (row) => {
     if (row.needs) return `<span class="size">${esc(row.needs)}</span>`;
+    if (row.shows) return esc(row.shows.time ? `last checked ${timeLabel(row.shows.time)}` : row.shows);
     if (row.kind === 'link') return row.key === 'licences' && native ? 'opens the list' : 'opens the browser';
     if (row.kind === 'hotkey') {
       const h = state.settings.hotkeys[row.key];
@@ -2304,12 +2369,16 @@ function renderSettings() {
   };
   const { reminders, github, meetings } = g?.settings ?? {};
   const switches = ['look', 'desk', 'enabled', 'top3', 'github', 'cli', 'back', 'make', 'meetings', 'meetingNotice', 'huddles', 'calendar'];
-  const checked = (row) => (row.kind === 'toggle' ? state.prefs[row.key] : row.key === 'look' ? Boolean(g.settings.updates.check) : row.key === 'desk' ? g.settings.desk.back : row.key === 'meetings' ? meetings.enabled : row.key === 'meetingNotice' ? meetings.notify : row.key === 'huddles' ? meetings.slack : row.key === 'calendar' ? !meetings.skip.includes(row.of) : row.key === 'github' ? github.enabled : row.key === 'cli' ? github.cli : row.key === 'back' ? github.back[row.news] : row.key === 'make' ? github.make[row.news] : row.key === 'top3' ? reminders.top3.enabled : reminders.enabled);
-  const isSwitch = (row) => row.kind === 'toggle' || switches.includes(row.key);
+  const checked = (row) => (row.check !== undefined ? row.check : row.kind === 'toggle' ? state.prefs[row.key] : row.key === 'look' ? Boolean(g.settings.updates.check) : row.key === 'desk' ? g.settings.desk.back : row.key === 'meetings' ? meetings.enabled : row.key === 'meetingNotice' ? meetings.notify : row.key === 'huddles' ? meetings.slack : row.key === 'calendar' ? !meetings.skip.includes(row.of) : row.key === 'github' ? github.enabled : row.key === 'cli' ? github.cli : row.key === 'back' ? github.back[row.news] : row.key === 'make' ? github.make[row.news] : row.key === 'top3' ? reminders.top3.enabled : reminders.enabled);
+  const isSwitch = (row) => (row.does ? row.check !== undefined : row.kind === 'toggle' || switches.includes(row.key));
   const plain = (text) => `<p class="note">${esc(text)}</p>`;
   const warn = (text) => `<p class="note warn">${esc(text)}</p>`;
   // What there is to say after a row: what is wrong, else what it is about (settings.js), once for rows that share it.
   const about = (row, next) => {
+    if (hasQuestion(row)) return questionHtml(row.question);
+    if (row.warn) return warn(row.warn);
+    // What the others say goes by their keys, which are not this one's.
+    if (row.does) return row.says ? plain(row.says) : '';
     if (state.settings.choice?.key === row.key && isChoice(row)) return choiceHtml(state.settings.choice, g);
     if (row.kind === 'hotkey' && state.settings.recording) return next?.kind === 'hotkey' ? '' : plain('esc keeps the old one, ⌫ puts the default back.');
     if (row.key === 'meetings' && g.meetings.error) return warn(g.meetings.error);
@@ -2340,9 +2409,9 @@ function renderSettings() {
     const label = typed ? lit(row.label, row.at) : esc(row.label);
     const tick = isSwitch(row) && !row.needs;
     return `${head}<div class="option${i === at ? ' sel' : ''}" data-row="${i}" tabindex="-1" ${tick ? `role="checkbox" aria-checked="${checked(row)}"` : 'role="button"'}>`
-      + (tick ? `<span class="box" aria-hidden="true">${TICK}</span><span class="is">${label}</span>` : `<span class="name${typed || ['hotkey', 'delay', 'github', 'meetings', 'link'].includes(row.kind) ? ' wide' : ''}">${label}</span><span class="value">${value(row)}</span>`)
+      + (tick ? `<span class="box" aria-hidden="true">${TICK}</span><span class="is">${label}</span>` : `<span class="name${typed || row.does || ['hotkey', 'delay', 'github', 'meetings', 'link'].includes(row.kind) ? ' wide' : ''}">${label}</span><span class="value">${value(row)}</span>`)
       + (typed ? `<span class="on-page">${pageName(row.page)}</span>` : '') + '</div>'
-      + (typed ? (state.settings.choice?.key === row.key && isChoice(row) ? about(row) : row.by === 'note' && noteOf(row, said()) !== noteOf(list[i + 1] ?? {}, said()) ? plain(noteOf(row, said())) : '') : about(row, list[i + 1]));
+      + (typed ? (hasQuestion(row) ? about(row) : state.settings.choice?.key === row.key && isChoice(row) ? about(row) : row.by === 'note' && noteOf(row, said()) !== noteOf(list[i + 1] ?? {}, said()) ? plain(noteOf(row, said())) : '') : about(row, list[i + 1]));
   };
   const selected = currentSetting();
   const at = selected ? state.settings.sel : -1;
@@ -2352,10 +2421,10 @@ function renderSettings() {
   el.options.innerHTML = (typed ? '' : `<h2>${pageName(state.settings.page)}</h2>`) + all.map(draw).join('')
     + (all.length ? '' : `<p class="note">${typed ? 'No setting fits that' : 'This page has settings in the Mac app only'}</p>`);
   el.settingsKeys.innerHTML = [
-    ...(selected?.needs ? [k('⏎', 'shows what to turn on')] : selected ? [isSwitch(selected) ? k('space', 'switches') : selected.act || selected.kind === 'vault' || selected.kind === 'areas' ? k('⏎', 'does it') : selected.kind === 'hotkey' ? k('⏎', 'records') : k('← →', isChoice(selected) ? 'look' : 'change'),
+    ...(selected?.needs ? [k('⏎', 'shows what to turn on')] : selected ? [hasQuestion(selected) ? k('⏎', 'yes') : isSwitch(selected) ? k('space', 'switches') : selected.act || selected.kind === 'vault' || selected.kind === 'areas' ? k('⏎', 'does it') : selected.kind === 'hotkey' ? k('⏎', 'records') : k('← →', isChoice(selected) ? 'look' : 'change'),
       ...(isChoice(selected) && state.settings.choice ? [k('⏎', state.settings.choice.asked ? 'yes' : 'chooses')] : []),
       ...(selected.account?.source === 'token' ? [k('⌫ ⌫', 'removes')] : [])] : typed && all.length ? [k('⏎', 'shows the first')] : []),
-    k('↑ ↓', 'move'), k('tab', 'next page'), k('esc', state.settings.choice ? 'keeps the old one' : typed ? 'clears' : 'closes'),
+    k('↑ ↓', 'move'), k('tab', 'next page'), k('esc', selected && hasQuestion(selected) ? 'no' : state.settings.choice ? 'keeps the old one' : typed ? 'clears' : 'closes'),
   ].map((x) => `<span>${x}</span>`).join('');
   // The row one is on has the focus, so VoiceOver reads it and its state; else the field has it.
   const sel = el.options.querySelector('.sel');
@@ -2451,6 +2520,7 @@ const RUN = {
   settingsMeetings: () => openSettings('meetings'),
   settingsReminders: () => openSettings('reminders'),
   settingsGitHub: () => openSettings('github'),
+  settingsPlugins: () => openSettings('plugins'), // download only
   settingsShortcuts: () => openSettings('shortcuts'),
   github: () => request('/api/github/check', {}).then(() => toast('Checked GitHub'), handleError),
   commands: toggleCommands,
@@ -2933,6 +3003,7 @@ window.tro = {
   voiceOver: (on) => whereClock.hold(on),
   setMode, capture: captureFrom, settings: () => openSettings(), open: openLink, copy: copyText, hotkeys: showHotkeys,
   collapseDelay: showCollapseDelay, vault: showVault, textSize: showTextSize, githubAdded, commands: toggleCommands, meeting: showMeeting, huddles: showHuddles, back: showDesk,
+  pluginToken, // download only
 };
 
 const events = new EventSource('/api/events');
