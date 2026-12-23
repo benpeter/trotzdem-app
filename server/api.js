@@ -1,7 +1,7 @@
 // The TRO API, independent of transport: handle({method, path, query, body}) -> {status, body}.
 // The local HTTP server uses it today; a relay (e.g. a Cloudflare Worker socket) can use it later.
 import { randomUUID } from 'node:crypto';
-import { ymd } from '../core/dates.js';
+import { dayDiff, ymd } from '../core/dates.js';
 import { mailTaskText, pageTaskText, parseTaskUrl, slackLink } from '../core/links.js';
 import {
   cleanTitle, conversationName, isSlackMessage, slackAppLink, slackDomain, slackMessages, slackTaskText, titlePrompt, wordsTitle,
@@ -9,18 +9,19 @@ import {
 import { setBody, setTitle } from '../core/title.js';
 import { PINS_HEADER, parsePins, pinLine, pinMatches, resolvePins } from '../core/pins.js';
 import {
-  cancel, complete, displayText, newTaskLine, parseTaskLine, setArea, setBlockLink, setDate, setPriority, setProject, setRecurrence, setTag,
+  cancel, complete, displayText, newTaskLine, parseTaskLine, setArea, setBlockLink, setDate, setPriority, setProject, setRecurrence, setStatus, setTag,
   setTier,
 } from '../core/task.js';
 import { completeRepeating } from '../core/recurrence.js';
-import { areaFromPath } from '../core/rules.js';
+import { areaFromPath, inTroScope } from '../core/rules.js';
 import { nested, outdent, whereLine } from '../core/where.js';
 import {
-  ACTIVE_TAG, GROUPS, REVIEWS, TIERS, TOP3_TAG, WF_TAG, allView, facets, focusView, groupView, inboxView, isFreeTag, isInbox,
-  asksAgain, reviewView, reviewsDue, toItem,
+  ACTIVE_TAG, GROUPS, OLD_DAYS, PERIODS, REVIEWS, TIERS, TOP3_TAG, WF_TAG, allView, doneView, facets, finished, focusView, groupView, inboxView, isFreeTag,
+  isInbox, asksAgain, oldTasks, reviewView, reviewsDue, toItem,
 } from '../core/views.js';
 import { addToPeople, parsePeople } from '../core/people.js';
 import { tourLines, tourStep } from '../core/tour.js';
+import { createMemory } from './memory.js';
 import { MODELS } from './suggest.js';
 import { createTop3 } from './top3.js';
 
@@ -39,7 +40,14 @@ const TAG_RE = /^#[^\s!@#$%^&*(),.?":{}|<>]+$/;
 // What obsidian-tasks reads as a repeat rule (src/Task/Recurrence.ts), starting with "every".
 const RULE_RE = /^every [a-zA-Z0-9, !]+$/i;
 
-// { area, project, tag, q, group } from a query or body; empty values drop out.
+// So often a task is put off before it is asked for its first small step, and so many old ones a weekly review asks about.
+const SNOOZES = 3;
+const OLD_AT_ONCE = 3;
+// What answers whether an old task is still wanted.
+const ANSWERS = ['stay', 'tier', 'due', 'start', 'scheduled', 'wf', 'top3', 'pin', 'activate', 'done', 'cancel', 'delete'];
+
+// { area, project, tag, q, group, done, period } from a query or body; empty values drop out.
+// done: with the tasks finished today; period: which ones the view 'done' lists.
 function filterOf(src = {}) {
   const f = {};
   if (src.area) f.area = String(src.area);
@@ -47,6 +55,8 @@ function filterOf(src = {}) {
   if (src.tag) f.tag = String(src.tag).replace(/^#?/, '#');
   if (src.q) f.q = String(src.q);
   if (src.group) f.group = String(src.group);
+  if (src.done) f.done = true;
+  if (src.period) f.period = String(src.period);
   return f;
 }
 
@@ -70,7 +80,9 @@ export function createApi({
   vaultName = 'vault', today = () => ymd(new Date()),
   newId = () => `tro-${randomUUID().slice(0, 6)}`, suggester = null, settings = null, reminders = null, remindersBridge = null, titler = null,
   github = null, sources = null, meetings = null, updates = null, slackWorkspaces = null, models = Object.keys(MODELS), builtin = [], slack = true, now = Date.now,
+  memory: remembered = null,
 }) {
+  const memory = remembered ?? createMemory(today);
   const undoStack = [];
   // When the person last did something, and the task a source took out of the notes last.
   let acted = -Infinity;
@@ -87,7 +99,9 @@ export function createApi({
   };
   const setToured = () => settings.set({ tour: { folders: [...settings.get().tour.folders, vault.root] } });
   const pins = () => parsePins(vault.text(pinsFile) ?? '');
-  const views = { focus: focusView, inbox: inboxView, all: allView };
+  // Finished tasks, all or those of a day.
+  const doneTasks = (day = null) => vault.allTasks().filter((t) => t.done && (!day || t.done === day) && vault.statusTypes.get(t.status) === 'DONE' && inTroScope(t)).map(finished);
+  const views = { focus: focusView, inbox: inboxView, all: allView, done: (all, day, o) => doneView(doneTasks(), all, day, { ...o, period: o.filter.period }) };
   for (const kind of REVIEWS) views[kind] = (...args) => reviewView(kind, ...args);
   const viewName = (name = 'focus') => {
     need(views[name], `unknown view: ${name}`);
@@ -105,8 +119,11 @@ export function createApi({
   const meetingsNow = () => meetings?.views({ tasks: vault.tasks(), people: parsePeople(vault.text(peopleFile) ?? ''), today: today() }) ?? [];
   const view = (name, filter = {}) => {
     need(!filter.group || GROUPS.includes(filter.group), `group by one of: ${GROUPS.join(', ')}`);
+    need(!filter.period || PERIODS.includes(filter.period), `the period is one of: ${PERIODS.join(', ')}`);
+    // What got done has its days already.
+    const group = name === 'done' && filter.group === 'due' ? null : filter.group;
     const met = meetingsNow();
-    const v = { undo: undoStack.length > 0, went, update: updates?.line() ?? null, updates: updates?.info().available ?? false, tour: tour(), presence: Boolean(github?.on()), huddles: Boolean(meetings && settings.get().meetings.enabled && settings.get().meetings.slack), meetings: met.map(({ groups, size, people, me, ...m }) => ({ ...m, names: groups.map((g) => g.name) })), github: github?.on() ?? false, ...groupView(views[viewName(name)](vault.tasks(), today(), { pins: pins(), filter, github, sources, repos: vault.repos(), asks: asks(), meetings: met }), filter.group, today()) };
+    const v = { undo: undoStack.length > 0, went, update: updates?.line() ?? null, updates: updates?.info().available ?? false, tour: tour(), presence: Boolean(github?.on()), huddles: Boolean(meetings && settings.get().meetings.enabled && settings.get().meetings.slack), meetings: met.map(({ groups, size, people, me, ...m }) => ({ ...m, names: groups.map((g) => g.name) })), github: github?.on() ?? false, ...groupView(views[viewName(name)](vault.tasks(), today(), { pins: pins(), filter, github, sources, repos: vault.repos(), asks: asks(), meetings: met, old: memory.picked, ...(filter.done ? { done: doneTasks(today()) } : {}) }), group, today()) };
     // The app's own inbox note goes by what it is, whatever its file is called.
     const own = v.sections.find((s) => s.id === inbox);
     if (own) own.title = 'New';
@@ -188,6 +205,12 @@ export function createApi({
       need(typeof value === 'string' && value.trim(), 'the title must not be empty');
       return setTitle(line, value);
     },
+    reopen: (line) => {
+      const t = parseTaskLine(line);
+      need(t.done, 'the task is not done');
+      need(!t.recurrence, 'It repeats, so the next one is there already; ⌘Z takes back the last change');
+      return setDate(setStatus(line, ' '), 'done', null);
+    },
     // Everything after the checkbox.
     line: (line, value) => {
       need(typeof value === 'string' && value.trim(), 'the line must not be empty');
@@ -241,14 +264,15 @@ export function createApi({
     return t;
   }
 
-  // Where you stopped (core/where.js): one line under the task, in place of the one it has.
-  // Returns the patches and the task's id.
-  async function where(id, raw, value) {
+  // Where you stopped, or the first small step (core/where.js): one line under the task, in place of the one it has. A step
+  // that is done goes with an empty text. Returns the patches and the task's id.
+  async function where(id, raw, value, { step = false } = {}) {
     const text = typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : '';
-    need(text, 'where you stopped must not be empty');
     const t = taskAt(id, raw);
+    if (step && !text) return { patches: t.where?.step ? [await vault.replace(t.path, t.where.line, [t.where.raw], [])] : [], touched: t.id };
+    need(text, 'where you stopped must not be empty');
     if (t.where?.text === text) return { patches: [], touched: t.id };
-    const line = whereLine(linesOf(t.path), t.line, text);
+    const line = whereLine(linesOf(t.path), t.line, text, { step });
     const patch = t.where ? await vault.replace(t.path, t.where.line, [t.where.raw], [line]) : await vault.edit(t.id, raw, (l) => [l, line]);
     return { patches: [patch], touched: t.id };
   }
@@ -382,13 +406,61 @@ export function createApi({
     return patches;
   }
 
-  // Returns the patches, and the id of the task the action left in place, if any.
-  async function act({ id, raw, action, value, create = false } = {}) {
+  // What an action says about a task beyond its line (server/memory.js): one more snooze, that an old one is still wanted, or
+  // that it is over. Returns more patches, and the task's id when it is time to ask for its first small step.
+  async function note(before, action, value, touched) {
+    const back = (undo) => ({ undo, path: before.path, before: [], after: [] });
+    const task = vault.allTasks().find((t) => t.id === touched) ?? null;
+    if (task) await memory.follow(before, task);
+    const known = memory.get(before) ?? {};
+    if (action === 'done') return { patches: memory.get(before) || memory.picked(before) ? [back(await memory.set(before, null, { answered: true }))] : [] };
+    const patches = [];
+    const snoozed = action === 'start' && task && value > today() && value !== before.start && !before.tags.includes(WF_TAG);
+    const answered = ANSWERS.includes(action) && memory.picked(before);
+    if (!snoozed && !answered) return { patches };
+    const snoozes = (known.snoozes ?? 0) + (snoozed ? 1 : 0);
+    const entry = { ...known, ...(snoozes ? { snoozes } : {}), ...(answered ? { kept: today() } : {}) };
+    // Put off a second time, it gets a block id, so the count stays with it whatever happens to its line.
+    let now = task ?? before;
+    if (snoozed && snoozes > 1 && !task.blockId) {
+      patches.push(...(await ensureBlockId(task.id, task.raw)).patches);
+      now = vault.allTasks().find((t) => t.id === touched);
+      await memory.follow(before, now);
+    }
+    patches.push(back(await memory.set(now, entry, { answered })));
+    return { patches, ask: snoozed && snoozes >= SNOOZES && !known.step ? touched : null };
+  }
+
+  // The old tasks this week's review asks about: the same until it is done, for up to a week.
+  async function pickOld() {
+    const { day } = memory.old();
+    if (day && dayDiff(today(), day) < 7 && !((lastDone('weekly') ?? '') >= day)) return;
+    const kept = (t) => memory.get(t)?.kept;
+    const old = oldTasks(vault.tasks(), today(), { pinned: resolvePins(pins(), vault.tasks()) }).filter((t) => !kept(t) || dayDiff(today(), kept(t)) > OLD_DAYS);
+    await memory.pick(old.slice(0, OLD_AT_ONCE));
+  }
+
+  // Returns the patches, the id of the task the action left in place, if any, and of the one to ask for its first small step.
+  async function act(what = {}) {
+    const before = vault.allTasks().find((t) => t.path === pathOf(what.id ?? '') && t.raw === what.raw);
+    if (what.action === 'stay') {
+      const t = taskAt(what.id, what.raw);
+      const undo = await memory.set(t, { ...memory.get(t), kept: today() }, { answered: true });
+      return { patches: [{ undo, path: t.path, raw: t.raw, before: [], after: [] }], touched: t.id };
+    }
+    const r = await change(what);
+    if (!before) return r;
+    const { patches, ask = null } = await note(before, what.action, what.value, r.touched);
+    return { ...r, patches: [...r.patches, ...patches], ask };
+  }
+
+  async function change({ id, raw, action, value, create = false } = {}) {
     need(id && typeof raw === 'string' && action, 'id, raw and action are required');
     if (action === 'pin') return { patches: await pin(id, raw), touched: id };
     // A block id for a link to the task (core/links.js).
     if (action === 'link') return { patches: (await ensureBlockId(id, raw)).patches, touched: id };
     if (action === 'where') return where(id, raw, value);
+    if (action === 'step') return where(id, raw, value, { step: true });
     if (action === 'delete') return remove(id, raw);
     // A task that is back from waiting waits on, until the next news (server/github.js). The note stays as it is, but for
     // the start date it asked again for.
@@ -736,10 +808,13 @@ export function createApi({
     'POST /api/act': async ({ body }) => {
       viewName(body?.view);
       const before = ['pause', 'activate'].includes(body?.action) ? activeTask() : null;
-      const { patches, touched } = body?.items !== undefined ? await actAll(body) : await act(body ?? {});
+      const { patches, touched, ask } = body?.items !== undefined ? await actAll(body) : await act(body ?? {});
+      // steps: the page asks for the first small step. Once per task.
+      const step = body?.steps && ask ? itemOf(ask) : null;
+      if (step) await memory.asked(vault.tasks().find((t) => t.id === ask));
       const { patches: more, ticked } = await stepOf(body.action, touched);
       remember([...patches, ...more], body?.join ? body.items ?? [body] : null);
-      return { ...viewWith(touched, body?.view, filterOf(body?.filter)), left: leftNow(before), ticked };
+      return { ...viewWith(touched, body?.view, filterOf(body?.filter)), left: leftNow(before), ticked, step };
     },
     // Finishes the active task, for Siri and Shortcuts (mac/intents.swift): its text, or null when there is none.
     'POST /api/done': async () => {
@@ -817,6 +892,7 @@ export function createApi({
       need(REVIEWS.includes(body?.kind), `kind must be one of ${REVIEWS.join(', ')}`);
       need(['start', 'done'].includes(body?.step), 'step must be start or done');
       const patches = body.step === 'start' ? (body.kind === 'daily' ? await startDaily() : []) : await stamp(body.kind);
+      if (body.step === 'start' && body.kind === 'weekly') await pickOld();
       remember(patches);
       return { ...view(body.view, filterOf(body.filter)), changed: patches.length };
     },

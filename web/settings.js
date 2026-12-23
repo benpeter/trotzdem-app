@@ -12,6 +12,7 @@ export const OPTIONS = [
   ['ghLinks', 'Link pull requests and issues on GitHub in the text of tasks', true],
   ['suggest', 'Suggest an area, project, tags and waiting for from similar tasks', true],
   ['where', 'Ask where you stopped when you pause or switch tasks', true],
+  ['steps', 'Ask for a first small step when you snooze a task for the third time', true],
 ];
 // How long the Mac app keeps the full view after another app came to the front, in seconds; -1 is never (mac/window.swift).
 const DELAYS = [0, 5, 10, 30, 60, 120, 300, -1];

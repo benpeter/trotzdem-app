@@ -43,7 +43,7 @@ note), so it is two patches that undo together.
 
 | Route | Does |
 | --- | --- |
-| `GET /api/view?view=&area=&project=&tag=&q=&group=` | a view (`focus`, `all`, `inbox`, `daily`, `weekly`, `monthly`): active task, sections (pinned first), counts; narrowed by the filter and the search words `q` if given; `group` (`due`, `area`, `project`, `tag`, `person`) puts its tasks in groups instead of its sections |
+| `GET /api/view?view=&area=&project=&tag=&q=&group=&done=&period=` | a view (`focus`, `all`, `inbox`, `daily`, `weekly`, `monthly`, `done`): active task, sections (pinned first), counts; narrowed by the filter and the search words `q` if given; `group` (`due`, `area`, `project`, `tag`, `person`) puts its tasks in groups instead of its sections |
 | `GET /api/inbox` | the inbox view: unprocessed tasks, one section per file |
 | `GET /api/facets` | the areas, projects and free tags of open tasks, with counts, most used first |
 | `GET /api/suggest?id=&raw=` | labels suggested for a task from similar tasks (or a chat model), keyed `4` to `0`, and where they came from (`neighbours`, `model`, `off`) |
@@ -99,6 +99,13 @@ the work, and `Controller.command` in `mac/main.swift` what only the app can. A 
 `core/quick.js` reads a new task typed in one go: what is sure, what is only offered, and what stays text. It also has the signs the
 field offers (`SIGNS`) and the values after each, so nothing is offered that isn't understood. The page shows it
 and sends the text and the rest apart (`set`), so the gateway writes the line with the same functions the keys use.
+
+`server/memory.js` keeps what isn't in the notes in `memory.json` next to the settings: how often a task was snoozed, that it was asked for its first small step, when an old
+one was kept, and which old ones the weekly review asks about. A task is known there by its block id, if it has one, and by its note and title; changing the title
+in Trotzdem takes the entry along. `note` in `server/api.js` updates it after each action, as part of the same undo step.
+
+Finished tasks come into a view as if they were open (`finished` in `core/views.js`), so they land where they were; `done=1` asks for today's. The view `done`
+lists those of a `period` (`today`, `week`, `lastWeek`, `month`).
 
 `server/github.js` asks GitHub about the references in open tasks (`core/mentions.js` finds them; a short mention of one the task names in full is only a link), once the settings
 turn it on: one GraphQL query per account and round. Which account read a repository is remembered; the others are

@@ -1,5 +1,5 @@
 // What the surfaces show, computed from tracked tasks (see core/rules.js).
-import { addDays, dayDiff, relativeLabel } from './dates.js';
+import { addDays, dayDiff, dayLabel, relativeLabel, weekStart } from './dates.js';
 import { resolvePins } from './pins.js';
 import { githubText } from './mentions.js';
 import { firstLink, mailLink, slackLink } from './links.js';
@@ -104,6 +104,9 @@ export function toItem(t, today, { pinned = false, github = null, sources = null
     recurrence: t.recurrence,
     pinned,
     where: t.where?.text || null,
+    step: t.where?.step ?? false,
+    done: Boolean(t.finished),
+    doneOn: t.finished ? t.done : null,
     under: t.under ?? 0,
     blockId: t.blockId,
     mail: mailLink(t.description),
@@ -120,6 +123,11 @@ export function toItem(t, today, { pinned = false, github = null, sources = null
   };
 }
 
+// Tasks finished today that a view shows too, among the open ones as if they were still open. done: them, as finished() gives them.
+export const finished = (t) => ({ ...t, finished: true, tags: t.tags.filter((x) => x !== ACTIVE_TAG) });
+const inOrder = (a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : a.line - b.line);
+const withDone = (tasks, done, filter) => (done.length ? [...tasks, ...done.filter((t) => matchesFilter(t, filter))].sort(inOrder) : tasks);
+
 // Ids are lines, so a line that comes or goes moves the tasks below it: the id a row has now, found by
 // its line text. before, after: the rows of the last view and of this one.
 export function movedId(id, before, after) {
@@ -129,7 +137,7 @@ export function movedId(id, before, after) {
 }
 
 // meetings: whom one meets now or in a moment, with their tasks (core/meetings.js); those show there, not in their place.
-export function focusView(all, today, { pins = [], filter = {}, github = null, sources = null, repos, asks = null, meetings = [] } = {}) {
+export function focusView(all, today, { pins = [], filter = {}, github = null, sources = null, repos, asks = null, meetings = [], done = [] } = {}) {
   const active = all.find((t) => t.tags.includes(ACTIVE_TAG)) ?? null;
   const tasks = all.filter((t) => matchesFilter(t, filter));
   const pinned = resolvePins(pins, all);
@@ -137,7 +145,8 @@ export function focusView(all, today, { pins = [], filter = {}, github = null, s
   // Waiting tasks with news on GitHub, and those that ask again.
   const back = (t) => Boolean(github?.back(t)) || asksAgain(t, today, asks);
   // Pinned tasks show even before their start date: pinning says "keep this in view". So do those that are back.
-  let pool = tasks.filter((t) => t !== active && (started(t, today) || pinned.includes(t) || back(t)));
+  const listed = withDone(tasks, done, filter);
+  let pool = listed.filter((t) => t !== active && (started(t, today) || pinned.includes(t) || back(t)));
   const take = (pred, sort) => {
     const hit = pool.filter(pred).sort(sort);
     pool = pool.filter((t) => !hit.includes(t));
@@ -161,9 +170,13 @@ export function focusView(all, today, { pins = [], filter = {}, github = null, s
     { id: 'today', title: 'Today', tasks: dueToday },
     { id: 'now', title: 'Now', tasks: now },
     { id: 'waiting', title: 'Waiting for', tasks: waiting },
-  ].filter((s) => s.tasks.length).map((s) => ({ ...s, tasks: s.tasks.map(item) }));
+  ];
+  // Finished ones that had no place here: from the inbox, or for later.
+  const placed = new Set(sections.flatMap((s) => s.tasks));
+  sections.push({ id: 'done', title: 'Done today', tasks: listed.filter((t) => t.finished && !placed.has(t)) });
+  const shown = sections.filter((s) => s.tasks.length).map((s) => ({ ...s, tasks: s.tasks.map(item) }));
 
-  return { today, active: active && item(active), sections: waitingLast(sections), counts: countsOf(tasks) };
+  return { today, active: active && item(active), sections: waitingLast(shown), counts: countsOf(tasks) };
 }
 
 function countsOf(tasks) {
@@ -178,13 +191,13 @@ function countsOf(tasks) {
 }
 
 // The inbox to process, one section per file: files with the oldest task first, tasks in file order.
-export function inboxView(all, today, { pins = [], filter = {}, github = null, sources = null, repos, asks = null } = {}) {
+export function inboxView(all, today, { pins = [], filter = {}, github = null, sources = null, repos, asks = null, done = [] } = {}) {
   const active = all.find((t) => t.tags.includes(ACTIVE_TAG)) ?? null;
   const tasks = all.filter((t) => matchesFilter(t, filter));
   const pinned = resolvePins(pins, all);
   const item = (t) => toItem(t, today, { pinned: pinned.includes(t), github, sources, repos, asks });
   const files = new Map();
-  for (const t of tasks.filter(isInbox)) files.set(t.path, [...(files.get(t.path) ?? []), t]);
+  for (const t of withDone(tasks, done, filter).filter(isInbox)) files.set(t.path, [...(files.get(t.path) ?? []), t]);
   const oldest = (list) => list.map((t) => t.created ?? '').sort()[0];
   const sections = [...files.entries()]
     .sort(([pa, a], [pb, b]) => oldest(a).localeCompare(oldest(b)) || pa.localeCompare(pb))
@@ -197,13 +210,14 @@ export function inboxView(all, today, { pins = [], filter = {}, github = null, s
 }
 
 // Every open task, the active and deferred ones too: by tier, then waiting for and the inbox.
-export function allView(all, today, { pins = [], filter = {}, github = null, sources = null, repos, asks = null } = {}) {
+export function allView(all, today, { pins = [], filter = {}, github = null, sources = null, repos, asks = null, done = [] } = {}) {
   const active = all.find((t) => t.tags.includes(ACTIVE_TAG)) ?? null;
   const tasks = all.filter((t) => matchesFilter(t, filter));
   const pinned = resolvePins(pins, all);
   const item = (t) => toItem(t, today, { pinned: pinned.includes(t), github, sources, repos, asks });
   const waiting = (t) => t.tags.includes(WF_TAG);
-  const of = (pred) => tasks.filter(pred).sort((a, b) => byPriority(a, b) || byDue(a, b)).map(item);
+  const listed = withDone(tasks, done, filter);
+  const of = (pred) => listed.filter(pred).sort((a, b) => byPriority(a, b) || byDue(a, b)).map(item);
   const sections = [
     ...TIERS.map((tier) => ({ id: tier, title: cap(tier), tasks: of((t) => tierOf(t) === tier && !waiting(t)) })),
     { id: 'inbox', title: 'Inbox', tasks: of(isInbox) },
@@ -258,18 +272,29 @@ function dailyReview(tasks, today, item) {
   };
 }
 
-function weeklyReview(tasks, today, item) {
+// Old tasks to keep, to do or to let go: open for more than 90 days, with nothing that says they are still wanted: no date to
+// come, not active, pinned, in the top 3 or repeating. The oldest first.
+export const OLD_DAYS = 90;
+export function oldTasks(tasks, today, { pinned = [] } = {}) {
+  const dated = (t) => [t.due, t.start, t.scheduled].some((d) => d && d >= today);
+  return tasks.filter((t) => t.created && dayDiff(today, t.created) > OLD_DAYS && !dated(t) && !t.recurrence && !pinned.includes(t)
+    && !t.tags.includes(ACTIVE_TAG) && !t.tags.includes(TOP3_TAG)).sort((a, b) => a.created.localeCompare(b.created));
+}
+
+function weeklyReview(every, today, item, old = []) {
+  const tasks = every.filter((t) => !old.includes(t));
   const next = tasks.filter((t) => tierOf(t) === 'next');
   const shown = next.filter((t) => started(t, today));
   const weekAgo = addDays(today, -7);
   const stale = tasks.filter((t) => tierOf(t) === 'now' && t.created && t.created < weekAgo && !t.due && started(t, today));
-  const areas = new Set(tasks.map(areaOf).filter(Boolean));
-  for (const t of tasks.filter((x) => tierOf(x) === 'now')) areas.delete(areaOf(t));
+  const areas = new Set(every.map(areaOf).filter(Boolean));
+  for (const t of every.filter((x) => tierOf(x) === 'now')) areas.delete(areaOf(t));
   const notes = [];
   if (next.length > shown.length) notes.push(`${next.length - shown.length} #next deferred, not shown`);
   if (areas.size) notes.push(`No #now in: ${[...areas].sort().join(', ')}`);
   return {
-    sections: [...byArea(shown, item), { id: 'stale', title: 'On #now for over a week', tasks: stale.map(item) }],
+    sections: [{ id: 'letgo', title: 'Old tasks: keep, do or let go', tasks: old.map((t) => ({ ...item(t), age: dayDiff(today, t.created) })) },
+      ...byArea(shown, item), { id: 'stale', title: 'On #now for over a week', tasks: stale.map(item) }],
     notes,
   };
 }
@@ -331,12 +356,13 @@ export function groupView(v, by, today) {
   return { ...v, sections: sections.filter((s) => s.tasks.length), group: by };
 }
 
-export function reviewView(kind, all, today, { pins = [], filter = {}, github = null, sources = null, repos, asks = null } = {}) {
+// old: which old tasks the weekly one asks about (server/memory.js).
+export function reviewView(kind, all, today, { pins = [], filter = {}, github = null, sources = null, repos, asks = null, old = () => false } = {}) {
   const active = all.find((t) => t.tags.includes(ACTIVE_TAG)) ?? null;
   const tasks = all.filter((t) => matchesFilter(t, filter));
   const pinned = resolvePins(pins, all);
   const item = (t) => toItem(t, today, { pinned: pinned.includes(t), github, sources, repos, asks });
-  const { sections, notes } = REVIEW_BUILDERS[kind](tasks, today, item);
+  const { sections, notes } = REVIEW_BUILDERS[kind](tasks, today, item, kind === 'weekly' ? oldTasks(tasks, today, { pinned }).filter(old) : []);
   return {
     today,
     active: active && item(active),
@@ -344,4 +370,26 @@ export function reviewView(kind, all, today, { pins = [], filter = {}, github = 
     counts: countsOf(tasks),
     review: { kind, notes },
   };
+}
+
+// What got done: finished tasks (as finished() gives them) of a period, the newest day first.
+export const PERIODS = ['today', 'week', 'lastWeek', 'month'];
+const periodOf = (period, today) => {
+  const monday = weekStart(today);
+  return { today: [today, today], week: [monday, today], lastWeek: [addDays(monday, -7), addDays(monday, -1)], month: [addDays(today, -29), today] }[period];
+};
+export function doneView(done, all, today, { period = 'week', filter = {}, github = null, sources = null, repos } = {}) {
+  const [from, to] = periodOf(period, today);
+  const days = new Map();
+  let n = 0;
+  for (const t of done) {
+    if (!t.done || t.done < from || t.done > to || !matchesFilter(t, filter)) continue;
+    if (!days.has(t.done)) days.set(t.done, []);
+    days.get(t.done).push(toItem(t, today, { github, sources, repos }));
+    n += 1;
+  }
+  const near = { [today]: 'Today, ', [addDays(today, -1)]: 'Yesterday, ' };
+  const sections = [...days.keys()].sort().reverse().map((day) => ({ id: `done:${day}`, title: `${near[day] ?? ''}${dayLabel(day)}`, tasks: days.get(day) }));
+  const active = all.find((t) => t.tags.includes(ACTIVE_TAG)) ?? null;
+  return { today, active: active && toItem(active, today, { github, sources, repos }), sections, counts: countsOf(all), done: { period, count: n } };
 }
