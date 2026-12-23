@@ -95,3 +95,14 @@ test('the notification of a meeting: in privacy mode nothing in it names anyone'
   assert.match(main, /func togglePrivacy\(\) \{[^}]*if privacy \{\n\s+MeetingNotice\.takeBack\(\)\n/);
   assert.match(main, /case "meeting":\n\s+send\(MeetingNotice\.content\(body, privacy: privacy\)\)\n/);
 });
+
+test('the list of the top 3 goes to the iCloud that has reminders, never to another account', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'tro-units-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const program = join(dir, 'places');
+  const built = spawnSync('swiftc', ['-swift-version', '5', '-parse-as-library', join(mac, 'places.swift'), join(mac, 'test/places-checks.swift'), '-o', program], { encoding: 'utf8' });
+  assert.equal(built.status, 0, built.stderr);
+  const run = spawnSync(program, { encoding: 'utf8' });
+  assert.equal(run.stdout, '');
+  assert.equal(run.status, 0);
+});

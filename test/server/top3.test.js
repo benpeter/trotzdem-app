@@ -315,3 +315,20 @@ test('changed says whether the top 3 are other ones than at the last sync', asyn
   await s.sync();
   assert.equal(s.api.top3.changed(), false);
 });
+
+test('the list could not be made: the settings say why, and the next sync makes it, once', async () => {
+  const reminders = fakeReminders();
+  reminders.fail.createList = ['That account does not support reminders.'];
+  const t = await setup(undefined, { reminders });
+  const info = async () => (await t.call('GET', '/api/settings')).body;
+  assert.equal((await info()).reminders.top3.error, 'The list could not be made in Reminders: That account does not support reminders.');
+  assert.deepEqual([(await info()).settings.reminders.top3.enabled, (await info()).settings.reminders.top3.list], [true, null]);
+  // An update later, with the switch still on: a new gateway on the same settings.
+  const later = await setup(undefined, { reminders, on: false, root: t.dir });
+  await Promise.all([later.sync(), later.sync()]);
+  await later.sync();
+  assert.equal(reminders.calls.filter((c) => c === 'createList').length, 2, 'the one that failed, and one');
+  assert.deepEqual(reminders.titles().sort(), ['Book the car', 'Send the numbers to Priya']);
+  const after = (await later.call('GET', '/api/settings')).body;
+  assert.deepEqual([after.reminders.top3.error, after.settings.reminders.top3.list], [null, 'T1']);
+});
