@@ -1156,26 +1156,28 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScr
         }.resume()
     }
 
-    // meeting: one about a meeting, which a click opens; its text names people, so it stays out of the log.
-    func notify(_ title: String, _ body: String, meeting: Bool = false) {
-        gateway.note("notification: \(meeting ? "a meeting" : title)")
+    func notify(_ title: String, _ body: String) {
+        gateway.note("notification: \(title)")
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        send(content)
+    }
+
+    // One about a meeting names people, so what it says stays out of the log.
+    func send(_ content: UNNotificationContent) {
         let center = UNUserNotificationCenter.current()
         center.requestAuthorization(options: [.alert]) { granted, _ in
             DispatchQueue.main.async { self.gateway.note("notifications allowed: \(granted)") }
             guard granted else { return }
-            let content = UNMutableNotificationContent()
-            content.title = title
-            content.body = body
-            if meeting { content.categoryIdentifier = Controller.meetingCategory }
             center.add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
         }
     }
 
-    static let meetingCategory = "meeting"
     // A click on the one about a meeting opens Trotzdem at its tasks.
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                 withCompletionHandler done: @escaping () -> Void) {
-        if response.notification.request.content.categoryIdentifier == Controller.meetingCategory, response.actionIdentifier == UNNotificationDefaultActionIdentifier {
+        if response.notification.request.content.categoryIdentifier == MeetingNotice.category, response.actionIdentifier == UNNotificationDefaultActionIdentifier {
             expand()
             js("tro.meeting()")
         }
@@ -1285,9 +1287,9 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScr
             post("api/github/accounts", ["token": NSPasteboard.general.string(forType: .string) ?? ""]) { ok, message, answer in
                 self.js("tro.githubAdded(\(self.quoted(ok ? answer?["added"] as? String ?? "" : message) ?? "''"), \(ok))")
             }
-        // Whom you are about to meet and how much there is for them; with privacy on, nothing says so.
+        // Whom you are about to meet and how much there is for them; with privacy on, only how much.
         case "meeting":
-            if !privacy { notify(body["title"] as? String ?? "", body["text"] as? String ?? "", meeting: true) }
+            send(MeetingNotice.content(body, privacy: privacy))
         case "status": setStatus(body["text"] as? String ?? "")
         #if !STORE
         case "huddles": huddles(on: body["on"] as? Bool, ask: body["ask"] as? Bool ?? false)

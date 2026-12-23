@@ -1882,7 +1882,7 @@ function renderSettings() {
     }
     if (row.key === 'meetings') {
       if (g.meetings.error) return `<p class="note warn">${esc(g.meetings.error)}</p>`;
-      return '<p class="note">Your open tasks for the people in it, on top of the list and as “Mira: 3 things” in the small window and the menu bar. It only reads the calendar, on this Mac. Privacy mode hides it.</p>';
+      return '<p class="note">Your open tasks for the people in it, on top of the list and as “Mira: 3 things” in the small window and the menu bar. It only reads the calendar, on this Mac. In privacy mode, only the notification says how much there is, without names.</p>';
     }
     if (row.key === 'huddles') {
       if (meetings.slack && !state.settings.huddles.allowed) return '<p class="note warn">Trotzdem can’t see who is in a huddle yet: allow it in System Settings › Privacy &amp; Security › Accessibility.</p>';

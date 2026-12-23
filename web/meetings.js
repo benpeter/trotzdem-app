@@ -20,6 +20,8 @@ export function inShort(meetings) {
   return m && `${people(m.names)}: ${things(m.count)}`;
 }
 
+// unnamed: the text in privacy mode, which says nothing but how much.
 export const notice = (m, now) => ({
   title: `${titleOf(m)}: ${things(m.count)}`, text: `${m.phase === 'now' ? 'Now' : `In ${minutes(m, now)} min`} · ${m.names.join(', ')}`,
+  unnamed: `${things(m.count)} for ${m.phase === 'now' || m.start <= now ? 'this' : 'your next'} meeting`,
 });

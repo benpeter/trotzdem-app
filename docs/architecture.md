@@ -222,7 +222,7 @@ Who is who is in one note (`core/people.js`): an address, a Slack id or a meetin
 tag only decides what is asked.
 
 The view has the meetings of the moment (`meetings`) and, on the home view, their tasks as sections with `meeting` set. The
-page hands the notification to the Mac app, which shows none in privacy mode. Nothing of a meeting is logged.
+page hands the notification to the Mac app with two texts; in privacy mode it takes the one without names (`mac/notice.swift`). Nothing of a meeting is logged.
 
 The other source is a huddle in Slack (`mac/huddle.swift`, not in the App Store edition). CoreAudio's list of programs says
 when Slack uses the microphone; then the Accessibility tree of the huddle's window has who is in it, by member id. The list
