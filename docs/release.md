@@ -75,18 +75,20 @@ and submits it. Apple releases it on approval. What is new for the App Store is 
 `fastlane/metadata/en-US/release_notes.txt` and has to be in the tag, so change it in a pull request before the version you
 send (the first version has none). A version that App Review rejected needs a new one.
 
-The tags up to `v1.2.0` have the workflow of their time, which knows no edition and always sends the App Store
+The tags up to `v1.2.1` have the workflow of their time, which knows no edition and always sends the App Store
 edition: leave out `-f edition=store` for those.
 
 ## By hand, and rehearsals
 
 A tag `vX.Y.Z` pushed by hand publishes the download the same way, and the next version counts from it.
 `v1.3.0-rc1` is a rehearsal of both editions: the download becomes a draft release, and the store package is checked but
-not uploaded. It doesn't count as a version.
+not uploaded. It doesn't count as a version. A prerelease always needs such a suffix
+(`v1.3.0-beta.1`): the website sometimes reads GitHub's public feed, which doesn't say what is one.
 
 ## The contract with the website
 
-trotzdem.dev/changelog reads GitHub's API and shows every release after `v1.2.0` that is neither a draft nor a prerelease:
+trotzdem.dev/changelog reads GitHub's API, or the public feed of the releases when the API refuses, and shows every release after `v1.2.0` that is neither a draft nor a prerelease.
+One without the heading `## What's new` and list items under it is left out:
 
 - its version is `tag_name`, its date `published_at`;
 - its items are the list items (`- `, one line each) between the line `## What's new` and the next line that starts with
