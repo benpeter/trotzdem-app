@@ -26,8 +26,8 @@ const inReview = (c) => Object.values(REVIEW_KEYS).includes(c.screen);
 // with … asks for more; hint: in the hint bar; words: what else people type for it; when: it makes sense now; one: for
 // one task, not several; menu: false: not in the menu; native: the Mac app does it.
 export const COMMANDS = [
-  { id: 'activate', group: 'task', keys: ['Enter'], key: '⏎', name: 'Work on this', hint: 'work on', words: 'start active begin', one: true, when: (c) => one(c) && !c.item.active },
-  { id: 'pause', group: 'task', keys: ['.'], key: '.', name: 'Pause', hint: 'pause', words: 'stop break', when: (c) => Boolean(c.active) },
+  { id: 'activate', group: 'task', keys: ['Enter'], key: '⏎', name: 'Work on this', hint: (c) => (!c.marked && c.item?.active ? 'pause' : 'work on'), words: 'start active begin', one: true, when: (c) => one(c) && !c.item.active },
+  { id: 'pause', group: 'task', keys: ['.'], key: (c) => (one(c) && c.item.active ? '⏎ .' : '.'), also: ['⏎', '.'], name: 'Pause', hint: 'pause', words: 'stop break', when: (c) => Boolean(c.active) },
   { id: 'done', group: 'task', keys: ['x'], key: 'x', name: 'Done', hint: 'done', words: 'finish complete tick', when: some },
   { id: 'cancel', group: 'task', keys: ['-'], key: '-', name: 'Cancel the task', hint: 'cancel', words: 'delete drop remove', when: some },
   { id: 'delete', group: 'task', keys: ['Backspace'], key: '⌫', name: (c) => (c.marked ? 'Delete the tasks…' : 'Delete the task…'), hint: 'delete', words: 'remove trash erase', when: some },
@@ -39,7 +39,7 @@ export const COMMANDS = [
   { id: 'due', group: 'task', keys: ['d'], key: 'd', name: 'Due date…', hint: 'due', words: 'deadline', when: some },
   { id: 'start', group: 'task', keys: ['s'], key: 's', name: 'Snooze…', hint: 'snooze', words: 'defer postpone hide start date', when: some },
   { id: 'repeat', group: 'task', keys: ['R'], key: '⇧R', name: 'Repeat…', hint: 'repeat', words: 'recurring every', when: some },
-  { id: 'priority', group: 'task', keys: ['u'], key: 'u', name: 'Priority…', hint: 'priority', words: 'urgent', when: some },
+  { id: 'priority', group: 'task', keys: ['!'], key: '!', name: 'Priority…', hint: 'priority', words: 'urgent', when: some },
   { id: 'area', group: 'task', keys: ['a'], key: 'a', name: 'Area…', hint: 'area', words: 'context', when: some },
   { id: 'project', group: 'task', keys: ['+'], key: '+', name: 'Project…', hint: 'project', when: some },
   { id: 'tags', group: 'task', keys: ['#'], key: '#', name: 'Tags…', hint: 'tags', words: 'labels', when: some },
@@ -57,7 +57,8 @@ export const COMMANDS = [
   { id: 'down', keys: ['ArrowDown', 'j', 'J'], key: '↓', menu: false },
   { id: 'up', keys: ['ArrowUp', 'k', 'K'], key: '↑', menu: false },
   { id: 'first', keys: ['Home'], key: '↖', menu: false },
-  { id: 'last', keys: ['End'], key: '↘', menu: false },
+  { id: 'last', keys: ['End', 'ArrowRight'], key: '→', menu: false },
+  { id: 'before', keys: ['ArrowLeft'], key: '←', menu: false },
 
   { id: 'new', group: 'find', keys: ['n'], key: 'n', name: 'New task…', hint: 'new', words: 'add create capture', when: () => true },
   { id: 'find', group: 'find', keys: ['/'], key: '/', name: 'Search…', hint: 'search', words: 'find', when: () => true },
@@ -107,7 +108,9 @@ export const hintOf = (id, c) => text(BY_ID.get(id).hint, c);
 // The commands that make sense now: { id, group, name, key, words }.
 export function commandsFor(c) {
   return COMMANDS.filter((x) => x.menu !== false && (x.native ? c.native : x.when(c)) && !(x.one && c.marked)).map((x) => ({
-    id: x.id, group: x.group, name: text(x.name, c), key: x.hotkey ? c.hotkeys?.[x.hotkey] && hotkeyLabel(c.hotkeys[x.hotkey].spec) : x.key ?? null, words: x.words ?? '',
+    id: x.id, group: x.group, name: text(x.name, c), key: x.hotkey ? c.hotkeys?.[x.hotkey] && hotkeyLabel(c.hotkeys[x.hotkey].spec) : text(x.key, c) ?? null, words: x.words ?? '',
+    // Each of several keys finds it too.
+    ...(x.also && text(x.key, c) === x.also.join(' ') ? { also: x.also } : {}),
   }));
 }
 
@@ -183,7 +186,7 @@ const plainKey = (key) => key.toLowerCase().replace(/\bcmd\b|\bcommand\b/g, '⌘
 function rate(typed, r) {
   const word = typed.trim().toLowerCase();
   const hit = match(typed, r.name);
-  const byKey = r.key && plainKey(r.key) === plainKey(typed) ? 110 : 0;
+  const byKey = r.key && [r.key, ...(r.also ?? [])].some((key) => plainKey(key) === plainKey(typed)) ? 110 : 0;
   const byWord = word.length > 1 && ` ${r.words.toLowerCase()}`.includes(` ${word}`) ? 50 : 0;
   if (!hit && !byKey && !byWord) return null;
   return { score: Math.max(byKey, byWord, r.of ? Math.floor(hit?.score ?? 0) - 5 : hit?.score ?? 0), at: hit?.at ?? [] };
@@ -215,10 +218,12 @@ export function deleteQuestion(tasks) {
 
 // The key list (?): what a command does, or keys that are none; in the order it is read.
 export const HELP = [
-  { group: 'task', ids: ['down', 'up', 'first', 'last'], keys: '↑ ↓  j k', text: 'move' },
+  { group: 'task', ids: ['down', 'up', 'first'], keys: '↑ ↓  j k', text: 'move' },
+  { group: 'task', id: 'before', text: 'back to the row you were on before the cursor jumped; again: the first row' },
+  { group: 'task', id: 'last', text: 'the last row' },
   { group: 'task', keys: '⇧↑ ⇧↓  ⇧J ⇧K', text: 'select several tasks (⇧-click too); the keys then change all of them, esc goes back to one' },
-  { group: 'task', id: 'activate', text: 'work on this (it becomes the active task)' },
-  { group: 'task', id: 'pause', text: 'pause: no active task. After . or ⏎ on another task you can note where you stopped (⏎ saves, esc skips); the line shows when you come back' },
+  { group: 'task', id: 'activate', text: 'work on this (it becomes the active task); on the active task: pause' },
+  { group: 'task', id: 'pause', keys: '.', text: 'pause: no active task. After a pause or ⏎ on another task you can note where you stopped (⏎ saves, esc skips); the line shows when you come back' },
   { group: 'task', id: 'pin', text: 'pin on/off: pinned tasks sit above the top 3' },
   { group: 'task', id: 'pinUp', text: 'move a pin up' },
   { group: 'task', id: 'pinDown', text: 'move a pin down' },
@@ -247,7 +252,7 @@ export const HELP = [
   { group: 'task', id: 'note', text: 'open the note the task is in, in Obsidian if you use it' },
   { group: 'task', id: 'link', text: ({ slack }) => `open the task's link: its mail (✉ on the row)${slack ? ', Slack message (the bubble)' : ''} or web page, else its first pull request or issue on GitHub` },
   { group: 'task', keys: 'merged approved 2 comments', text: 'why a waiting task is back under Today: something happened on GitHub (⌘, turns this on and says for what)' },
-  { group: 'task', keys: '⌫', text: 'in d, s, ⇧R, u, a: clear the value' },
+  { group: 'task', keys: '⌫', text: 'in d, s, ⇧R, !, a: clear the value' },
   { group: 'find', id: 'commands', text: 'all commands: type part of a name, or its first letters, and ⏎ runs it' },
   { group: 'find', id: 'new', text: 'new task (⌘⏎ adds and starts it), in one go if you like: Buy bread fri @mira +kitchen #a/home !1. tab takes a suggestion, ⇧tab turns the last thing understood back into text' },
   { group: 'find', id: 'find', text: 'search the list you see (⌘⏎ makes what you typed a new task)' },
@@ -289,7 +294,8 @@ export function keyList(typed, c) {
     const x = BY_ID.get(r.id);
     const set = r.hotkey && c.hotkeys?.[r.hotkey];
     return {
-      id: now.has(r.id) && r.id !== 'keys' ? r.id : null, group: r.group, key: set ? hotkeyLabel(set.spec) : r.keys ?? x.key, text: text(r.text, c),
+      // ⏎ on the active task pauses it.
+      id: r.id === 'activate' && c.item?.active && now.has('pause') ? 'pause' : now.has(r.id) && r.id !== 'keys' ? r.id : null, group: r.group, key: set ? hotkeyLabel(set.spec) : r.keys ?? text(x.key, c), text: text(r.text, c),
       name: x?.name ? text(x.name, c) : '', words: x?.words ?? '', at: [],
     };
   });
@@ -306,14 +312,13 @@ export function keyList(typed, c) {
 // The hint bar: { key, label } of three keys that always stay in their place, three that fit the task and the view, how to
 // get back, the menu and the key list. The others are in those two.
 export function hintBar(c) {
-  const h = (id) => ({ key: BY_ID.get(id).key, label: hintOf(id, c) });
+  const h = (id) => ({ key: text(BY_ID.get(id).key, c), label: hintOf(id, c) });
   const last = [...(c.back ? [{ key: 'esc', label: c.back }] : []), h('commands'), h('keys')];
   if (c.marked) return [...['done', 'due', 'start', 'wait', 'area'].map(h), { key: 'esc', label: 'just one' }, h('commands'), h('keys')];
   const t = c.item;
   const fits = [
     ...(inReview(c) ? [h('finish'), { key: 'j', label: 'keep' }] : []),
     ...(isBack(t) ? [h('wait')] : []),
-    ...(t?.active ? [h('pause')] : []),
     ...(t && !t.tier && !t.wf ? [{ key: '1 2 3', label: 'now, next, later' }, h('area')] : []),
     ...(t?.overdue ? [h('due'), h('start')] : []),
     ...(c.link ? [h('link')] : []),

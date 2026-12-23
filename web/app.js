@@ -2,6 +2,7 @@ import { dayKeyLabels, dueProximity, relativeLabel, resolveDate } from '/core/da
 import { hotkeyFromEvent, hotkeyLabel } from '/core/hotkeys.js';
 import { foldersText, parseFolders } from '/core/rules.js';
 import { BY_KEY, GROUPS, GROUP_KEYS, GROUP_LABELS, REPEAT_KEYS, REVIEW_KEYS, command, deleteQuestion, find, hintBar, keyList, ranked } from '/commands.js';
+import { createCursor } from '/cursor.js';
 import { createDelete } from '/delete.js';
 import { obsidianUrl, parseTaskUrl, slackLink, taskUrl } from '/core/links.js';
 import { quick, tokenAt } from '/core/quick.js';
@@ -131,11 +132,13 @@ const onScreen = () => state.screen !== 'focus';
 const filterParams = () => (state.mode === 'full'
   ? { ...state.filter, ...(state.group ? { group: state.group } : {}), ...(state.query.trim() ? { q: state.query.trim() } : {}) } : {});
 
-async function load() {
+// quiet: the notes changed by themselves, so the cursor following its task is no jump.
+async function load({ quiet = false } = {}) {
   try {
     const query = new URLSearchParams({ ...(state.mode === 'full' && onScreen() ? { view: state.screen } : {}), ...filterParams() });
     state.view = await request(`/api/view?${query}`);
     if (state.mode === 'full') loadFacets();
+    if (quiet) cursor.changed();
     render();
   } catch (e) {
     toast(`Can't reach the Trotzdem gateway: ${e.message}`);
@@ -145,7 +148,7 @@ async function load() {
 let loadTimer;
 const scheduleLoad = () => {
   clearTimeout(loadTimer);
-  loadTimer = setTimeout(load, 40);
+  loadTimer = setTimeout(() => load({ quiet: true }), 40);
 };
 
 // Rows of the full view: the active task, a task picked from search, then the sections.
@@ -198,7 +201,20 @@ function move(delta) {
   const list = rows();
   if (!list.length) return;
   state.marked = null;
+  if (Math.abs(delta) === 1) cursor.step();
   state.selIndex = clamp(state.selIndex + delta, 0, list.length - 1);
+  state.selId = list[state.selIndex].item.id;
+  render();
+}
+
+// Where the cursor was before it jumped (←), for each list.
+const cursor = createCursor();
+const listKey = () => JSON.stringify([state.screen, state.filter, state.group, state.query.trim()]);
+function back() {
+  const list = rows();
+  if (!list.length) return;
+  state.marked = null;
+  state.selIndex = cursor.left(listKey(), state.selIndex, list.length);
   state.selId = list[state.selIndex].item.id;
   render();
 }
@@ -375,6 +391,7 @@ function sectionTitle(id) {
 
 function renderList() {
   syncSelection();
+  if (rows().length) cursor.settle(listKey(), state.selIndex);
   if (deleting.asked() && !deleting.asked(deleteKey())) deleting.cancel();
   const v = state.view;
   const list = rows();
@@ -1195,7 +1212,7 @@ el.input.addEventListener('keydown', async (e) => {
   await submitPrompt(p, el.input.value, e.metaKey || e.ctrlKey);
 });
 
-// Chords: d, s, u, a and r take one more key
+// Chords: d, s, !, a and r take one more key
 
 const dayOf = (key) => (key === 'm' ? firstOfNextMonth(state.view.today) : /^[1-9tw]$/.test(key) ? resolveDate(key, state.view.today) : null);
 // What the bar offers after w. The other keys do what they always do, w too: w w w goes through tasks that are back.
@@ -1747,7 +1764,12 @@ const RUN = {
   up: (e) => (e.shiftKey || e.key === 'K' ? extend(-1) : move(-1)),
   first: (e) => (e.shiftKey ? extend(-Infinity) : move(-Infinity)),
   last: (e) => (e.shiftKey ? extend(Infinity) : move(Infinity)),
-  activate: () => (selected()?.active ? toast('Already working on it') : act(selected(), 'activate')),
+  before: (e) => (e.repeat ? null : back()),
+  // On the active task ⏎ is the pause. Held down, it doesn't start a task and pause it again.
+  activate: (e) => {
+    if (e.repeat) return null;
+    return selected()?.active ? RUN.pause() : act(selected(), 'activate');
+  },
   pause: () => act(state.view.active, 'pause'),
   pin: () => toggleAll('pin', (t) => t.pinned),
   pinUp: () => movePin(selected(), 'pinUp'),
@@ -1824,6 +1846,7 @@ function commandOf(e) {
 document.addEventListener('keydown', async (e) => {
   if (!state.view) return;
   const id = commandOf(e);
+  cursor.key(e.key);
   // Any other key ends the question before a delete, and does its own job; esc does only that.
   if (deleting.asked() && id !== 'delete') {
     deleting.cancel();
@@ -1875,7 +1898,10 @@ document.addEventListener('keydown', async (e) => {
   if (e.key === 'Shift' || e.key === 'CapsLock') return;
   if (state.chord) {
     e.preventDefault();
-    await resolveChord(e.key);
+    // ! held down is no 1. With Shift still down the digits come as ! @ # …, so they count by their key.
+    if (state.chord === 'priority' && e.repeat) return;
+    const digit = state.chord === 'priority' && /^(?:Digit|Numpad)(\d)$/.exec(e.code)?.[1];
+    await resolveChord(digit || e.key);
     return;
   }
   if (!id) return;
@@ -2053,6 +2079,7 @@ el.commands.addEventListener('click', async (e) => {
 // Mouse: click selects, double-click works on it
 
 document.addEventListener('mousedown', () => {
+  cursor.key('click');
   if (!deleting.asked()) return;
   deleting.cancel();
   // The click still finds the row it began on.
@@ -2183,7 +2210,7 @@ events.addEventListener('change', () => {
   if (state.settings) loadSettings();
 });
 events.addEventListener('hello', scheduleLoad);
-setInterval(load, 5 * 60_000);
+setInterval(() => load({ quiet: true }), 5 * 60_000);
 request('/api/health').then((h) => {
   state.vaultName = h.vaultName;
   state.slack = h.slack;

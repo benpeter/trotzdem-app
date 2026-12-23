@@ -99,8 +99,10 @@ and `?` for every key (both below). After a key that asks for a second one, it s
 | Key | Does |
 | --- | --- |
 | `↑` `↓` or `j` `k` | move |
+| `←` | back to the row you were on before the cursor jumped (it followed a task, or after a new task, a click, a search, `→`): the place in the list, not the task. Again: the first row |
+| `→` | the last row |
 | `⇧↑` `⇧↓` or `⇧J` `⇧K` | select several tasks (`⇧`-click too); the keys below then change all of them in one step, one `⌘Z` undoes it, `esc` goes back to one. `w`, `t` and `p` turn on for all unless all have it, then off; `#` and `@` start from the tags they share and add or take out only those. `⏎`, `e`, `o`, `l` and the suggestions are for one task |
-| `⏎` | work on the selected task; leaving another one asks where you stopped on it (below) |
+| `⏎` | work on the selected task; leaving another one asks where you stopped on it (below). On the active task: pause, like `.` |
 | `.` | pause, so nothing is active; asks where you stopped |
 | `p` | pin on or off; pinned tasks sit above the top 3 |
 | `⇧O` `⇧P` | move a pinned task up or down |
@@ -111,7 +113,7 @@ and `?` for every key (both below). After a key that asks for a second one, it s
 | `d` then `t` `1`–`9` `w` `m` `e` `⌫` | due today, in n days (`1` is tomorrow; the hints name the days for `1`–`4`), next Monday, the 1st of next month, type a date, clear |
 | `s` then the same keys | snooze: set or clear the start date (`🛫`); the task stays out of the list until then |
 | `⇧R` then `d` `b` `w` `m` `y` `e` `⌫` | repeat every day, weekday, week, month, year, type a rule (`every 2 weeks`, `every month when done`), none |
-| `u` then `1`–`5`, `0` or `⌫` | priority, highest to lowest, or none |
+| `!` then `1`–`5`, `0` or `⌫` | priority, highest to lowest, or none |
 | `a` then a letter | area: each area in use has a letter (its first free one, the hints show them); `⌘N` a new one, `⌫` none |
 | `+` | project (`#p/…`): one in use, `tab` completes and `⏎` takes the first match; `⌘N` makes what you typed a new one |
 | `#` | the other tags (`#agenda/…`, `#ctx/…`): ones in use, `tab` completes; `⌘N` saves new ones too |
@@ -148,7 +150,7 @@ Exact dates take `fri`, `3`, `2w`, `24.12.` or `2027-01-05`.
 
 The keys mean the same everywhere: the home list, All tasks, the inbox and the reviews share one
 keymap. Inside `d`, `s` and `⇧R` the letters `d` `w` `m` `y` are day, week, month and year and `e`
-types a value; in `d`, `s`, `⇧R`, `u` and `a`, `⌫` clears and `esc` goes back.
+types a value; in `d`, `s`, `⇧R`, `!` and `a`, `⌫` clears and `esc` goes back.
 
 Areas, projects and tags come from the open tasks: the pickers offer only the ones some task has,
 and the gateway refuses others. `⌘N` is the way to a new one wherever one is set (`a`, `+`, `#`, `@`).
@@ -161,7 +163,7 @@ counts from it, and a task without one comes back the day it is done.
 
 ### Where was I
 
-When you pause (`.`) or start another task while one is active (`⏎`, or `⌘⏎` on a new one), the prompt
+When you pause (`.`, or `⏎` on the active task) or start another task while one is active (`⏎`, or `⌘⏎` on a new one), the prompt
 line asks where you stopped on the task you left. `⏎` saves the line; `esc` or an empty line skips it,
 and the switch stands either way. While you work on that task again, the line shows under its title in
 the floater and in the full view. A task has one such line: next time the prompt starts with it, selected,
@@ -184,7 +186,7 @@ The grouping works with a filter and a search, stays on across views and goes li
 
 ## A task in one go
 
-In a new task (`n`) you can type what the keys `d`, `@`, `+`, `#` and `u` would set. Under the field stands what was understood:
+In a new task (`n`) you can type what the keys `d`, `@`, `+`, `#` and `!` would set. Under the field stands what was understood:
 
 | You type | It becomes |
 |---|---|

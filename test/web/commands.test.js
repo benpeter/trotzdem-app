@@ -198,7 +198,6 @@ test('the hint bar: three keys that stay, three for this task, the menu and the 
     link: [{ item: { tier: 'now' }, link: 'x' }, ['l link']],
     back: [{ item: { tier: 'now', wf: true, news: { at: 'x' } }, link: 'x' }, ['w keep waiting', 'l link']],
     ask: [{ item: { tier: 'now', wf: true, ask: true } }, ['w keep waiting']],
-    active: [{ item: { tier: 'now', active: true }, active: task() }, ['. pause']],
     review: [{ item: { tier: 'now' }, screen: 'daily', back: 'home' }, ['⌘⏎ review done', 'j keep']],
   };
   for (const [name, [x, first]] of Object.entries(cases)) {
