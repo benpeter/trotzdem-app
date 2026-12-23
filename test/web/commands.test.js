@@ -315,3 +315,11 @@ test('a question about someone in a meeting is answered with one key, and the me
   assert.deepEqual(bar({ question: { meeting: 'Team weekly', tag: 'team' } }).slice(0, 3), ['y yes', '⇧Y another tag', '⇧N no']);
   assert.deepEqual(bar({ ...q, item: null, back: 'put away' }).slice(3), ['esc put away', '⌘K commands', '? keys']);
 });
+
+test('on the line about a new version the hint bar says what ⏎ does, and nothing while it is being fetched', () => {
+  const line = (update, updateBusy = false) => bar({ onUpdate: true, updateBusy, update, back: updateBusy ? null : 'not now' }).slice(0, 2);
+  assert.deepEqual(line({ ask: true }), ['⏎ yes', '↓ to the tasks']);
+  assert.deepEqual(line({ state: 'new' }), ['⏎ install', '↓ to the tasks']);
+  assert.deepEqual(line({ state: 'link' }), ['⏎ open its page', '↓ to the tasks']);
+  assert.ok(!bar({ onUpdate: true, updateBusy: true, update: { state: 'getting' }, back: null }).some((x) => /install|not now/.test(x)));
+});

@@ -347,7 +347,10 @@ export function hintBar(c) {
   if (c.question && !c.at) {
     return [{ key: 'y', label: 'yes' }, { key: '⇧Y', label: 'another tag' }, { key: '⇧N', label: c.question.meeting ? 'no' : 'nobody' }, ...(t ? [h('activate'), h('done')] : []), ...last];
   }
-  if (c.onUpdate) return [{ key: '⏎', label: c.update.ask ? 'yes' : c.update.state === 'link' ? 'open its page' : 'install' }, { key: '↓', label: 'to the tasks' }, ...last];
+  if (c.onUpdate) {
+    const yes = c.updateBusy ? [] : [{ key: '⏎', label: c.update.ask ? 'yes' : c.update.state === 'link' ? 'open its page' : 'install' }];
+    return [...yes, { key: '↓', label: 'to the tasks' }, ...last];
+  }
   // The name of a link has only letters, digits and signs of an address.
   const enter = c.at ? { key: '⏎ o', label: `open ${c.at.name}` } : h('activate');
   const fits = [
