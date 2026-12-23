@@ -48,8 +48,10 @@ note), so it is two patches that undo together.
 | `GET /api/facets` | the areas, projects and free tags of open tasks, with counts, most used first |
 | `GET /api/suggest?id=&raw=` | labels suggested for a task from similar tasks (or a chat model), keyed `4` to `0`, and where they came from (`neighbours`, `model`, `off`) |
 | `GET /api/settings` | this Mac's settings (the suggestion model, the bar per kind of label, the Reminders harvest), the models on offer, and Reminders: whether the helper is there, its lists once the harvest is on, or why not, and `top3`: the title of the top 3's list, whether it is in iCloud, or what is in the way |
-| `POST /api/settings` | `{ suggest: { model, bars: { area, project, tag, wf } }, reminders: { enabled, list, after, top3: { enabled } } }`, any part of it; loads the new model in the background, harvests, and puts the top 3 in Reminders or takes them out |
-| `POST /api/reminders/harvest` | moves the open reminders of the chosen list to the inbox now, and syncs the top 3; `{ added, skipped, error? }` |
+| `POST /api/settings` | `{ suggest: { model, bars: { area, project, tag, wf } }, reminders: { enabled, after, top3: { enabled } } }`, any part of it; loads the new model in the background, and puts the top 3 in Reminders or takes them out |
+| `GET /api/reminders/list?id=` | what a Reminders list would give, without taking it: `{ id, title, open, repeating }` |
+| `POST /api/reminders/confirm` | `{ list, after, open }`: the list to harvest from now on, and `complete` or `delete`; `open` is the number the question said, with more by now it fails with 409. Harvests at once; answers like `GET /api/settings`, with `harvested` |
+| `POST /api/reminders/harvest` | moves the open reminders of the confirmed list to the inbox now, and syncs the top 3; `{ added, skipped, error? }` |
 | `POST /api/github/check` | asks GitHub now; with `{ opened }` at most once a minute. Answers like `GET /api/settings`, whose `github` has the accounts and their states |
 | `POST /api/github/accounts` | `{ token }`: adds the account it belongs to, in the place of tokens of the same login that read nothing more; the token goes to the keychain, and `github.added` of the settings says what it reads of the links |
 | `POST /api/github/remove` | `{ id }`: removes an account and its token |
@@ -176,10 +178,15 @@ the gateway read it.
 `mac/reminders.swift` is `tro-reminders`, a helper in the app bundle that reads and changes
 Reminders through EventKit and prints JSON (`lists`, `items <list>`, `complete <ids>`, `delete <ids>`).
 The app passes its path to the gateway (`--reminders`), and `server/reminders.js` runs it: every
-minute and when the full view opens it turns the open reminders of the chosen list into inbox lines
+minute and when the full view opens it turns the open reminders of the confirmed list into inbox lines
 (`core/reminders.js`), appends them, then completes or deletes them. It writes first, so a failure
 in between can leave a reminder in both places but never loses one; ones already written are not
 added again. The app starts the gateway, so macOS asks Trotzdem for the permission.
+
+Which list that is, and that its reminders are deleted, is only ever set by `POST /api/reminders/confirm`, with the number of
+reminders the question named; `POST /api/settings` refuses both, and no setting starts a harvest. The page looks through
+the lists on its own (`web/choice.js`). Turning the harvest on forgets the list. Every harvest that took something is
+logged with its number and what started it, never with titles.
 
 `server/top3.js` keeps today's top 3 in a list of their own, with five more commands of the helper
 (`create-list`, `delete-list`, `all`, `add`, `rename`). `mac/places.swift` chooses the account of the

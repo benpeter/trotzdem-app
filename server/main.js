@@ -78,20 +78,17 @@ const suggester = values['no-suggest'] ? null : createSuggester({
   ...(process.env.TRO_CHAT_MODEL ? { chatModel: process.env.TRO_CHAT_MODEL } : {}),
 });
 suggester?.warm().catch((e) => console.error('suggestions:', e.message));
-// The Reminders list the settings name goes to the inbox every minute (and when the full view opens).
+// The Reminders list that was confirmed in the settings goes to the inbox every minute (and when the full view opens).
 const bridge = values.reminders ? remindersBridge(values.reminders) : null;
 const reminders = bridge ? createHarvester({
   bridge,
   settings: () => settings.get().reminders,
   append: (lines) => vault.append(values.inbox, lines),
   today: () => ymd(new Date()),
+  log: (line) => console.log(line),
+  warn: (line) => console.error(line),
 }) : null;
-let lastError = null;
-const harvest = () => reminders?.harvest().then(({ added, skipped, error = null }) => {
-  if (added) console.log(`reminders: ${added} to the inbox${skipped ? `, ${skipped} repeating left` : ''}`);
-  if (error && error !== lastError) console.error('reminders:', error);
-  lastError = error;
-}, (e) => console.error('reminders:', e.message));
+const harvest = () => reminders?.harvest('every minute').catch((e) => console.error('reminders:', e.message));
 // GitHub (server/github.js), when the settings turn it on. TRO_GITHUB_API is a stand-in for tests, on this Mac only:
 // tokens go nowhere else.
 const gh = store ? null : findGh();
