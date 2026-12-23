@@ -65,6 +65,7 @@ note), so it is two patches that undo together.
 | `POST /api/tour` | `{ step, view, filter }`, the first tasks of a new folder (`core/tour.js`): `start` writes them, `skip` declines, `inbox` says the inbox was opened, `end` takes them out. The view says `tour`: `'offer'`, `{ left, lines }` or null; replies to it, to act and to capture name in `ticked` the steps just done |
 | `POST /api/meetings` | `{ step, id, view, filter }` for a meeting of the view's `meetings`: `notified` (its notification was shown), `away` (put it away for this time), `answer` with `question` (one of its `questions`) and `tag`, null for nobody, which goes into `_org/tro-people.md` |
 | `POST /api/meetings/huddle` | `{ people: [{ name, slack }] }` from the Mac app every 5 seconds during a Slack huddle, `people: null` once it is over |
+| `POST /api/update` | `{ step }`, only in the download: `answer` with `yes` (look once a day or not), `check`, `get` (fetch and check the version on offer), `install` (hand over to `swap.js`; the app then quits) or `hide` (put this version away). Answers like `GET /api/settings`; the view's `update` is the line over the list |
 | `POST /api/undo` | revert the last change |
 | `GET /api/health` | vault name, task count, today |
 
@@ -112,6 +113,20 @@ Without an account GitHub CLI is asked for the names of its accounts, to offer t
 from GitHub's decision, the number of approvals the branch asks for (its protection and rulesets) and the current
 reviews of people who can write; never from what the user may do. An error keeps the last state and makes only that account
 wait. Finished pull requests are asked for once an hour. The rounds go by the clock, so sleep adds none.
+
+`server/sources.js` makes tasks of what a source says is new. A source answers two questions: what is new for me (`items`, each with
+an id, the key of what it is about and a title), and which of those are over (`gone`, with a word why). It never sees the notes: `sources.js` writes the line, leaves
+it out where an open task has the key already, and takes an untouched line out again when its request is over, with undo.
+Which ids were offered and which lines were made is in `sources.json` next to the settings file, so a deleted task doesn't return.
+GitHub is the first source (`server/github-requests.js`): one search per kind that is on and account, with the requests' own times,
+of which only those after the switch was turned on count. A request that a search no longer finds isn't over for that; it is looked up, and only its state ends it.
+
+`server/update.js`, in the download only, reads the latest release from GitHub's API, without an account and only after a yes. It takes a published
+`vX.Y.Z` with a `Trotzdem.zip` whose size and SHA-256 GitHub names, and offers it when its version is higher. What was fetched has to have that
+size and sum, the bundle id of the running app, the version on offer, a valid signature of the same Developer ID team, and Apple's notarisation;
+anything else is deleted, and the log says what was wrong. `server/swap.js` is then started on its own: it waits for the app to quit, puts the new one in its
+place and opens it. The old one is kept until the new one's page has loaded, and is put back if that doesn't happen. A copy without a Developer ID
+signature offers nothing. `mac/build.sh` leaves both files out of the App Store edition.
 
 `github.away` is the interval while nobody is at the computer, never shorter than `github.every`. Who knows that is the Mac
 app: `mac/presence.swift` asks macOS for the seconds since the last input (`CGEventSource.secondsSinceLastEventType`, no
