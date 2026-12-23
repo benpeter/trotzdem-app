@@ -550,6 +550,17 @@ export function createApi({
     }
   };
 
+  const lookAt = async (id) => {
+    let found;
+    try {
+      found = await reminders.look(id);
+    } catch (e) {
+      throw new ApiError(502, e.message);
+    }
+    if (!found) throw new ApiError(404, 'There is no such list in Reminders.');
+    return found;
+  };
+
   const routes = {
     'GET /api/view': ({ query }) => view(query?.view, filterOf(query)),
     'GET /api/inbox': ({ query }) => view('inbox', filterOf(query)),
@@ -566,14 +577,20 @@ export function createApi({
     'POST /api/settings': async ({ body }) => {
       need(settings, 'settings are not set up');
       need(!body?.suggest?.model || models.includes(body.suggest.model), `the model must be one of ${models.join(', ')}`);
+      // What takes reminders out of Reminders comes only with its question (/api/reminders/confirm).
+      const { enabled, list, after } = settings.get().reminders;
+      const wanted = body?.reminders ?? {};
+      need(!wanted.list || wanted.list === list, 'a Reminders list has to be confirmed');
+      need(wanted.after !== 'delete' || after === 'delete' || !list, 'deleting reminders has to be confirmed');
+      // Turned on again, the list is asked for again: it may be long ago, or never have been confirmed.
+      const patch = wanted.enabled && !enabled ? { ...body, reminders: { ...wanted, list: null } } : body;
       try {
-        await settings.set(body);
+        await settings.set(patch);
       } catch (e) {
         throw new ApiError(400, e.message);
       }
       if (body?.areas) vault.setFolders(settings.get().areas);
       suggester?.warm?.().catch(() => {});
-      reminders?.harvest().catch(() => {});
       if (body?.reminders?.top3) await top3?.sync();
       if (body?.meetings) await meetings?.changed();
       // Which news brings tasks back is decided here; the rest asks GitHub again.
@@ -581,10 +598,28 @@ export function createApi({
       if (Object.keys(body?.github ?? {}).some((k) => !['back', 'away'].includes(k))) github?.check({ all: true });
       return settingsBody();
     },
+    // What a Reminders list would give; only looks.
+    'GET /api/reminders/list': async ({ query }) => {
+      need(reminders?.look && settings, 'harvesting Reminders needs the Mac app');
+      return lookAt(query?.id);
+    },
+    // The answer to the question about a list: from now on it is harvested, at once for the first time. open: the number the
+    // question said; when there are more by now, it is asked again.
+    'POST /api/reminders/confirm': async ({ body }) => {
+      need(reminders?.look && settings, 'harvesting Reminders needs the Mac app');
+      const { list, after, open } = body ?? {};
+      need(settings.get().reminders.enabled, 'the harvest is turned off');
+      need(['complete', 'delete'].includes(after), 'after must be complete or delete');
+      need(Number.isInteger(open), 'open must say how many reminders were asked about');
+      if ((await lookAt(list)).open > open) throw new ApiError(409, 'There are more reminders in the list by now.');
+      await refused(() => settings.set({ reminders: { list, after } }));
+      const harvested = await reminders.harvestAfresh('list confirmed');
+      return { ...(await settingsBody()), harvested };
+    },
     // The full view opened: both ways with Reminders now, instead of within the minute.
     'POST /api/reminders/harvest': () => {
       top3?.sync();
-      return reminders ? reminders.harvest() : { added: 0, skipped: 0, error: 'harvesting Reminders needs the Mac app' };
+      return reminders ? reminders.harvest('window opened') : { added: 0, skipped: 0, error: 'harvesting Reminders needs the Mac app' };
     },
     // From the Mac app: whether someone is at the computer, for how often GitHub is asked.
     'POST /api/presence': async ({ body }) => {

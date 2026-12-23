@@ -45,7 +45,7 @@ const NOTES = {
   bars: 'A label is offered when the similar tasks that have it carry this share of their weight. Lower offers more, and more wrong ones.',
   hotkeys: '⏎ records a new one, ⌫ puts the default back.',
   top3: 'In a list of its own, through your iCloud. Ticked there, a task is done here too.',
-  harvest: 'Every minute and when this window opens, the open reminders of the list move to the inbox. Repeating ones stay in Reminders.',
+  harvest: 'Every minute and when this window opens, the open reminders of the list you confirmed move to the inbox. Repeating ones stay in Reminders. ← → only look through the lists; ⏎ asks before anything moves.',
   meetings: 'Your open tasks for the people in it, on top of the list and as “Mira: 3 things” in the small window and the menu bar. It only reads the calendar, on this Mac. '
     + 'In privacy mode, only the notification says how much there is, without names.',
   huddles: 'Reads who is in it from the huddle’s window in the Slack app, while Slack uses the microphone. It reads no messages and hears nothing.',

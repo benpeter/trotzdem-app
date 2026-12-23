@@ -5,6 +5,7 @@ import { BY_KEY, GROUPS, GROUP_KEYS, GROUP_LABELS, REPEAT_KEYS, REVIEW_KEYS, com
 import { createCursor } from '/cursor.js';
 import { createDelete } from '/delete.js';
 import { linkStep, linkStops, linkWords } from '/links.js';
+import { browse, questionOf, shown as shownChoice } from '/choice.js';
 import { LINKS, OPTIONS, PAGES, noteOf, pageName, pageRows, search as findSettings, settingRows } from '/settings.js';
 import { headline, inShort, notice, withThings } from '/meetings.js';
 import { obsidianUrl, parseTaskUrl, slackLink, taskUrl } from '/core/links.js';
@@ -1555,12 +1556,15 @@ function currentSetting() {
 // i: the row to be on, -1 for the field.
 function toSetting(i) {
   const s = state.settings;
+  const was = s.on;
   s.sel = Math.min(i, shownSettings().length - 1);
   s.on = s.sel < 0 ? null : shownSettings()[s.sel].id;
+  if (s.on !== was) s.choice = null;
 }
 function settingsPage(page, on = null) {
   const s = state.settings;
   s.removing = null;
+  s.choice = null;
   stopRecording();
   lastPage = page;
   s.page = page;
@@ -1634,7 +1638,11 @@ function settingsKey(key) {
   const s = state.settings;
   const row = currentSetting();
   if (key !== 'Backspace') s.removing = null;
-  if (key === 'Escape') {
+  if (s.choice && key === 'Escape') s.choice = null;
+  else if (key === 'Enter' && isChoice(row)) {
+    if (s.choice) confirmChoice();
+    return;
+  } else if (key === 'Escape') {
     if (el.find.value) {
       el.find.value = '';
       toSetting(-1);
@@ -1681,7 +1689,45 @@ function onSettingsKey(e) {
   e.preventDefault();
   // Held down, ⌫ does not answer its own question.
   if (e.key === 'Backspace' && e.repeat) return;
+  // Nor ⏎ the one about a list.
+  if (e.key === 'Enter' && e.repeat && isChoice(currentSetting())) return;
   settingsKey(e.key);
+}
+
+// A Reminders list, and what becomes of its reminders: ← → look, ⏎ asks and ⏎ again confirms (choice.js).
+const isChoice = (row) => row?.kind === 'reminders' && !row.needs && ['list', 'after'].includes(row.key);
+async function confirmChoice() {
+  const s = state.settings;
+  const c = s.choice;
+  if (c.busy) return;
+  const yes = Boolean(c.asked);
+  // While it is on its way another key may have ended it.
+  const here = () => state.settings === s && s.choice === c;
+  c.busy = true;
+  try {
+    // Nothing is taken without a list, so then there is nothing to ask.
+    if (!c.list) {
+      await saveSettings({ reminders: { after: c.after } });
+      if (here()) s.choice = null;
+    } else if (yes) {
+      const g = await request('/api/reminders/confirm', { list: c.list, after: c.after, open: c.asked.open });
+      const { added, error } = g.harvested;
+      toast(error ?? (added ? `${added} ${added === 1 ? 'reminder' : 'reminders'} moved to the inbox` : 'Confirmed. The list has nothing to move now'));
+      if (here()) s.choice = null;
+      showSettings(g);
+      load();
+      return;
+    } else c.asked = await request(`/api/reminders/list?id=${encodeURIComponent(c.list)}`);
+  } catch (e) {
+    handleError(e);
+    // There are others by now: ask about those.
+    if (yes && here()) c.asked = null;
+  } finally {
+    c.busy = false;
+  }
+  if (!here() && s.choice) return;
+  render();
+  if (here() && c.asked) el.said.textContent = questionOf({ ...c.asked, after: c.after });
 }
 
 function changeSetting(row, step) {
@@ -1719,7 +1765,7 @@ function changeSetting(row, step) {
     changeMeetings(row, step);
     return;
   }
-  const { settings, models, reminders } = state.settings.gateway;
+  const { settings, models } = state.settings.gateway;
   if (row.kind === 'reminders') {
     const r = settings.reminders;
     if (row.key === 'top3') {
@@ -1728,14 +1774,9 @@ function changeSetting(row, step) {
     } else if (row.key === 'enabled') {
       if (!r.enabled) toast('macOS may ask whether Trotzdem may use Reminders');
       saveSettings({ reminders: { enabled: !r.enabled } });
-    } else if (row.key === 'after') saveSettings({ reminders: { after: r.after === 'delete' ? 'complete' : 'delete' } });
-    else {
-      // From no list yet, the first step picks the list Reminders adds to by default.
-      const { lists } = reminders;
-      const i = lists.findIndex((l) => l.id === r.list);
-      const next = i < 0 ? Math.max(0, lists.findIndex((l) => l.default)) : (i + step + lists.length) % lists.length;
-      saveSettings({ reminders: { list: lists[next].id } });
-    }
+    // Completing instead of deleting takes nothing more, and neither does anything without a list.
+    } else if (row.key === 'after' && (r.after === 'delete' || !r.list)) saveSettings({ reminders: { after: r.after === 'delete' ? 'complete' : 'delete' } });
+    else state.settings.choice = browse(state.settings.choice, row.key, state.settings.gateway, step);
     return;
   }
   if (row.kind === 'model') {
@@ -1877,6 +1918,17 @@ async function saveSettings(patch) {
 
 const TICK = '<svg viewBox="0 0 12 12"><path d="M2.5 6.3 5 8.8 9.6 3.6"/></svg>';
 
+// Under the row: what is still to be confirmed, or the question.
+function choiceHtml({ key, list, after, asked }, g) {
+  const button = (does, text) => `<button type="button" data-choice="${does}">${text}</button>`;
+  const title = (id) => esc(g.reminders.lists.find((l) => l.id === id)?.title ?? '');
+  const has = g.settings.reminders.list;
+  const keep = button('Escape', `<kbd>esc</kbd> ${key === 'after' ? 'Keep completing them' : has ? `Keep “${title(has)}”` : 'Take none'}`);
+  if (asked) return `<div class="note ask"><p>${esc(questionOf({ ...asked, after }))}</p>${button('Enter', `<kbd>⏎</kbd> ${after === 'delete' ? 'Move and delete' : 'Move'}`)}${keep}</div>`;
+  const until = key === 'after' ? 'Until you confirm it, they are completed.' : has ? `Until you confirm another, “${title(has)}” stays the list.` : 'Nothing moves until you confirm a list.';
+  return `<div class="note ask"><p>${until}</p>${button('Enter', `<kbd>⏎</kbd> ${key === 'after' ? 'Delete them' : `Choose “${title(list)}”`}`)}${keep}</div>`;
+}
+
 function renderSettings() {
   el.settings.hidden = !state.settings;
   if (!state.settings) return;
@@ -1909,10 +1961,10 @@ function renderSettings() {
     if (row.key === 'before') return `‹ ${g.settings.meetings.before ? `${g.settings.meetings.before} minutes` : 'at the start'} ›`;
     if (row.key === 'who') return 'opens the note';
     if (row.key === 'list') {
-      const list = g.reminders.lists.find((l) => l.id === g.settings.reminders.list);
+      const list = g.reminders.lists.find((l) => l.id === shownChoice(state.settings.choice, g).list);
       return `‹ ${list ? esc(list.title) : 'pick one'} ›`;
     }
-    if (row.key === 'after') return `‹ ${g.settings.reminders.after === 'delete' ? 'delete them' : 'complete them'} ›`;
+    if (row.key === 'after') return `‹ ${shownChoice(state.settings.choice, g).after === 'delete' ? 'delete them' : 'complete them'} ›`;
     return `‹ ${Math.round(g.settings.suggest.bars[row.key] * 100)}% ›`;
   };
   const { reminders, github, meetings } = g?.settings ?? {};
@@ -1923,6 +1975,7 @@ function renderSettings() {
   const warn = (text) => `<p class="note warn">${esc(text)}</p>`;
   // What there is to say after a row: what is wrong, else what it is about (settings.js), once for rows that share it.
   const about = (row, next) => {
+    if (state.settings.choice?.key === row.key && isChoice(row)) return choiceHtml(state.settings.choice, g);
     if (row.kind === 'hotkey' && state.settings.recording) return next?.kind === 'hotkey' ? '' : plain('esc keeps the old one, ⌫ puts the default back.');
     if (row.key === 'meetings' && g.meetings.error) return warn(g.meetings.error);
     if (row.key === 'huddles' && meetings.slack && !state.settings.huddles.allowed) return warn('Trotzdem can’t see who is in a huddle yet: allow it in System Settings › Privacy & Security › Accessibility.');
@@ -1954,7 +2007,7 @@ function renderSettings() {
     return `${head}<div class="option${i === at ? ' sel' : ''}" data-row="${i}" tabindex="-1" ${tick ? `role="checkbox" aria-checked="${checked(row)}"` : 'role="button"'}>`
       + (tick ? `<span class="box" aria-hidden="true">${TICK}</span><span class="is">${label}</span>` : `<span class="name${typed || ['hotkey', 'delay', 'github', 'meetings', 'link'].includes(row.kind) ? ' wide' : ''}">${label}</span><span class="value">${value(row)}</span>`)
       + (typed ? `<span class="on-page">${pageName(row.page)}</span>` : '') + '</div>'
-      + (typed ? (row.by === 'note' && noteOf(row, said()) !== noteOf(list[i + 1] ?? {}, said()) ? plain(noteOf(row, said())) : '') : about(row, list[i + 1]));
+      + (typed ? (state.settings.choice?.key === row.key && isChoice(row) ? about(row) : row.by === 'note' && noteOf(row, said()) !== noteOf(list[i + 1] ?? {}, said()) ? plain(noteOf(row, said())) : '') : about(row, list[i + 1]));
   };
   const selected = currentSetting();
   const at = selected ? state.settings.sel : -1;
@@ -1964,9 +2017,10 @@ function renderSettings() {
   el.options.innerHTML = (typed ? '' : `<h2>${pageName(state.settings.page)}</h2>`) + all.map(draw).join('')
     + (all.length ? '' : `<p class="note">${typed ? 'No setting fits that' : 'This page has settings in the Mac app only'}</p>`);
   el.settingsKeys.innerHTML = [
-    ...(selected?.needs ? [k('⏎', 'shows what to turn on')] : selected ? [isSwitch(selected) ? k('space', 'switches') : selected.act || selected.kind === 'vault' || selected.kind === 'areas' ? k('⏎', 'does it') : selected.kind === 'hotkey' ? k('⏎', 'records') : k('← →', 'change'),
+    ...(selected?.needs ? [k('⏎', 'shows what to turn on')] : selected ? [isSwitch(selected) ? k('space', 'switches') : selected.act || selected.kind === 'vault' || selected.kind === 'areas' ? k('⏎', 'does it') : selected.kind === 'hotkey' ? k('⏎', 'records') : k('← →', isChoice(selected) ? 'look' : 'change'),
+      ...(isChoice(selected) && state.settings.choice ? [k('⏎', state.settings.choice.asked ? 'yes' : 'chooses')] : []),
       ...(selected.account?.source === 'token' ? [k('⌫ ⌫', 'removes')] : [])] : typed && all.length ? [k('⏎', 'shows the first')] : []),
-    k('↑ ↓', 'move'), k('tab', 'next page'), k('esc', typed ? 'clears' : 'closes'),
+    k('↑ ↓', 'move'), k('tab', 'next page'), k('esc', state.settings.choice ? 'keeps the old one' : typed ? 'clears' : 'closes'),
   ].map((x) => `<span>${x}</span>`).join('');
   // The row one is on has the focus, so VoiceOver reads it and its state; else the field has it.
   const sel = el.options.querySelector('.sel');
@@ -2401,6 +2455,8 @@ document.addEventListener('click', (e) => {
 
 el.settings.addEventListener('click', (e) => {
   const option = e.target.closest('[data-row]');
+  const choice = e.target.closest('[data-choice]');
+  if (choice) return settingsKey(choice.dataset.choice);
   if (option) {
     toSetting(Number(option.dataset.row));
     const row = currentSetting();
