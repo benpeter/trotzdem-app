@@ -9,7 +9,7 @@ import {
 import { setBody, setTitle } from '../core/title.js';
 import { PINS_HEADER, parsePins, pinLine, pinMatches, resolvePins } from '../core/pins.js';
 import {
-  cancel, complete, newTaskLine, parseTaskLine, setArea, setBlockLink, setDate, setPriority, setProject, setRecurrence, setStatus, setTag,
+  cancel, complete, displayText, newTaskLine, parseTaskLine, setArea, setBlockLink, setDate, setPriority, setProject, setRecurrence, setStatus, setTag,
   setTier,
 } from '../core/task.js';
 import { completeRepeating } from '../core/recurrence.js';
@@ -71,17 +71,22 @@ const dateAction = (field) => (line, value) => {
 };
 
 const APP_ID_RE = /^tro-/;
+// So long after a key (ms), ⌘Z is meant for it.
+const JUST_NOW = 15_000;
 const pathOf = (id) => id.slice(0, id.lastIndexOf(':'));
 
 export function createApi({
   vault, inbox = '_org/Inbox/_Tasks.md', pinsFile = '_org/tro-pins.md', stateFile = '_org/tro-state.md', peopleFile = '_org/tro-people.md',
   vaultName = 'vault', today = () => ymd(new Date()),
   newId = () => `tro-${randomUUID().slice(0, 6)}`, suggester = null, settings = null, reminders = null, remindersBridge = null, titler = null,
-  github = null, meetings = null, slackWorkspaces = null, models = Object.keys(MODELS), builtin = [], slack = true,
+  github = null, sources = null, meetings = null, updates = null, slackWorkspaces = null, models = Object.keys(MODELS), builtin = [], slack = true, now = Date.now,
   memory: remembered = null,
 }) {
   const memory = remembered ?? createMemory(today);
   const undoStack = [];
+  // When the person last did something, and the task a source took out of the notes last.
+  let acted = -Infinity;
+  let went = null;
   // Since when a waiting task asks again on its start date (server/main.js).
   const asks = () => settings?.get().waiting?.since ?? null;
   // The first tasks (core/tour.js): 'offer' to a folder that has no task yet and was not asked, { left: the steps to do,
@@ -118,7 +123,7 @@ export function createApi({
     // What got done has its days already.
     const group = name === 'done' && filter.group === 'due' ? null : filter.group;
     const met = meetingsNow();
-    const v = { undo: undoStack.length > 0, tour: tour(), presence: Boolean(github?.on()), huddles: Boolean(meetings && settings.get().meetings.enabled && settings.get().meetings.slack), meetings: met.map(({ groups, size, people, me, ...m }) => ({ ...m, names: groups.map((g) => g.name) })), github: github?.on() ?? false, ...groupView(views[viewName(name)](vault.tasks(), today(), { pins: pins(), filter, github, repos: vault.repos(), asks: asks(), meetings: met, old: memory.picked, ...(filter.done ? { done: doneTasks(today()) } : {}) }), group, today()) };
+    const v = { undo: undoStack.length > 0, went, update: updates?.line() ?? null, updates: updates?.info().available ?? false, tour: tour(), presence: Boolean(github?.on()), huddles: Boolean(meetings && settings.get().meetings.enabled && settings.get().meetings.slack), meetings: met.map(({ groups, size, people, me, ...m }) => ({ ...m, names: groups.map((g) => g.name) })), github: github?.on() ?? false, ...groupView(views[viewName(name)](vault.tasks(), today(), { pins: pins(), filter, github, sources, repos: vault.repos(), asks: asks(), meetings: met, old: memory.picked, ...(filter.done ? { done: doneTasks(today()) } : {}) }), group, today()) };
     // The app's own inbox note goes by what it is, whatever its file is called.
     const own = v.sections.find((s) => s.id === inbox);
     if (own) own.title = 'New';
@@ -130,7 +135,7 @@ export function createApi({
   // The view plus the task an action changed (null once it is done), so a surface can follow it.
   const itemOf = (id) => {
     const t = vault.tasks().find((x) => x.id === id);
-    return t ? toItem(t, today(), { pinned: resolvePins(pins(), vault.tasks()).includes(t), github, repos: vault.repos(), asks: asks() }) : null;
+    return t ? toItem(t, today(), { pinned: resolvePins(pins(), vault.tasks()).includes(t), github, sources, repos: vault.repos(), asks: asks() }) : null;
   };
   // touched: the task an action changed, or a list of them for an action on several.
   const viewWith = (touched, name, filter) => ({
@@ -273,7 +278,7 @@ export function createApi({
   }
 
   // Takes the task out of its note, with where you stopped. What else is under it stays, one level up.
-  async function remove(id, raw) {
+  async function remove(id, raw, { processed = true } = {}) {
     const t = taskAt(id, raw);
     const lines = linesOf(t.path);
     const block = lines.slice(t.line, t.line + 1 + nested(lines, t.line));
@@ -281,7 +286,7 @@ export function createApi({
     // The unpinning reads the task, so it comes first.
     const patches = await unpin(t.id, raw, { keepId: true });
     patches.push({ ...(await vault.replace(t.path, t.line, block, outdent(rest, t.indent))), raw });
-    if (isInbox(t)) patches.push(...(await stamp('process')));
+    if (processed && isInbox(t)) patches.push(...(await stamp('process')));
     return { patches, touched: null };
   }
 
@@ -596,9 +601,22 @@ export function createApi({
       last.push(...patches.map((p) => ({ ...p, follow: true })));
       return;
     }
+    acted = now();
     undoStack.push(patches);
     if (undoStack.length > 50) undoStack.shift();
   }
+
+  // The way of the sources to the notes (server/sources.js).
+  const notes = {
+    add: (line) => vault.append(inbox, line),
+    // Takes a task out again. Undo brings it back and tells the source; right after a key ⌘Z is about that key first.
+    async drop(task, word, onUndo) {
+      const { patches } = await remove(task.id, task.raw, { processed: false });
+      const last = now() - acted < JUST_NOW && undoStack.length > 0;
+      undoStack.splice(last ? -1 : undoStack.length, 0, [...patches, { undo: onUndo, path: task.path, raw: task.raw }]);
+      went = { id: randomUUID(), text: displayText(task), word, undo: !last };
+    },
+  };
 
   // Reminders is there when the Mac app runs the gateway with its helper (server/reminders.js).
   const settingsBody = async () => {
@@ -616,6 +634,7 @@ export function createApi({
       })),
       reminders: info,
       github: github ? await github.info() : null,
+      updates: updates?.info() ?? null,
       meetings: meetings ? { ...await meetings.info(), people: vault.text(peopleFile) === null ? null : peopleFile } : { available: false },
       slack,
     };
@@ -670,7 +689,10 @@ export function createApi({
   };
 
   const routes = {
-    'GET /api/view': ({ query }) => view(query?.view, filterOf(query)),
+    'GET /api/view': ({ query }) => {
+      updates?.started();
+      return view(query?.view, filterOf(query));
+    },
     'GET /api/inbox': ({ query }) => view('inbox', filterOf(query)),
     'GET /api/facets': () => facets(vault.tasks()),
     // Labels the local model suggests for a task (server/suggest.js); raw guards against a stale line.
@@ -702,8 +724,9 @@ export function createApi({
       if (body?.reminders?.top3) await top3?.sync();
       if (body?.meetings) await meetings?.changed();
       // Which news brings tasks back is decided here; the rest asks GitHub again.
-      if (body?.github?.back) await github?.switched();
-      if (Object.keys(body?.github ?? {}).some((k) => !['back', 'away'].includes(k))) github?.check({ all: true });
+      if (body?.github?.back || body?.github?.make) await github?.switched();
+      if (Object.keys(body?.github ?? {}).some((k) => !['back', 'away', 'make'].includes(k))) github?.check({ all: true });
+      else if (body?.github?.make) github?.check();
       return settingsBody();
     },
     // What a Reminders list would give; only looks.
@@ -758,12 +781,27 @@ export function createApi({
       await refused(() => github.remove(body?.id));
       return settingsBody();
     },
+    // A new version (server/update.js): { step: 'answer', yes } to the question whether to look, 'check' now, 'get' it, 'install'
+    // what was got as the app quits, or 'hide' it until the next one.
+    'POST /api/update': async ({ body }) => {
+      need(updates, 'updates come from the App Store, or with the Mac app');
+      const { step, yes } = body ?? {};
+      need(['answer', 'check', 'get', 'install', 'hide'].includes(step), 'step must be answer, check, get, install or hide');
+      need(step !== 'answer' || typeof yes === 'boolean', 'yes must be true or false');
+      if (step === 'answer') await updates.answer(yes);
+      else if (step === 'check') await updates.check();
+      else if (step === 'hide') await updates.hide();
+      else if (step === 'install') await refused(() => updates.install(process.ppid));
+      // It takes a while; the view says how far it is.
+      else updates.get();
+      return settingsBody();
+    },
     // The task a link points at (core/links.js): the block id in the file, or the only task with it.
     'GET /api/task': ({ query }) => {
       const t = taskByBlock(query?.block, query?.file);
       if (!t) throw new ApiError(404, `No task has the block id ^${query?.block ?? ''} (any more).`);
       const pinned = resolvePins(pins(), vault.tasks()).includes(t);
-      return { item: toItem(t, today(), { pinned, github, repos: vault.repos() }), open: vault.tasks().includes(t), status: t.status };
+      return { item: toItem(t, today(), { pinned, github, sources, repos: vault.repos() }), open: vault.tasks().includes(t), status: t.status };
     },
     'GET /api/health': () => ({ ok: true, vaultName, slack, obsidian: vault.obsidian(), tasks: vault.tasks().length, today: today() }),
     // { id, raw, action, value }, or { items: [{ id, raw, value? }], action, value } for several tasks.
@@ -937,5 +975,5 @@ export function createApi({
     }
   }
 
-  return { handle, top3 };
+  return { handle, top3, notes };
 }

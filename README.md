@@ -30,6 +30,7 @@ suggestion model and the server are in the app.
 | --- | --- | --- |
 | `⌥⌘]` (below) | Mail, Safari, Chrome and Slack | Mail, Safari and Chrome |
 | Models for suggestions | multilingual-e5-small, EmbeddingGemma, Ollama | multilingual-e5-small |
+| New versions | Trotzdem installs them, if you want | the App Store does |
 | Runs | with your rights | in the macOS sandbox, with access to the folder you choose |
 
 On first start, choose the folder with your notes, or a new, empty one. Settings (`⌘,`) › General changes it
@@ -40,6 +41,19 @@ The app starts its gateway, restarts it if it exits, and stops it on quit. The g
 127.0.0.1, on a free port if its own is taken, and answers only the app that started it: each start makes a new secret. The
 log is `~/Library/Logs/TRO/gateway.log`, in the App Store edition
 `~/Library/Containers/com.benpeter.trotzdem/Data/Library/Logs/Trotzdem/gateway.log`.
+
+### New versions
+
+The download asks once, in a line over the list, whether it may look for a new version once a day. `↑` `⏎` says yes, or
+switch on "Look for a new version once a day" in the settings later. It then asks GitHub for the latest release, without an account.
+"Check now" asks at once.
+
+When there is one, the line says "1.4.1 is out · `⏎` installs it"; with a task selected `↑` goes there first, and `esc` puts the line away
+until the next version. Trotzdem gets the new version, checks it, restarts and is back where you were in the list. While you type
+something it waits with the restart. It installs only an app with a higher version that is signed by the same developer and checked
+by Apple; anything else is refused, and the log says why. The old version stays until the new one runs, and comes back if that doesn't start.
+Where Trotzdem can't replace itself, in a folder you may not write to, the line opens the page of the release instead. A copy you built
+yourself never updates itself.
 
 The settings also change
 the shortcuts that work from any app: select one, `⏎`, press the new one; `⌫` puts the default back.
@@ -476,6 +490,29 @@ sleeps. Back at the computer, GitHub is asked at once if the usual interval has 
 For this, Trotzdem asks macOS how long ago the last input was, only while GitHub is on. It never sees what you type or
 click, needs no permission for it, and keeps no record of when you were there.
 
+### Tasks from GitHub
+
+"Make a task when someone on GitHub needs me" in the settings, off at first, puts a task into the inbox when something is asked of you:
+
+| what happened | at first | the task |
+|---|---|---|
+| someone asks you for a review, by name | on | Review: Faster product images acme/web#12 |
+| someone asks for changes on your pull request | on | Address the changes: … |
+| an issue is assigned to you | on | its title |
+| someone mentions you | off | Reply: … |
+| a team of yours is asked for a review | off | Review: … |
+| checks fail on your pull request | off | Fix the checks: … |
+
+Only what happens after you turn it on counts, so nothing old arrives. There is one task per pull request or issue: if an open task already has its
+link, there is no second one, and a waiting one comes back. What you ask of yourself doesn't count, from any of your accounts, nor
+do requests of bots. A task you delete doesn't come back for the same request.
+
+When the request is over, because you reviewed it, it was merged or it went to someone else, a task you haven't touched goes by itself; a
+message says so, and `⌘Z` brings it back. A task you gave a tier, a date or another text stays and says why the
+request is over. Trotzdem asks as often as it does for your links, and only reads on GitHub.
+
+Every task with a link to GitHub has GitHub's logo on the right; a click opens the link.
+
 A link no account can read has a crossed-out eye in front of it; the settings name its repository.
 
 It needs an account: without one it can't ask, and the settings and the top of the list say so. It takes as many as
@@ -546,7 +583,7 @@ The model runs in the gateway, with transformers.js. multilingual-e5-small is in
 from Hugging Face into `~/Library/Caches/TRO/models` when you choose it with `⏎` (`←` `→` only look); until it is there, the line under
 the task says how far the download is.
 
-`⌘,` opens the settings, on the page you were on last. There are six: General, Tasks, Meetings, Reminders, GitHub and Shortcuts,
+`⌘,` opens the settings, on the page you were on last. There are six pages: General, Tasks, Meetings, Reminders, GitHub and Shortcuts,
 with `⌘1` to `⌘6`, `tab` for the next one, or "Settings: GitHub" and the others in `⌘K`. The field on top finds a setting by its
 name, its page or what is said about it, also one that waits for a switch; `⏎` then shows it on its page. `↑` `↓` go to the settings
 and back up into the field.

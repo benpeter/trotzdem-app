@@ -3,7 +3,7 @@
 import { backWord, finished, statusOf } from './github.js';
 
 // In the order they count: a task that is back shows the first.
-export const KINDS = ['done', 'changes', 'approved', 'comments', 'conflicts', 'checks', 'commits'];
+export const KINDS = ['done', 'changes', 'asked', 'approved', 'comments', 'conflicts', 'checks', 'commits'];
 // The ones that say how things are. They count from the first look on, the others only what comes after it.
 export const STANDING = ['done', 'changes', 'approved', 'conflicts'];
 // "9+" says enough.
@@ -101,10 +101,14 @@ export function reasons(entry, links, on, after = null) {
   for (const l of links.filter((x) => x.known)) {
     const { known } = l;
     const open = !finished(known);
-    const { verdict, checked, pushed } = known;
+    const { verdict, checked, pushed, asked } = known;
     if (open && verdict && verdict.is === known.review && counts(verdict.is, verdict.found, verdict.at ?? undefined)) {
       const word = verdict.is === 'approved' ? 'approved' : 'changes requested';
       add(verdict.is, l, { word, text: `${word}${people([verdict.by])}`, at: verdict.at, url: verdict.url ?? l.ref.url, found: verdict.found });
+    }
+    if (open && asked && counts('asked', asked.found, asked.at)) {
+      const word = asked.kind === 'assigned' ? 'assigned to you' : 'review requested';
+      add('asked', l, { word, text: `${word}${people([asked.by])}`, at: asked.at, found: asked.found });
     }
     const unread = (known.events ?? []).filter((e) => counts('comments', e.found, e.at));
     if (unread.length) {

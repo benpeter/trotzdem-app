@@ -5,6 +5,7 @@
 //   [--reminders <the Mac app's tro-reminders helper>]
 //   [--calendar <the Mac app's tro-calendar helper>]
 //   [--keychain <the Mac app's tro-keychain helper, for GitHub tokens>]
+//   [--app <the Mac app itself, which updates then replace; the download only>]
 //   [--models <folder with models that ship with the app>] [--no-suggest]
 //   [--store: the App Store edition, with the shipped model only, nothing from Slack and no GitHub CLI]
 //   [--with-parent: end when stdin closes, so the gateway never outlives the app that started it]
@@ -25,6 +26,7 @@ import { createMeetings } from './meetings.js';
 import { createHarvester, remindersBridge } from './reminders.js';
 import { openSettings } from './settings.js';
 import { slackWorkspaces } from './slack.js';
+import { createSources, openOffers } from './sources.js';
 import { createSuggester, MODELS } from './suggest.js';
 import { createTitler } from './title.js';
 import { ymd } from '../core/dates.js';
@@ -41,6 +43,7 @@ const { values } = parseArgs({
     reminders: { type: 'string' },
     calendar: { type: 'string' },
     keychain: { type: 'string' },
+    app: { type: 'string' },
     models: { type: 'string' },
     'no-suggest': { type: 'boolean', default: false },
     store: { type: 'boolean', default: false },
@@ -94,6 +97,14 @@ const harvest = () => reminders?.harvest('every minute').catch((e) => console.er
 // tokens go nowhere else.
 const gh = store ? null : findGh();
 const standIn = process.env.TRO_GITHUB_API;
+// What sources find becomes tasks (server/sources.js); the API below has the notes.
+const sources = createSources({
+  notes: () => api.notes,
+  tasks: () => vault.tasks(),
+  state: await openOffers(join(dirname(settingsFile), 'sources.json')),
+  today: () => ymd(new Date()),
+  log: (line) => console.log(line),
+});
 const github = createGithub({
   ...(/^http:\/\/127\.0\.0\.1:\d+\//.test(standIn ?? '') ? { api: standIn } : { api: GITHUB }),
   tasks: () => vault.tasks(),
@@ -103,6 +114,7 @@ const github = createGithub({
   state: await openState(join(dirname(settingsFile), 'github.json')),
   keychain: values.keychain ? keychainBridge(values.keychain) : null,
   cli: gh ? ghCli(gh) : null,
+  sources,
   log: (line) => console.log(line),
   onChange: () => vault.emit('change', null),
 });
@@ -113,10 +125,19 @@ const meetings = values.calendar ? createMeetings({
   onChange: () => vault.emit('change', null),
 }) : null;
 meetings?.start();
+// Updates (server/update.js), which the App Store edition doesn't ship.
+const updates = values.app && !store ? (await import('./update.js')).createUpdates({
+  app: values.app,
+  dir: join(caches, 'update'),
+  settings: () => settings.get().updates,
+  save: (patch) => settings.set({ updates: patch }),
+  log: (line) => console.log(line),
+  onChange: () => vault.emit('change', null),
+}) : null;
 // Titles for tasks from Slack, by a chat model in the gateway, kept with the other models.
 const titler = store ? null : createTitler({ load: (spec) => loadChat(spec, where) });
 const api = createApi({
-  vault, vaultName, inbox: values.inbox, suggester, settings, reminders, remindersBridge: bridge, titler, github, meetings,
+  vault, vaultName, inbox: values.inbox, suggester, settings, reminders, remindersBridge: bridge, titler, github, sources, meetings, updates,
   memory: await openMemory(join(dirname(settingsFile), 'memory.json'), () => ymd(new Date())),
   slack: !store,
   slackWorkspaces: store ? null : slackWorkspaces,
@@ -141,6 +162,7 @@ const round = () => {
   harvest();
   syncTop3();
   github.tick();
+  updates?.tick();
 };
 setInterval(round, 60_000).unref();
 round();

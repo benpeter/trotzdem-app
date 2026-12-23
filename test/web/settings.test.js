@@ -9,22 +9,24 @@ const account = { id: 'k1', login: 'priya-example', source: 'token' };
 const on = (x = {}, g = {}) => ({
   hotkeys: { show: {}, capture: {}, mail: {}, privacy: {} }, collapseDelay: 60, vault: 'Notes', huddles: { allowed: true }, slack: true, native: true,
   gateway: {
-    settings: { reminders: { enabled: true, top3: { enabled: true } }, meetings: { enabled: true }, github: { enabled: true } },
+    settings: { reminders: { enabled: true, top3: { enabled: true } }, meetings: { enabled: true }, github: { enabled: true, make: { enabled: true } } },
     reminders: { available: true, lists: [{ id: 'a', title: 'Inbox' }] },
     meetings: { available: true, calendars: [{ id: 'w', title: 'Work', account: 'Example' }, { id: 'h', title: 'Home', account: 'Home' }], people: '_org/tro-people.md' },
-    github: { cli: true, tokens: true, accounts: [account], missing: ['acme'] }, ...g,
+    github: { cli: true, tokens: true, accounts: [account], missing: ['acme'] },
+    updates: { available: true, why: null, version: '1.3.0', checked: null, latest: null }, ...g,
   }, ...x,
 });
 const off = (x = {}) => {
   const s = on(x);
-  s.gateway.settings = { reminders: { enabled: false, top3: { enabled: false } }, meetings: { enabled: false }, github: { enabled: false } };
+  s.gateway.settings = { reminders: { enabled: false, top3: { enabled: false } }, meetings: { enabled: false }, github: { enabled: false, make: { enabled: false } } };
   s.gateway.reminders.lists = null;
   s.gateway.meetings.calendars = null;
   s.gateway.github = { cli: s.gateway.github.cli, tokens: true, accounts: [], missing: [] };
   return s;
 };
-const store = (s) => { s.huddles = null; s.slack = false; s.gateway.github.cli = false; return s; };
-const NEW = ['While you’re away'];
+const store = (s) => { s.huddles = null; s.slack = false; s.gateway.github.cli = false; s.gateway.updates = null; return s; };
+const MADE = ['someone asks you for a review', 'someone asks for changes on your pull request', 'an issue is assigned to you', 'someone mentions you', 'a team of yours is asked for a review', 'checks fail on your pull request'];
+const NEW = ['While you’re away', 'Make a task when someone on GitHub needs me', ...MADE, 'Look for a new version once a day', 'Check now for a new version'];
 const labels = (list) => list.map((r) => r.label);
 
 // Every row the settings had as one long page, up to 35dc903.
@@ -51,7 +53,7 @@ test('nothing is lost: every setting of the long page is on one of the pages, on
 test('the pages, in their order, and what is on them', () => {
   assert.deepEqual(PAGES.map((p) => p.name), ['General', 'Tasks', 'Meetings', 'Reminders', 'GitHub', 'Shortcuts']);
   const page = (id) => labels(pageRows(on(), id));
-  assert.deepEqual(page('general'), ['Folder', 'Areas by folder', 'Shrink to the floater', 'Privacy policy', 'Source code', 'Licences']);
+  assert.deepEqual(page('general'), ['Folder', 'Areas by folder', 'Look for a new version once a day', 'Check now for a new version', 'Shrink to the floater', 'Privacy policy', 'Source code', 'Licences']);
   assert.deepEqual(page('shortcuts'), ['Show or hide Trotzdem', 'New task from the clipboard', 'Task from Mail, Slack or the browser', 'Privacy']);
   assert.deepEqual(page('meetings').slice(0, 5), ['Show what I have for the people in a meeting', 'Show it before the meeting', 'Send a notification then', 'Also for Slack huddles', 'Who is who']);
   // Off, a page has the switch.
@@ -142,4 +144,25 @@ test('the full view shrinks right away, later or never; never is the last choice
   assert.equal(nextDelay(45, 1), 120);
   assert.equal(nextDelay(900, 1), -1);
   assert.ok(search('never', on()).some((r) => r.label === 'Shrink to the floater'));
+});
+
+test('tasks from GitHub: one switch, and what counts once it is on', () => {
+  const s = on();
+  assert.deepEqual(labels(pageRows(s, 'github').filter((r) => r.section === 'New tasks from GitHub')), ['Make a task when someone on GitHub needs me', ...MADE]);
+  s.gateway.settings.github.make.enabled = false;
+  assert.deepEqual(labels(pageRows(s, 'github').filter((r) => r.section === 'New tasks from GitHub')), ['Make a task when someone on GitHub needs me']);
+  const found = search('mentions', s).find((r) => r.label === 'someone mentions you');
+  assert.deepEqual([found.needs, found.first], ['Turn on “Make a task when someone on GitHub needs me” first', 'github:make:enabled']);
+  assert.ok(settingRows(s).some((r) => r.id === found.first));
+  // With GitHub off, that is what comes first.
+  assert.equal(search('mentions', off()).find((r) => r.label === 'someone mentions you').first, 'github:github');
+});
+
+test('updates: only in the download; a copy that can not take them says why', () => {
+  const rows = (updates) => settingRows(on({}, { updates })).filter((r) => r.section === 'Updates');
+  assert.deepEqual(labels(rows({ available: true, version: '1.3.0', latest: { version: '1.3.1' } })), ['Look for a new version once a day', 'Install 1.3.1']);
+  const none = { available: false, why: 'Not signed for the public.', version: '1.3.0', latest: null };
+  assert.deepEqual(labels(rows(none)), ['Version']);
+  assert.equal(noteOf(rows(none)[0], on({}, { updates: none })), 'Not signed for the public.');
+  assert.deepEqual(settingRows(store(on())).filter((r) => r.section === 'Updates'), []);
 });

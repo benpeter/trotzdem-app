@@ -274,6 +274,10 @@ html[data-mode="full"] #floater, html[data-mode="floater"] #full { display: none
 
 .notes { padding: 10px 14px 2px; color: var(--muted); font-size: 12px; line-height: 1.5; }
 
+/* A new version, or whether to look for one: quiet, over everything else on the home view. */
+.update { display: flex; flex-wrap: wrap; gap: 2px 12px; align-items: baseline; margin: 0 0 8px; padding: 5px 14px; border-radius: 6px; color: var(--muted); font-size: 12px; }
+.update.sel { background: var(--sel); color: var(--fg); }
+.update button { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; }
 .empty-list { padding: 24px 14px; color: var(--muted); text-align: center; }
 .empty-list button { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; text-decoration: underline; }
 
@@ -403,9 +407,10 @@ html[data-mode="full"] #floater, html[data-mode="floater"] #full { display: none
 .settings .ask button:first-of-type { border-color: var(--accent); }
 .settings .ask kbd { color: var(--muted); font: inherit; }
 .settings .recording { color: var(--accent); }
-.meta a.mail, .meta a.slack { display: inline-flex; align-items: center; color: var(--muted); }
-.meta a.mail:hover, .sel .meta a.mail, .meta a.slack:hover, .sel .meta a.slack { color: var(--link); }
+.meta a.mail, .meta a.slack, .meta a.hub { display: inline-flex; align-items: center; color: var(--muted); }
+.meta a.mail:hover, .sel .meta a.mail, .meta a.slack:hover, .sel .meta a.slack, .meta a.hub:hover, .sel .meta a.hub { color: var(--link); }
 .meta a.mail svg { width: 12px; height: 9px; fill: none; stroke: currentColor; stroke-width: 1.1; }
+.meta a.hub svg { width: 12px; height: 12px; fill: currentColor; }
 .meta a.slack svg { width: 12px; height: 10px; fill: none; stroke: currentColor; stroke-width: 1.1; stroke-linejoin: round; }
 .settings .name { min-width: 7em; }
 .settings .name.wide { min-width: 13.5em; }
@@ -430,6 +435,7 @@ a.gh { color: var(--link); text-decoration: none; cursor: pointer; }
 .state .done, .back.merged { color: var(--gh-done); }
 .state .closed, .back.closed, .back.changes, .back.checks-failed { color: var(--gh-closed); }
 .state .running, .back.conflicts { color: var(--gh-running); }
+.back.gone { color: var(--muted); }
 .back.approved { color: var(--gh-open); }
 .state .news, .state .n, .back.comments, .back.commits, .back.checks-passed { color: var(--link); }
 .state .n { font-size: 0.75em; font-weight: 600; }

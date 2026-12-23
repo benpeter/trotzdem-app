@@ -44,6 +44,8 @@ mkdir -p "$macos" "$res/gateway/node_modules"
 
 # The gateway, and of its packages what it loads.
 cp -R ../server ../core ../web ../package.json "$res/gateway/"
+# The App Store updates its edition: nothing in it may do that by itself.
+[ "$edition" = full ] || rm "$res/gateway/server/update.js" "$res/gateway/server/swap.js"
 cp -R "$cache/models" "$res/models"
 pack() { # <package> <path>...
   local from="$modules/$1" to="$res/gateway/node_modules/$1"; shift

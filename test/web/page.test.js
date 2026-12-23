@@ -25,7 +25,7 @@ test('a green check is an approval: passed checks have no symbol in the row and 
 test('every state GitHub can give has an icon', async () => {
   const js = readFileSync(new URL('../../web/app.js', import.meta.url), 'utf8');
   const { OCTICONS } = await import('../../web/octicons.js');
-  const used = [...js.matchAll(/\['([a-z-]+)', '(?:open|grey|done|closed|running|news)'\]/g)].map((m) => m[1]);
+  const used = [...js.matchAll(/\['([a-z-]+)', '(?:open|grey|done|closed|running|news|)'\]/g)].map((m) => m[1]);
   assert.deepEqual([...new Set(used)].sort(), Object.keys(OCTICONS).sort());
 });
 
