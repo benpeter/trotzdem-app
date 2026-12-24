@@ -2,7 +2,7 @@
 // The local HTTP server uses it today; a relay (e.g. a Cloudflare Worker socket) can use it later.
 import { randomUUID } from 'node:crypto';
 import { dayDiff, ymd } from '../core/dates.js';
-import { mailTaskText, pageTaskText, parseTaskUrl, slackLink } from '../core/links.js';
+import { mailTaskText, pageTaskText, selectionTaskText, parseTaskUrl, slackLink } from '../core/links.js';
 import {
   cleanTitle, conversationName, isSlackMessage, slackAppLink, slackDomain, slackMessages, slackTaskText, titlePrompt, wordsTitle,
 } from '../core/slack.js';
@@ -13,7 +13,7 @@ import {
   setTier,
 } from '../core/task.js';
 import { completeRepeating } from '../core/recurrence.js';
-import { areaFromPath, inTroScope } from '../core/rules.js';
+import { areaFromPath, inTroScope, isAreaName } from '../core/rules.js';
 import { nested, outdent, whereLine } from '../core/where.js';
 import {
   ACTIVE_TAG, GROUPS, OLD_DAYS, PERIODS, REVIEWS, TIERS, TOP3_TAG, WF_TAG, allView, doneView, facets, finished, focusView, groupView, inboxView, isFreeTag,
@@ -87,6 +87,8 @@ export function createApi({
   // When the person last did something, and the task a source took out of the notes last.
   let acted = -Infinity;
   let went = null;
+  // What the Focus of the Mac shows: { areas, except, lifted }, or null.
+  let focus = null;
   // Since when a waiting task asks again on its start date (server/main.js).
   const asks = () => settings?.get().waiting?.since ?? null;
   // The first tasks (core/tour.js): 'offer' to a folder that has no task yet and was not asked, { left: the steps to do,
@@ -123,7 +125,9 @@ export function createApi({
     // What got done has its days already.
     const group = name === 'done' && filter.group === 'due' ? null : filter.group;
     const met = meetingsNow();
-    const v = { undo: undoStack.length > 0, went, update: updates?.line() ?? null, updates: updates?.info().available ?? false, tour: tour(), presence: Boolean(github?.on()), huddles: Boolean(meetings && settings.get().meetings.enabled && settings.get().meetings.slack), meetings: met.map(({ groups, size, people, me, ...m }) => ({ ...m, names: groups.map((g) => g.name) })), github: github?.on() ?? false, ...groupView(views[viewName(name)](vault.tasks(), today(), { pins: pins(), filter, github, sources, repos: vault.repos(), asks: asks(), meetings: met, old: memory.picked, ...(filter.done ? { done: doneTasks(today()) } : {}) }), group, today()) };
+    // A review and what got done are about all of it.
+    if (focus && !focus.lifted && ['focus', 'inbox', 'all'].includes(viewName(name))) filter = { ...filter, focus };
+    const v = { undo: undoStack.length > 0, went, update: updates?.line() ?? null, updates: updates?.info().available ?? false, tour: tour(), presence: Boolean(github?.on()), focus, huddles: Boolean(meetings && settings.get().meetings.enabled && settings.get().meetings.slack), meetings: met.map(({ groups, size, people, me, ...m }) => ({ ...m, names: groups.map((g) => g.name) })), github: github?.on() ?? false, ...groupView(views[viewName(name)](vault.tasks(), today(), { pins: pins(), filter, github, sources, repos: vault.repos(), asks: asks(), meetings: met, old: memory.picked, ...(filter.done ? { done: doneTasks(today()) } : {}) }), group, today()) };
     // The app's own inbox note goes by what it is, whatever its file is called.
     const own = v.sections.find((s) => s.id === inbox);
     if (own) own.title = 'New';
@@ -763,6 +767,22 @@ export function createApi({
       github.presence(body.away);
       return { ok: true };
     },
+    // What the Focus of the Mac shows: { areas, except }, no areas for no Focus, or { lift: true } to see all until it changes, false to see less again.
+    'GET /api/focus': () => ({ focus, areas: [...new Set([...facets(vault.tasks()).areas.map(([a]) => a), ...Object.values(vault.folders ?? {})])].sort() }),
+    'POST /api/focus': async ({ body }) => {
+      const { areas, except = false, lift } = body ?? {};
+      if (typeof lift === 'boolean') {
+        if (focus) focus = { ...focus, lifted: lift };
+      } else {
+        need(Array.isArray(areas) && areas.every(isAreaName), 'areas must list areas');
+        need(typeof except === 'boolean', 'except must be true or false');
+        // The Mac app says it again to a new gateway, and macOS now and then.
+        const same = focus && focus.except === except && focus.areas.join() === areas.join();
+        if (!same) focus = areas.length ? { areas, except, lifted: false } : null;
+      }
+      vault.emit('change', null);
+      return { focus };
+    },
     // GitHub (server/github.js): now, or with { opened } as the full view opening asks for it, at most once a minute.
     'POST /api/github/check': async ({ body }) => {
       need(github, 'GitHub is not set up');
@@ -848,6 +868,14 @@ export function createApi({
     'POST /api/capture/page': async ({ body }) => {
       const text = pageTaskText(body ?? {});
       need(text, 'a page capture needs the address of a web page');
+      const patches = await capture({ text });
+      remember(patches);
+      return viewWith(`${patches[0].path}:${patches[0].line}`, body?.view, filterOf(body?.filter));
+    },
+    // A task from the text selected in any other app: { text, title, url }, with the page or document it is in when the app says.
+    'POST /api/capture/text': async ({ body }) => {
+      const text = selectionTaskText(body ?? {});
+      need(text, 'there is no text for the task');
       const patches = await capture({ text });
       remember(patches);
       return viewWith(`${patches[0].path}:${patches[0].line}`, body?.view, filterOf(body?.filter));

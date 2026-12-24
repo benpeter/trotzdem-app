@@ -5,6 +5,7 @@ import { BY_KEY, GROUPS, GROUP_KEYS, GROUP_LABELS, REPEAT_KEYS, REVIEW_KEYS, com
 import { createCursor } from '/cursor.js';
 import { createDelete } from '/delete.js';
 import { ON_DONE, PERIOD_KEYS, PERIOD_LABELS, doneText, nothingIn } from '/done.js';
+import { focusLabel } from '/focus.js';
 import { createIdle } from '/idle.js';
 import { linkStep, linkStops, linkWords } from '/links.js';
 import { browse, modelNote, questionOf, shown as shownChoice, shownModel } from '/choice.js';
@@ -138,6 +139,8 @@ const inAll = () => state.screen === 'all';
 const inReview = () => Object.values(REVIEW_KEYS).includes(state.screen);
 const inDone = () => state.screen === 'done';
 const onScreen = () => state.screen !== 'focus';
+// Whether the Focus of the Mac leaves areas out here; a review and what got done show them all.
+const inFocus = () => Boolean(state.view?.focus && !state.view.focus.lifted && ['focus', 'inbox', 'all'].includes(state.screen));
 const showsDone = () => state.doneToday === ymd(new Date());
 
 // The filter, the grouping and the search words ride along on every read and write of the full
@@ -753,6 +756,7 @@ function renderFull() {
   el.date.innerHTML = esc(onScreen() ? SCREENS[state.screen] : dateTitle(v.today))
     + (inDone() ? ` <span class="filter">${PERIOD_LABELS[state.period]}</span>` : '')
     + (state.filter ? ` <span class="filter">${esc(filterLabel(state.filter))}</span>` : '')
+    + (inFocus() ? ` <span class="filter">${esc(focusLabel(state.view.focus))}</span>` : '')
     + (state.group ? ` <span class="filter">by ${esc(GROUP_LABELS[state.group])}</span>` : '')
     + (q ? ` <span class="filter">“${esc(q)}”</span>` : '');
   if (inAll()) {
@@ -1502,6 +1506,17 @@ async function setFilter(filter) {
   state.selIndex = 0;
   await load();
   if (filter) toast(`Showing ${filterLabel(filter)} · ⌘F esc clears`);
+}
+
+// lift: all areas until the Focus of the Mac changes, or only its own again.
+async function liftFocus(lift) {
+  try {
+    await request('/api/focus', { lift });
+    await load();
+    if (lift) toast('All areas until the Focus changes');
+  } catch (e) {
+    handleError(e);
+  }
 }
 
 // The selected task stays selected in its new place.
@@ -2424,6 +2439,7 @@ const RUN = {
   all: openAll,
   finish: finishReview,
   floaterTop3: toggleFloaterTop3,
+  macFocus: () => liftFocus(!state.view.focus.lifted),
   inbox: () => setScreen(inInbox() ? 'focus' : 'inbox'),
   settings: () => openSettings(),
   settingsGeneral: () => openSettings('general'),
@@ -2464,6 +2480,8 @@ const RUN = {
       putAway(meetingOf(selected()));
     } else if (offered()) {
       tour('skip');
+    } else if (inFocus()) {
+      liftFocus(true);
     } else {
       collapse();
     }
@@ -2569,7 +2587,7 @@ function commandContext() {
     link: linkOf(selected()), links: selected() ? stopsOf(selected()).length : 0, at: linkAt(), undo: state.view.undo, github: state.view.github, slack: state.slack, obsidian: state.obsidian, native: Boolean(native),
     floaterTop3: state.floaterTop3, today: state.view.today, areas: areaKeys(), suggestions: state.marked ? [] : suggested, hotkeys: state.hotkeys, reviewsDue: state.view.reviewsDue ?? [], tour: state.view.tour,
     update: state.view.update, updates: state.view.updates, onUpdate: onUpdate(), updateBusy: onUpdate() && updateBusy(state.view.update),
-    back: linkAt() ? 'back to the task' : onUpdate() ? updateBusy(state.view.update) ? null : state.view.update.ask ? 'no' : 'not now' : onQuestion() ? 'put away' : state.query.trim() ? 'clear search' : state.filter ? 'clear filter' : state.group ? 'ungroup' : onScreen() ? 'home' : !state.picked && meetingOf(selected()) ? 'put away' : null,
+    back: linkAt() ? 'back to the task' : onUpdate() ? updateBusy(state.view.update) ? null : state.view.update.ask ? 'no' : 'not now' : onQuestion() ? 'put away' : state.query.trim() ? 'clear search' : state.filter ? 'clear filter' : state.group ? 'ungroup' : onScreen() ? 'home' : !state.picked && meetingOf(selected()) ? 'put away' : inFocus() && !offered() ? 'all areas' : null, focus: state.view.focus,
     old: inOld(), doneToday: showsDone(), meeting: (meetingOf(selected()) ?? meetingsHere()[0])?.id ?? null, question: asked(),
   };
 }

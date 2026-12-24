@@ -38,7 +38,7 @@ export const slackLink = (text) => text.match(SLACK_RE)?.[0] ?? null;
 
 // The link a task opens: its mail, its Slack link, else its first web link (a markdown link or a
 // bare URL, without the punctuation after it).
-const WEB_RE = /\]\((https?:\/\/[^\s)]+)\)|(?<![(\w])(https?:\/\/[^\s)\]>]+)/;
+const WEB_RE = /\]\(((?:https?|file):\/\/[^\s)]+)\)|(?<![(\w])(https?:\/\/[^\s)\]>]+)/;
 
 export function firstLink(text) {
   const web = text.match(WEB_RE);
@@ -86,6 +86,34 @@ export function pageTaskText({ title = '', url }) {
   const page = githubPage(url);
   if (page) return githubTaskText(title, url, page);
   const label = title.replace(/\s+/g, ' ').trim() || url.replace(/^https?:\/\//i, '');
+  return `[${escapeLabel(label)}](${encodeParens(url)})`;
+}
+
+// A task text for what is selected in an app: on one line, up to a word near LONGEST, linking to the page or the document it is in
+// when the app says which (url, with the page's title).
+const LONGEST = 300;
+const MARK_RE = /^(?:[-*+•‣◦]|\d+[.)])\s+(?:\[.\]\s+)?/;
+export function selectionTaskText({ text, title = '', url } = {}) {
+  if (typeof text !== 'string') return null;
+  let words = text.replace(/\s+/g, ' ').trim().replace(MARK_RE, '');
+  if (!words) return null;
+  if (words.length > LONGEST) words = `${words.slice(0, LONGEST + 1).replace(/\s+\S*$/, '').slice(0, LONGEST)}…`;
+  const from = typeof url === 'string' && !words.includes(url) ? sourceLink(title, url) : null;
+  return [escapeText(words), from].filter(Boolean).join(' ');
+}
+
+function sourceLink(title, url) {
+  const isFile = /^file:\/\/\/?\S+$/i.test(url);
+  if ((!isFile && !PAGE_RE.test(url)) || !URL.canParse(url)) return null;
+  const { host, pathname } = new URL(url);
+  const page = githubPage(url);
+  if (page) return `[${page.owner}/${page.name}#${page.number}](${encodeParens(url)})`;
+  let label = title.replace(/\s+/g, ' ').trim() || host.replace(/^www\./, '');
+  if (isFile) {
+    const last = pathname.split('/').filter(Boolean).pop();
+    if (!last) return null;
+    try { label = decodeURIComponent(last); } catch { label = last; }
+  }
   return `[${escapeLabel(label)}](${encodeParens(url)})`;
 }
 

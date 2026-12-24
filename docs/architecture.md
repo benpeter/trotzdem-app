@@ -54,6 +54,9 @@ note), so it is two patches that undo together.
 | `POST /api/reminders/harvest` | moves the open reminders of the confirmed list to the inbox now, and syncs the top 3; `{ added, skipped, error? }` |
 | `POST /api/github/check` | asks GitHub now; with `{ opened }` at most once a minute. Answers like `GET /api/settings`, whose `github` has the accounts and their states |
 | `POST /api/presence` | `{ away }` from the Mac app: whether someone is at the computer, for how often GitHub is asked |
+| `GET /api/focus` | what the Focus of the Mac shows, and the areas to choose from |
+| `POST /api/focus` | `{ areas, except }` from the Mac app, no areas for no Focus; `{ lift }` shows all areas until it changes, or its own again. Kept in memory only |
+| `POST /api/capture/text` | `{ text, title, url }`: a task from text selected in another app (`selectionTaskText` in `core/links.js`) |
 | `POST /api/github/accounts` | `{ token }`: adds the account it belongs to, in the place of tokens of the same login that read nothing more; the token goes to the keychain, and `github.added` of the settings says what it reads of the links |
 | `POST /api/github/remove` | `{ id }`: removes an account and its token |
 | `POST /api/act` | `{ id, raw, action, value, view, filter }`, or `items: [{ id, raw, value? }]` instead of `id` and `raw` for one action on several tasks: one undo, and a task that fails puts the ones before it back (`view` and `filter` pick the view the reply carries; also on capture, review and undo); actions: `activate`, `pause`, `done`, `cancel`, `delete` (takes the line out, with where you stopped; other lines under it move one level up), `top3`, `tier`, `due`, `start`, `scheduled`, `priority`, `wf`, `area`, `project`, `tags`, `repeat`, `title` (the text without tags, dates and link targets), `line` (all after the checkbox), `pin`, `pinUp`, `pinDown`, `link` (gives the task a block id if it has none), `where` (where you stopped on it, one line under the task). After `activate`, `pause` and a capture with `activate` the reply's `left` is the task that stopped being the active one, or null. An area, project or tag no open task has yet needs `create: true` |
@@ -193,6 +196,11 @@ up to 20 s for it to start. What macOS lists comes from `Metadata.appintents` in
 code: `mac/build.sh` makes it with the tools Xcode uses. The German texts and phrases are in
 `mac/strings/de.lproj`.
 
+The Focus filter is `mac/focus.swift`, a `SetFocusFilterIntent`. macOS runs it in the app when a Focus with it begins, and with
+nothing set when it ends; as it starts, the app asks for the one that is on. The app tells the gateway (`POST /api/focus`), again to
+a new one, and the same words twice leave a lifted filter lifted. The gateway narrows the views `focus`, `inbox` and `all`
+(`inFocus` in `core/views.js`).
+
 The app's shortcuts are Carbon hot keys, kept in its defaults and changed from the settings: the
 page asks for them (`hotkeys`), and while it records one the app lets go of all of them
 (`recordHotkey`), so the keys reach the page; `setHotkey` saves and registers again. `⌥⌘]` reads the
@@ -201,7 +209,14 @@ the message or thread from Slack's accessibility tree (`mac/slack.swift`) and ha
 link and the label of its list to `POST /api/capture/slack`. The gateway names the conversation and
 has a chat model write the title (`core/slack.js`, `server/title.js`), so a Slack surface can send
 the same request. In Chrome or Safari it reads the front tab's address and title the same way
-and hands them to `POST /api/capture/page`.
+and hands them to `POST /api/capture/page`. In any other app `mac/selection.swift` reads the selected text from the
+accessibility tree, and the address of the web page or the document of the window, and hands them to `POST /api/capture/text`. It
+looks first whether the focus is in a password field, and then reads nothing. Where the focus is on something else, as in Outlook, it goes through the
+front window for a web page or a PDF with a selection, up to 8,000 elements or 1.5 seconds. Apps made of web pages build that tree only when asked: Electron's with
+`AXManualAccessibility`, Teams' with `AXEnhancedUserInterface`, which is set back afterwards. The App Store edition leaves that file out.
+"Add to Trotzdem" in the Services menu (`NSServices` in `mac/Info.plist`, `addToTrotzdem`) sends its text to the same route. Its empty
+`NSRequiredContext` is what makes macOS show it without anyone turning it on. macOS keeps the old entry when a new version takes the place of the app, so the
+first start of a version calls `NSUpdateDynamicServices`.
 
 The page hands links to the app (`open`), which opens them with `NSWorkspace`. Slack's app ignores
 `https://` links, so for a Slack link the page first asks `GET /api/slack/app-link`. The gateway

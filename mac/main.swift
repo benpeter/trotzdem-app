@@ -4,6 +4,7 @@
 import AppKit
 import Carbon.HIToolbox
 import ScriptingBridge
+import UniformTypeIdentifiers
 import UserNotifications
 import WebKit
 
@@ -383,6 +384,8 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScr
     let launchedAt = Date()
     // A tro:// link that came before the page could take it (opening Trotzdem with a link).
     var pendingLink: String?
+    // Whether privacy mode came with a Focus of the Mac (focus.swift), kept for a Focus that ends while Trotzdem is closed.
+    lazy var focusPrivacy = FocusPrivacy(on: privacy, byFocus: UserDefaults.standard.bool(forKey: "privacyByFocus"))
     // Whether someone is at the computer (presence.swift); looks while GitHub is on.
     lazy var presence = Presence.ofThisMac { [weak self] away, done in self?.tellPresence(away, done) }
     #if !STORE
@@ -434,6 +437,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScr
         gateway.onStart = { [weak self] in
             self?.loadPage()
             self?.presence.repeat()
+            if let focus = FocusState.wanted { self?.tellFocus(focus) }
         }
         if let vault = VaultFolder.enter() {
             self.vault = vault
@@ -451,6 +455,36 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScr
             self.gateway.note("intent: \(path)")
             return TaskGateway.http(base, cookie: "\(cookie.name)=\(cookie.value)", path, body)
         }
+        NSApp.servicesProvider = self
+        readServicesAgain()
+        FocusState.changed = { [weak self] in self?.follow($0) }
+        Task { await FocusState.atStart() }
+    }
+
+    // macOS keeps what it read of an app's Services entry when another version takes its place, so the first start of a version has
+    // it read again. Not in a build for tests (mac/build.sh gives it another scheme): its entry would stand next to the real one.
+    func readServicesAgain() {
+        let info = Bundle.main.infoDictionary ?? [:]
+        let schemes = (info["CFBundleURLTypes"] as? [[String: Any]])?.first?["CFBundleURLSchemes"] as? [String]
+        let version = [info["CFBundleShortVersionString"], info["CFBundleVersion"]].compactMap { $0 as? String }.joined(separator: " ")
+        guard schemes == ["tro"], UserDefaults.standard.string(forKey: "servicesRead") != version else { return }
+        NSUpdateDynamicServices()
+        UserDefaults.standard.set(version, forKey: "servicesRead")
+    }
+
+    // A Focus of the Mac began or ended.
+    func follow(_ focus: FocusState.Wanted) {
+        tellFocus(focus)
+        focusPrivacy.focus(wants: focus.privacy)
+        let now = focusPrivacy
+        if now.on != privacy { togglePrivacy() }
+        focusPrivacy = now
+        UserDefaults.standard.set(now.byFocus, forKey: "privacyByFocus")
+    }
+
+    // Before the gateway is there it hears it as it starts.
+    func tellFocus(_ focus: FocusState.Wanted) {
+        if gateway.base != nil { post("api/focus", focus.body) { _, _, _ in } }
     }
 
     // ⌘-Tab (or the Dock) to Trotzdem opens the full view; right after launch it stays a floater.
@@ -980,11 +1014,13 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScr
 
     func togglePrivacy() {
         privacy.toggle()
+        focusPrivacy.person(privacy)
+        UserDefaults.standard.set(false, forKey: "privacyByFocus")
         UserDefaults.standard.set(privacy, forKey: "privacy")
         setStatus(statusText)
         if privacy {
             MeetingNotice.takeBack()
-            if mode == "full" { collapse(returnFocus: true) } else { panel.orderOut(nil) }
+            if mode == "full" { collapse(returnFocus: panel.isKeyWindow) } else { panel.orderOut(nil) }
         } else {
             panel.orderFrontRegardless()
         }
@@ -1090,11 +1126,26 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScr
         switch id {
         case "com.apple.mail": if let front { captureMail(front) }
         #if STORE
-        default: notify("Nothing to add", "Select a message in Mail or open a page in Chrome or Safari, then press the shortcut.")
+        default: notify("Nothing to add", "Select a message in Mail or open a page in Chrome or Safari, then press the shortcut. In other apps, select text and choose Services › Add to Trotzdem.")
         #else
         case Controller.slackID: if let front { captureSlack(front) }
-        default: notify("Nothing to add", "Select a message in Mail, point at one in Slack or open a page in Chrome or Safari, then press the shortcut.")
+        default: if let front { captureSelection(front) } else { notify("Nothing to add", "Select text in any app, then press the shortcut.") }
         #endif
+        }
+    }
+
+    // Services › Add to Trotzdem in any app, with the text selected there (Info.plist). It may have started Trotzdem.
+    @objc func addToTrotzdem(_ board: NSPasteboard, userData: String, error: AutoreleasingUnsafeMutablePointer<NSString>) {
+        guard let text = board.string(forType: .string) else { return }
+        gateway.note("add from Services")
+        Task { @MainActor in
+            do {
+                let answer = try await TaskGateway.ask("api/capture/text", ["text": text])
+                notify("Added to the Trotzdem inbox", (answer["touched"] as? [String: Any])?["text"] as? String ?? "")
+            } catch {
+                let why = (error as? Problem).map { String(localized: $0.localizedStringResource) } ?? error.localizedDescription
+                notify("Trotzdem could not add the text", why)
+            }
         }
     }
 
@@ -1158,6 +1209,33 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScr
     }
 
     #if !STORE
+    // The text selected in any other app (selection.swift).
+    func captureSelection(_ app: NSRunningApplication) {
+        let name = app.localizedName ?? "the app"
+        guard AXIsProcessTrusted() else {
+            AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
+            notify("Trotzdem can't read \(name) yet", "Allow Trotzdem in System Settings › Privacy & Security › Accessibility, then press the shortcut again. Services › Add to Trotzdem works without it.")
+            return
+        }
+        guard !reading else { return }
+        reading = true
+        DispatchQueue.global(qos: .userInitiated).async {
+            let found = Selection.read(pid: app.processIdentifier)
+            DispatchQueue.main.async {
+                self.reading = false
+                switch found {
+                case .secret: self.notify("Nothing to add", "Trotzdem doesn't read password fields.")
+                case .nothing: self.notify("No selected text", "Select text in \(name), then press the shortcut. If it is selected, \(name) doesn't show it to Trotzdem: choose Services › Add to Trotzdem.")
+                case .text(let text, let title, let url):
+                    self.post("api/capture/text", ["text": text, "title": title, "url": url ?? ""]) { ok, message, answer in
+                        let added = (answer?["touched"] as? [String: Any])?["text"] as? String ?? ""
+                        self.notify(ok ? "Added to the Trotzdem inbox" : "Trotzdem could not add the text", ok ? added : message)
+                    }
+                }
+            }
+        }
+    }
+
     // Listens for huddles while the settings say so (huddle.swift), and tells the settings page what macOS allows. Only
     // turning it on asks for the permission.
     func huddles(on: Bool?, ask: Bool) {
@@ -1341,6 +1419,13 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScr
         }
     }
 
+    // A link in a note to a file: a document opens, anything that could run only shows in Finder.
+    func openFile(_ url: URL) {
+        let type = try? url.resourceValues(forKeys: [.contentTypeKey]).contentType
+        let isDocument = type.map { $0.conforms(to: .content) && !$0.conforms(to: .script) && !$0.conforms(to: .executable) } ?? false
+        if isDocument { NSWorkspace.shared.open(url) } else { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+    }
+
     // MARK: Web view
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
@@ -1349,7 +1434,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScr
         case "collapse": collapse(returnFocus: true)
         case "open":
             if let s = body["url"] as? String, let url = URL(string: s) {
-                NSWorkspace.shared.open(url)
+                if url.isFileURL { openFile(url) } else { NSWorkspace.shared.open(url) }
                 #if !STORE
                 learnSlackWorkspace(after: url)
                 #endif

@@ -18,10 +18,17 @@ const RESERVED = new Set([...TIERS.map((x) => `#${x}`), TOP3_TAG, ACTIVE_TAG, WF
 export const isFreeTag = (tag) => !RESERVED.has(tag) && !tag.startsWith('#a/') && !tag.startsWith('#p/');
 export const areaOf = (t) => t.tags.find((x) => x.startsWith('#a/'))?.slice(3) ?? t.folderArea ?? null;
 
+// What a macOS Focus shows: the tasks of its areas, or of all but them. One without an area shows in each, so none is lost.
+export function inFocus(t, focus) {
+  const area = areaOf(t);
+  return !focus || !area || focus.areas.includes(area) !== focus.except;
+}
+
 // A filter narrows a view to one area (tag or folder), project (#p/…) or tag, nested ones
 // included, and to the tasks with every search word in their text or path.
 const under = (tag, prefix) => tag === prefix || tag.startsWith(`${prefix}/`);
-export function matchesFilter(t, { area, project, tag, q } = {}) {
+export function matchesFilter(t, { area, project, tag, q, focus } = {}) {
+  if (!inFocus(t, focus)) return false;
   if (area && areaOf(t) !== area) return false;
   if (project && !t.tags.some((x) => under(x, `#p/${project}`))) return false;
   if (tag && !t.tags.some((x) => under(x, tag))) return false;
@@ -153,7 +160,9 @@ export function focusView(all, today, { pins = [], filter = {}, github = null, s
     return hit;
   };
   const byDate = (a, b) => byDue(a, b) || byPriority(a, b);
-  const met = meetings.flatMap((m) => m.groups.map((g) => ({ id: `${m.id}:${g.tag}`, title: g.name, meeting: m.id, tasks: g.tasks.filter((t) => tasks.includes(t)) })));
+  // For the people one meets it is all there is, whatever the Focus.
+  const here = filter.focus ? all.filter((t) => matchesFilter(t, { ...filter, focus: null })) : tasks;
+  const met = meetings.flatMap((m) => m.groups.map((g) => ({ id: `${m.id}:${g.tag}`, title: g.name, meeting: m.id, tasks: g.tasks.filter((t) => here.includes(t)) })));
   pool = pool.filter((t) => !met.some((s) => s.tasks.includes(t)));
   const pinnedTasks = take((t) => pinned.includes(t), (a, b) => pinned.indexOf(a) - pinned.indexOf(b));
   const top3 = take((t) => t.tags.includes(TOP3_TAG), byDate);
