@@ -15,6 +15,9 @@ const request = (url, { method = 'GET', headers = {}, body = null } = {}) => new
   say({ id, request: { url: String(url), method, headers, body: body === null || typeof body === 'string' ? body : JSON.stringify(body) } });
 });
 
+// Before anything of the plugin runs.
+await say({ up: true });
+
 const lines = createInterface({ input: process.stdin });
 let started = false;
 lines.on('line', async (line) => {

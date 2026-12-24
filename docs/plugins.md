@@ -39,7 +39,7 @@ What this doesn't cover, so only add a plugin you trust:
 | `hosts` | the servers it asks, by name |
 | `signIn` | `{ "type": "none" }`, `oauth` or `token`, see below |
 | `sets` | what it sets on a task, of `area`, `project`, `tags`, `person`, `priority`, `due`, `start`, `waiting`. Anything else it sets is dropped |
-| `touches` | `top3`, `pins` or both, if it wants to put tasks there. Each has a switch in the settings, off at first |
+| `touches` | `top3`, `pins` or both, if it wants to put tasks there. Each has a switch in the settings, off at first. An option of a `choice` can say `"needs": "top3"` or `"pins"`; picked while that switch is off, its row says so |
 | `settings` | groups of settings: `[{ "title", "fields": [ … ] }]` |
 
 A field that isn't in this list is an error, not ignored.

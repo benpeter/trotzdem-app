@@ -48,14 +48,14 @@ test('no files, network, programs, other processes or environment', mac, async (
 test('one that hangs, eats memory, floods or falls over is ended', mac, async () => {
   await assert.rejects(go('export const news = () => { for (;;); }', { time: 700 }), /too long/);
   await assert.rejects(go('export const news = () => new Promise(() => setInterval(() => {}, 1000))', { time: 700 }), /too long/);
-  await assert.rejects(go('export const news = async () => { const a = []; for (;;) { a.push(Buffer.alloc(2e7, 1)); await new Promise((r) => setTimeout(r, 20)); } }'), /memory|without an answer/);
+  await assert.rejects(go('export const news = async () => { const a = []; for (;;) { a.push(Buffer.alloc(2e7, 1)); await new Promise((r) => setTimeout(r, 20)); } }'), /too much memory/);
   await assert.rejects(go('export const news = async () => { for (;;) await new Promise((r) => process.stdout.write("x".repeat(1e6), r)); }'), /too much/);
-  await assert.rejects(go('export const news = () => process.exit(3)'), /without an answer/);
-  await assert.rejects(go('export const news = () => { process.stdout.write("nonsense\\n"); return 1; }'), /understands/);
+  await assert.rejects(go('export const news = () => process.exit(3)'), /couldn’t understand/);
+  await assert.rejects(go('export const news = () => { process.stdout.write("nonsense\\n"); return 1; }'), /couldn’t understand/);
 });
 
 test('without the sandbox of macOS nothing runs', async () => {
-  await assert.rejects(go('export const news = () => 1', { sandbox: '/usr/bin/there-is-none' }), /did not start/);
+  await assert.rejects(go('export const news = () => 1', { sandbox: '/usr/bin/there-is-none' }), /won’t run it unprotected/);
 });
 
 test('requests go only to the servers it named, over https, and the sign-in only to its own', async (t) => {

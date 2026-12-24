@@ -1116,9 +1116,7 @@ function openPrompt(kind, { label, value = '', placeholder = '', item = null, it
 
 function closePrompt() {
   whereClock.stop();
-  const back = state.prompt?.back;
   state.prompt = null;
-  back?.();
   deleting.closed();
   el.prompt.hidden = true;
   el.input.blur();
@@ -1166,7 +1164,7 @@ async function loadFacets() {
   } catch {
     // keep the last ones
   }
-  if (state.prompt || state.chord) render();
+  if (state.prompt || state.chord || state.settings) render();
 }
 
 const areaKeys = () => letterKeys(state.facets.areas.map(([a]) => a));
@@ -1185,7 +1183,7 @@ const NEW_KEY = { project: 'new project', tags: 'save with new tags' };
 // Fields that understand @person, +project and #tag in the text, and in a new task the day at its end (core/quick.js).
 const QUICK = ['capture', 'title'];
 // These offer them too.
-const NAMING = [...QUICK, 'line', 'setting'];
+const NAMING = [...QUICK, 'line'];
 
 // What the field offers now, and which part of its text that replaces: { from, to, list: [{ name, at, label? }] }.
 function offers(p) {
@@ -1353,32 +1351,6 @@ async function submitPrompt(p, value, withMeta, withNew = false) {
   if (p.kind === 'find') {
     if (withMeta) await capture(value, false);
     else toList();
-    return;
-  }
-  if (p.kind === 'setting') {
-    p.back();
-    state.prompt.back = null;
-    try {
-      await p.done(value);
-      closePrompt();
-    } catch (e) {
-      // The line stays, to be put right.
-      state.settings = null;
-      state.prompt.back = p.back;
-      handleError(e);
-      render();
-    }
-    return;
-  }
-  if (p.kind === 'folders') {
-    const areas = parseFolders(value);
-    if (!areas) {
-      toast('Write it as folder = area, with a comma between two');
-      return;
-    }
-    closePrompt();
-    await saveSettings({ areas });
-    await load();
     return;
   }
   if (p.kind === 'capture') {
@@ -1975,17 +1947,107 @@ const settingsUi = {
   toast,
   ask(id) { state.settings.ask = id; },
   on(id) { if (state.settings) Object.assign(state.settings, { on: id, sel: 0 }); },
-  // A line to type, in the prompt; then back to where one was.
-  type({ label, value = '', placeholder = '', done }) {
-    const was = state.settings;
-    const typed = el.find.value;
-    state.settings = null;
-    loadFacets();
-    openPrompt('setting', { label, value, placeholder });
-    Object.assign(state.prompt, { done, back() { state.settings = was; el.find.value = typed; loadSettings(); } });
+  // A line to type, right under the row one is on: what it is called, what it starts with, and done(value), which may throw what is
+  // wrong with it. offers(value, cursor): what it can complete. waits: what it says while done is on its way.
+  type(line) {
+    state.settings.typing = { value: '', placeholder: '', offers: () => ({ list: [] }), ...line, on: state.settings.on, pick: -1, closed: false, busy: false, error: null };
   },
 };
 const does = (fn, step = 1) => Promise.resolve().then(() => fn(settingsUi, step)).catch(handleError).then(render);
+
+// The line that is typed in the settings. It is one element that stays while everything around it is drawn once, so nothing takes
+// the cursor away from it.
+const line = document.createElement('div');
+line.className = 'line';
+line.innerHTML = '<input type="text" role="combobox" aria-autocomplete="list" aria-controls="line-offers" autocomplete="off" spellcheck="false"><p class="note" role="status"></p><div class="line-offers" id="line-offers" role="listbox" aria-label="Suggestions"></div>';
+const [lineInput, lineSays, lineOffers] = line.children;
+const lineOffer = (t) => (t.closed || t.busy ? { list: [] } : t.offers(lineInput.value, lineInput.selectionStart));
+function drawLine() {
+  const t = state.settings.typing;
+  if (!t.drawn) {
+    Object.assign(lineInput, { value: t.value, placeholder: t.placeholder });
+    lineInput.setAttribute('aria-label', t.label);
+  }
+  const { list } = lineOffer(t);
+  t.pick = Math.min(t.pick, list.length - 1);
+  lineInput.readOnly = t.busy;
+  lineInput.setAttribute('aria-expanded', list.length > 0);
+  lineInput.setAttribute('aria-invalid', Boolean(t.error));
+  if (t.pick >= 0) lineInput.setAttribute('aria-activedescendant', `line-offer-${t.pick}`);
+  else lineInput.removeAttribute('aria-activedescendant');
+  lineSays.hidden = !t.error && !(t.busy && t.waits);
+  lineSays.classList.toggle('warn', Boolean(t.error));
+  lineSays.textContent = t.error ?? (t.busy ? t.waits ?? '' : '');
+  lineOffers.hidden = !list.length;
+  lineOffers.innerHTML = list.map((x, i) => `<div role="option" id="line-offer-${i}" data-n="${i}" aria-selected="${i === t.pick}"${i === t.pick ? ' class="sel"' : ''}><span class="name">${lit(x.name, x.at)}</span>${x.label ? `<span class="is">${esc(x.label)}</span>` : ''}${i === Math.max(t.pick, 0) ? '<kbd>tab</kbd>' : ''}</div>`).join('');
+  el.settingsKeys.innerHTML = [k('⏎', 'done'), ...(list.length ? [k('tab', 'use first suggestion')] : []), k('esc', list.length ? 'close suggestions' : 'cancel')].map((x) => `<span>${x}</span>`).join('');
+  if (!state.commands && document.activeElement !== lineInput) lineInput.focus({ preventScroll: true });
+  if (!t.drawn) {
+    lineInput.setSelectionRange(t.value.length, t.value.length);
+    t.drawn = true;
+  }
+  line.scrollIntoView({ block: 'nearest' });
+}
+function takeOffer(x) {
+  const { from, to } = lineOffer(state.settings.typing);
+  const head = `${lineInput.value.slice(0, from)}${x.name} `;
+  lineInput.value = head + lineInput.value.slice(to).trimStart();
+  lineInput.setSelectionRange(head.length, head.length);
+  state.settings.typing.pick = -1;
+  drawLine();
+}
+async function lineDone() {
+  const s = state.settings;
+  const t = s.typing;
+  if (t.busy) return;
+  Object.assign(t, { busy: true, error: null });
+  drawLine();
+  try {
+    await t.done(lineInput.value);
+    if (s.typing === t) s.typing = null;
+  } catch (e) {
+    // The line stays, to be put right.
+    Object.assign(t, { busy: false, error: e.message });
+  }
+  render();
+}
+function onLineKey(e) {
+  const s = state.settings;
+  const t = s.typing;
+  if (e.isComposing || (e.key === 'z' && (e.metaKey || e.ctrlKey))) return;
+  const { list } = lineOffer(t);
+  const move = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+  const does = {
+    Escape() {
+      if (list.length) t.closed = true;
+      else s.typing = null;
+      render();
+    },
+    Tab() { if (list.length && !e.shiftKey) takeOffer(list[Math.max(t.pick, 0)]); },
+    Enter() {
+      if (e.repeat) return;
+      if (t.pick >= 0) takeOffer(list[t.pick]);
+      else lineDone();
+    },
+    ...(move && { [e.key]() {
+      if (list.length) t.pick = move > 0 ? (t.pick + 1) % list.length : (Math.max(t.pick, 0) + list.length - 1) % list.length;
+      drawLine();
+    } }),
+  }[e.key];
+  if (!does) return;
+  e.preventDefault();
+  does();
+}
+lineInput.addEventListener('input', () => {
+  Object.assign(state.settings.typing, { pick: -1, closed: false, error: null });
+  drawLine();
+});
+for (const type of ['click', 'keyup']) lineInput.addEventListener(type, (e) => (type === 'click' || ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) && state.settings?.typing && drawLine());
+lineOffers.addEventListener('mousedown', (e) => e.preventDefault());
+lineOffers.addEventListener('click', (e) => {
+  const option = e.target.closest('[data-n]');
+  if (option) takeOffer(lineOffer(state.settings.typing).list[Number(option.dataset.n)]);
+});
 
 function settingsKey(key) {
   const s = state.settings;
@@ -2028,6 +2090,10 @@ function settingsKey(key) {
 }
 // While the settings are open every key is theirs. In the field they type, but for those that lead out of it.
 function onSettingsKey(e) {
+  if (state.settings.typing) {
+    onLineKey(e);
+    return;
+  }
   const inField = e.target === el.find;
   const page = e.metaKey && !e.shiftKey && !e.altKey && !e.ctrlKey ? PAGES[e.key - 1] && e.key : null;
   if (page || e.key === 'Tab') {
@@ -2113,9 +2179,15 @@ function changeSetting(row, step) {
     return;
   }
   if (row.kind === 'areas') {
-    const value = foldersText(state.settings.gateway.settings.areas);
-    state.settings = null;
-    openPrompt('folders', { label: 'Areas', value, placeholder: 'Areas/Home = home, Areas/Work = work' });
+    settingsUi.type({
+      label: row.label, value: foldersText(state.settings.gateway.settings.areas), placeholder: 'Areas/Home = home, Areas/Work = work',
+      done: async (value) => {
+        const areas = parseFolders(value);
+        if (!areas) throw new Error('Write it as folder = area, with a comma between two');
+        showSettings(await request('/api/settings', { areas }));
+        load();
+      },
+    });
     return;
   }
   if (row.kind === 'toggle') {
@@ -2237,7 +2309,7 @@ function githubAdded(text, ok) {
 // Download only, from here
 // The Mac app is back with the token for a plugin, or with what is wrong.
 function pluginToken(text, ok) {
-  toast(ok ? 'The token is kept in the keychain' : text);
+  toast(ok ? 'Your access key is saved in this Mac’s keychain.' : text);
   if (state.settings) loadSettings();
 }
 // to here.
@@ -2333,6 +2405,11 @@ function choiceHtml({ key, list, after, asked, model }, g) {
 function renderSettings() {
   el.settings.hidden = !state.settings;
   if (!state.settings) return;
+  // While a line is typed the rest stays as it is.
+  if (state.settings.typing?.drawn) {
+    drawLine();
+    return;
+  }
   const g = state.settings.gateway;
   const typed = el.find.value.trim();
   const value = (row) => {
@@ -2418,19 +2495,25 @@ function renderSettings() {
   };
   const selected = currentSetting();
   const at = selected ? state.settings.sel : -1;
+  if (state.settings.typing?.on !== selected?.id) state.settings.typing = null;
   const all = shownSettings();
   el.pages.innerHTML = PAGES.map((p, i) => `<div role="tab" aria-selected="${!typed && p.id === state.settings.page}" aria-controls="setting-rows" aria-keyshortcuts="Meta+${i + 1}" data-page="${p.id}" tabindex="-1">${p.name}<kbd aria-hidden="true">⌘${i + 1}</kbd></div>`).join('');
   el.options.setAttribute('aria-label', typed ? 'Found' : pageName(state.settings.page));
   el.options.innerHTML = (typed ? '' : `<h2>${pageName(state.settings.page)}</h2>`) + all.map(draw).join('')
     + (all.length ? '' : `<p class="note">${typed ? 'No setting fits that' : 'This page has settings in the Mac app only'}</p>`);
   el.settingsKeys.innerHTML = [
-    ...(selected?.needs ? [k('⏎', 'shows what to turn on')] : selected ? [hasQuestion(selected) ? k('⏎', 'yes') : isSwitch(selected) ? k('space', 'switches') : selected.act || selected.kind === 'vault' || selected.kind === 'areas' ? k('⏎', 'does it') : selected.kind === 'hotkey' ? k('⏎', 'records') : k('← →', isChoice(selected) ? 'look' : 'change'),
+    ...(selected?.needs ? [k('⏎', 'shows what to turn on')] : selected ? [hasQuestion(selected) ? k('⏎', 'confirm') : isSwitch(selected) ? k('space', 'switches') : selected.act || selected.kind === 'vault' || selected.kind === 'areas' ? k('⏎', 'does it') : selected.kind === 'hotkey' ? k('⏎', 'records') : k('← →', isChoice(selected) ? 'look' : 'change'),
       ...(isChoice(selected) && state.settings.choice ? [k('⏎', state.settings.choice.asked ? 'yes' : 'chooses')] : []),
       ...(selected.account?.source === 'token' ? [k('⌫ ⌫', 'removes')] : [])] : typed && all.length ? [k('⏎', 'shows the first')] : []),
-    k('↑ ↓', 'move'), k('tab', 'next page'), k('esc', selected && hasQuestion(selected) ? 'no' : state.settings.choice ? 'keeps the old one' : typed ? 'clears' : 'closes'),
+    k('↑ ↓', 'move'), k('tab', 'next page'), k('esc', selected && hasQuestion(selected) ? 'cancel' : state.settings.choice ? 'keeps the old one' : typed ? 'clears' : 'closes'),
   ].map((x) => `<span>${x}</span>`).join('');
   // The row one is on has the focus, so VoiceOver reads it and its state; else the field has it.
   const sel = el.options.querySelector('.sel');
+  if (state.settings.typing) {
+    sel.after(line);
+    drawLine();
+    return;
+  }
   if (!state.commands && !state.prompt) {
     if (sel) sel.focus({ preventScroll: true });
     else if (document.activeElement !== el.find) el.find.focus({ preventScroll: true });
@@ -2893,6 +2976,9 @@ document.addEventListener('click', (e) => {
 }, true);
 
 el.settings.addEventListener('click', (e) => {
+  if (line.contains(e.target)) return undefined;
+  // A click beside the line leaves it as esc does.
+  state.settings.typing = null;
   const option = e.target.closest('[data-row]');
   const choice = e.target.closest('[data-choice]');
   if (choice) return settingsKey(choice.dataset.choice);

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { parseSet, setText, pluginRows } from '../../web/plugins.js';
+import { offersFor, parseSet, setText, pluginRows } from '../../web/plugins.js';
 import { readManifest } from '../../server/plugins/manifest.js';
 
 const manifest = readManifest(await readFile(new URL('../../examples/plugin/trotzdem.json', import.meta.url), 'utf8'));
@@ -21,17 +21,17 @@ test('what a row of a table sets, as it is typed and read back', () => {
   assert.deepEqual(parseSet('#home', all, ['home']).value, { area: 'home' });
   assert.deepEqual(parseSet('', all).value, {});
   for (const x of ['bakery', '!9', '+a +b', '#', '#a/', '#a/b/c d']) assert.ok(parseSet(x, all).error, x);
-  assert.equal(parseSet('@mira', ['project', 'tags']).error, '“@mira” doesn’t fit here. Write +project or #tag');
+  assert.equal(parseSet('@mira', ['project', 'tags']).error, '“@mira” doesn’t work here. Use +project or #tag.');
 });
 
 test('its settings are rows like the others, with what only the service knows', () => {
   const list = rows([plugin()]);
   assert.equal(row(list, 'Questions, too').check, true);
   assert.deepEqual([row(list, 'Web team').check, row(list, 'Web team').section], [false, 'Acme Desk: Only from these teams']);
-  assert.deepEqual([row(list, 'Bakery & Sons').shows, row(list, 'High').shows, row(list, 'Low').shows], ['nothing', '!2', 'nothing']);
+  assert.deepEqual([row(list, 'Bakery & Sons').shows, row(list, 'High').shows, row(list, 'Low').shows], ['nothing set', '!2', 'nothing set']);
   assert.equal(new Set(list.map((r) => r.id)).size, list.length);
   // Before the first check, and once a customer that is set has gone.
-  assert.equal(row(rows([plugin({ options: {} })]), 'Customers').shows, 'known after the first check');
+  assert.equal(row(rows([plugin({ options: {} })]), 'Customers').shows, 'appears after first check');
   assert.equal(row(rows([plugin({ settings: { ...settings, customers: { old: { project: 'x' } } } })]), 'old').shows, '+x');
   assert.equal(rows([plugin({ enabled: false })]).some((r) => r.label === 'Questions, too'), false);
 });
@@ -48,8 +48,32 @@ test('nothing is added, updated or removed without a question', async () => {
   const remove = row(list, 'Remove Acme Desk');
   await remove.does(ui);
   await remove.question.t[1](ui);
-  const update = row(list, 'Install version 1.1.0');
+  const update = row(list, 'Update to version 1.1.0');
   await update.does(ui);
-  assert.deepEqual(update.question.lines, ['New in what it may do:', 'Wants to pin tasks']);
+  assert.deepEqual(update.question.lines, ['New things it can do:', 'Wants to pin tasks']);
   assert.deepEqual(said, [{ step: 'install', commit: pending.commit }, remove.id, { id: 'acme-desk', step: 'remove', tasks: 'take' }, update.id]);
+});
+
+test('while a row is typed, what is in use is offered, and only what fits the table', () => {
+  const facets = { areas: ['home', 'work'], projects: ['bakery', 'boiler'], tags: ['#shop'], people: ['mira', 'oskar'] };
+  const all = ['project', 'area', 'tags', 'person', 'priority'];
+  const names = (text, columns = all, at = text.length) => offersFor(text, at, columns, facets).list.map((x) => x.name);
+  assert.deepEqual(names('+b'), ['+bakery', '+boiler']);
+  assert.deepEqual(names('+bakery @mi'), ['@mira']);
+  assert.deepEqual(names('#', ['area']), ['#a/home', '#a/work']);
+  assert.deepEqual(names('#', ['tags']), ['#shop']);
+  assert.deepEqual(names('!'), ['!1', '!2', '!3', '!4', '!5']);
+  for (const [text, columns] of [['@m', ['project']], ['+b', ['tags']], ['!', ['tags']], ['bakery', all], ['+bakery', all]]) assert.deepEqual(names(text, columns), [], text);
+  const { from, to } = offersFor('+bo #shop', 3, all, facets);
+  assert.deepEqual([from, to], [0, 3]);
+});
+
+test('a choice that needs a right that is off says so on its row', () => {
+  const pages = [{ title: 'Tasks', fields: [{ key: 'urgent', type: 'choice', label: 'Urgent ones', note: 'A note', options: [{ value: 'no', label: 'nothing' }, { value: 'top', label: 'top 3', needs: 'top3' }, { value: 'pin', label: 'pinned', needs: 'pins' }] }] }];
+  const at = (value, allowed) => row(rows([plugin({ pages, settings: { urgent: value }, allowed: { top3: false, pins: false, ...allowed } })]), 'Urgent ones');
+  assert.equal(at('no').warn, null);
+  assert.ok(at('top').warn.includes(row(rows([plugin()]), 'Allow tasks in your top 3').label));
+  assert.ok(at('pin').warn.includes('Allow pinning tasks'));
+  assert.equal(at('top', { top3: true }).warn, null);
+  assert.ok(at('pin', { top3: true }).warn);
 });

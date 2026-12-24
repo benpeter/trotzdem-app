@@ -108,6 +108,33 @@ test('keys and clicks', { skip, timeout: 120_000 }, async (t) => {
   await inFront();
 });
 
+test('what is typed in the settings leaves the keyboard on its row, with return and with esc', { skip, timeout: 90_000 }, async (t) => {
+  if (!look().events) return t.skip('this Mac lets no program press keys');
+  const [A, B, C, D, ONE, COMMA, EQUALS, X, RETURN, DOWN] = [0, 11, 8, 2, 18, 43, 24, 7, 36, 125];
+  const press = async (...keys) => { for (const k of keys) { tool('key', ...[k].flat()); await sleep(250); } };
+  const areas = () => JSON.parse(readFileSync(join(library, 'Application Support', data, 'settings.json'), 'utf8')).areas;
+  const are = async (want) => {
+    let seen;
+    for (const end = Date.now() + 10_000; Date.now() < end; await sleep(200)) {
+      try { seen = areas(); } catch { continue; }
+      if (JSON.stringify(seen) === JSON.stringify(want)) return;
+    }
+    assert.deepEqual(seen, want, log());
+  };
+  open();
+  await inFront();
+  // General: the folder, then the areas by folder. No click from here on.
+  await press([COMMA, 'cmd'], [ONE, 'cmd']);
+  await sleep(1000);
+  await press(DOWN, DOWN, RETURN, A, EQUALS, B, RETURN);
+  await are({ a: 'b' });
+  await press(RETURN, COMMA, C, EQUALS, B, RETURN);
+  await are({ a: 'b', c: 'b' });
+  await press(RETURN, X, ESC, RETURN, COMMA, D, EQUALS, B, RETURN);
+  await are({ a: 'b', c: 'b', d: 'b' });
+  await press(ESC);
+});
+
 test('it shrinks after the time that is set, or never', { skip: skip || (store && 'the sandbox keeps its settings elsewhere'), timeout: 120_000 }, async () => {
   shrinkAfter(-1);
   open();

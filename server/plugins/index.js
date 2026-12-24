@@ -12,7 +12,7 @@ import { join } from 'node:path';
 import { encodeParens } from '../../core/links.js';
 import { githubText } from '../../core/mentions.js';
 import { createBroker } from './broker.js';
-import { FILE, clean, fieldsOf, newRights, readManifest, refuse, rightsOf, rowOf, valueOf } from './manifest.js';
+import { FILE, broken, clean, fieldsOf, newRights, readManifest, refuse, rightsOf, rowOf, valueOf } from './manifest.js';
 import { runPlugin } from './run.js';
 import { createSignIn } from './signin.js';
 
@@ -24,6 +24,7 @@ const DAY = 24 * 60 * MINUTE;
 const MANIFEST = 128 * 1024;
 const CODE = 1024 * 1024;
 const REPO_RE = /^[A-Za-z0-9-]{1,39}\/[\w.-]{1,100}$/;
+const NEWER = 'A newer version was published while you were deciding. Try again to review the latest one.';
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 // !1 to !5, as the notes keep them.
 const PRIORITY = { 1: '0', 2: '1', 3: '2', 4: '4', 5: '5' };
@@ -53,7 +54,7 @@ export async function createPlugins({ dir, github, keychain = null, sources, tas
   const urlKey = (url) => (URL.canParse(url) ? encodeParens(new URL(url).href) : null);
   const keysOf = (t) => githubText(t).web.map((w) => urlKey(w.url)).filter(Boolean);
   const source = (id) => `plugin:${id}`;
-  const the = (id) => kept.plugins[id] ?? refuse('That plugin isn’t here');
+  const the = (id) => kept.plugins[id] ?? refuse('This plugin isn’t here any more.');
 
   function wake(id) {
     const { manifest } = kept.plugins[id];
@@ -73,7 +74,7 @@ export async function createPlugins({ dir, github, keychain = null, sources, tas
     const p = the(id);
     const { manifest } = p;
     const code = await readFile(join(dir, `${id}.js`), 'utf8').catch(() => '');
-    if (hash(code) !== p.sha256) throw new Error('Its file was changed. Remove it and add it again.');
+    if (hash(code) !== p.sha256) throw new Error('Something outside Trotzdem changed this plugin’s file on your Mac, so it won’t run. Remove it and add it again.');
     const { signIn } = live.get(id);
     const request = createBroker({ hosts: manifest.hosts, auth: (url, o) => signIn.headers(url, o), insecure });
     return run({ code, call: name, request, context: { settings: settingsOf(p), allowed: allowedOf(p), now: new Date(now()).toISOString(), ...more } });
@@ -107,7 +108,7 @@ export async function createPlugins({ dir, github, keychain = null, sources, tas
     l.tried = now();
     if (!(await l.signIn.ready())) { l.error = null; return; }
     const answer = await call(id, 'news');
-    if (!Array.isArray(answer?.items)) throw new Error('It gave no answer Trotzdem understands');
+    if (!Array.isArray(answer?.items)) throw new Error('Trotzdem couldn’t understand the plugin’s response. It will try again automatically.');
     const items = [...new Map(answer.items.slice(0, 500).map((x) => itemOf(p, x)).filter(Boolean).map((x) => [x.id, x])).values()];
     // What was there before it was turned on makes no task by itself.
     if (p.first) {
@@ -136,7 +137,7 @@ export async function createPlugins({ dir, github, keychain = null, sources, tas
     if (!l || !kept.plugins[id]?.enabled) return Promise.resolve();
     l.running ??= round(id).catch((e) => {
       l.fails += 1;
-      l.error = clean(e.message, 200) || 'it failed';
+      l.error = clean(e.message, 400) || 'It failed.';
       log(`${source(id)}: ${l.error}`);
     }).finally(async () => {
       l.running = null;
@@ -148,12 +149,12 @@ export async function createPlugins({ dir, github, keychain = null, sources, tas
 
   // What a repository holds at its newest commit.
   async function fetchRepo(repo) {
-    if (!REPO_RE.test(repo) || repo.split('/').some((x) => /^\.+$/.test(x))) refuse('Write it as owner/repository');
+    if (!REPO_RE.test(repo) || repo.split('/').some((x) => /^\.+$/.test(x))) refuse('Enter a GitHub address in the form owner/name, such as acme/desk-plugin.');
     const commit = (await github(`/repos/${repo}/commits/HEAD`, { accept: 'application/vnd.github.sha', most: 200 }))?.trim();
-    if (!/^[0-9a-f]{40}$/.test(commit ?? '')) refuse(`${repo} isn’t there, or none of your GitHub accounts can read it`);
+    if (!/^[0-9a-f]{40}$/.test(commit ?? '')) refuse(`Trotzdem couldn’t find ${repo} on GitHub, or none of your GitHub accounts in Trotzdem can see it.`);
     const get = (path, most) => github(`/repos/${repo}/contents/${path.split('/').map(encodeURIComponent).join('/')}?ref=${commit}`, { accept: 'application/vnd.github.raw+json', most });
-    const manifest = readManifest(await get(FILE, MANIFEST) ?? refuse(`${repo} has no ${FILE}, so it isn’t a plugin`), { hostOk });
-    const code = await get(manifest.main, CODE) ?? refuse(`${repo} has no ${manifest.main}`);
+    const manifest = readManifest(await get(FILE, MANIFEST) ?? refuse(`${repo} is on GitHub, but it isn’t a Trotzdem plugin.`), { hostOk });
+    const code = await get(manifest.main, CODE) ?? broken(`${manifest.main} is missing`);
     return { repo, commit, manifest, code };
   }
 
@@ -169,7 +170,7 @@ export async function createPlugins({ dir, github, keychain = null, sources, tas
     const p = the(id);
     p.looked = now();
     const found = await fetchRepo(p.repo);
-    if (found.manifest.id !== id) refuse('It is another plugin now. Remove this one and add it again.');
+    if (found.manifest.id !== id) refuse('A different plugin is now at that GitHub address. Remove this one and add it again.');
     p.latest = found.commit === p.commit ? null : { commit: found.commit, version: found.manifest.version, changes: newRights(p.manifest, found.manifest) };
     live.get(id).found = p.latest ? found : null;
     await save();
@@ -179,13 +180,13 @@ export async function createPlugins({ dir, github, keychain = null, sources, tas
     // { repo }: what it is and may do, before anything of it is kept or run.
     async look({ repo }) {
       const found = await fetchRepo(clean(repo, 200).replace(/^https:\/\/github\.com\//, '').replace(/(?:\.git)?\/?$/, ''));
-      if (kept.plugins[found.manifest.id]) refuse(`${kept.plugins[found.manifest.id].manifest.name} is here already`);
+      if (kept.plugins[found.manifest.id]) refuse(`${kept.plugins[found.manifest.id].manifest.name} is already added.`);
       pending = found;
     },
     no() { pending = null; },
     // { commit }: yes to exactly what was shown.
     async install({ commit }) {
-      if (!pending || pending.commit !== commit) refuse('Look at it again first');
+      if (!pending || pending.commit !== commit) refuse(NEWER);
       const found = pending;
       pending = null;
       await put(found, { enabled: true, allowed: {}, settings: {}, options: {}, skipped: [], first: true, since: now(), looked: now(), checked: null });
@@ -196,7 +197,7 @@ export async function createPlugins({ dir, github, keychain = null, sources, tas
       const p = the(id);
       if (live.get(id).found?.commit !== commit) await lookForUpdate(id);
       const { found } = live.get(id);
-      if (found?.commit !== commit) refuse('There is another version by now. Look at it again.');
+      if (found?.commit !== commit) refuse(NEWER);
       const { signIn, touches } = p.manifest;
       // Another way to sign in, or at another server: the old secret is not for that.
       if (JSON.stringify(signIn) !== JSON.stringify(found.manifest.signIn)) await live.get(id).signIn.forget();
@@ -216,7 +217,7 @@ export async function createPlugins({ dir, github, keychain = null, sources, tas
       for (const [k, v] of Object.entries(change)) {
         const f = fields.find((x) => x.key === k) ?? refuse(`There is no setting ${clean(k, 40)}`);
         next[k] = valueOf(f, v);
-        if (next[k] === undefined) refuse(`That doesn’t fit “${f.label}”`);
+        if (next[k] === undefined) refuse(`What you entered isn’t allowed for “${f.label}”.`);
       }
       for (const [k, v] of Object.entries(allowed)) if (!p.manifest.touches.includes(k) || typeof v !== 'boolean') refuse('It doesn’t ask for that');
       if (enabled !== undefined && typeof enabled !== 'boolean') refuse('enabled must be true or false');

@@ -68,7 +68,7 @@ test('what it says it may do is what is asked about, and nothing of it is kept b
   assert.equal(status, 200);
   const { pending } = body.plugins;
   assert.equal(pending.name, 'Acme Desk');
-  assert.match(pending.rights.join('\n'), /Asks 127\.0\.0\.1:\d+, signed in as you\. It can do there what your account can\n.*\nMakes tasks in your inbox.*\nSets on its tasks: project, area, tags, person, priority and due date\nWants to put tasks in your top 3.*\nWants to pin tasks/);
+  assert.match(pending.rights.join('\n'), /Exchanges data with 127\.0\.0\.1:\d+ as you, so it can do anything your account can do there\n.*\nAdds tasks to your inbox.*\nFills in project, area, tags, person, priority and due date on its tasks\nAsks to add tasks to your top 3.*\nAsks to pin tasks/);
   assert.deepEqual(await readdir(s.dir).catch(() => []), []);
   // Yes only to what was shown.
   assert.equal((await s.step('install', { commit: 'b'.repeat(40) })).status, 400);
@@ -82,7 +82,7 @@ test('signed in in the browser; the plugin never sees the token', mac, async (t)
   await s.add();
   assert.equal((await s.info()).signIn.ready, false);
   const { url, page } = await s.signIn();
-  assert.match(page, /You are signed in/);
+  assert.match(page, /You’re signed in/);
   const q = new URL(url).searchParams;
   assert.equal(q.get('code_challenge_method'), 'S256');
   assert.equal(q.get('resource'), `${s.desk.origin}/api`);
@@ -108,7 +108,7 @@ test('someone else’s answer is no sign-in, nor is a server without PKCE or one
   assert.match((await s.mine('signIn')).body.error, /PKCE/);
   s.desk.pkce = ['S256'];
   s.desk.register = 'https://elsewhere.example/register';
-  assert.match((await s.mine('signIn')).body.error, /elsewhere\.example, which isn’t among/);
+  assert.match((await s.mine('signIn')).body.error, /elsewhere\.example, an address it hadn’t listed/);
 });
 
 test('a sign-in that ends is renewed, and one that can’t be asks for a new one', mac, async (t) => {
@@ -124,7 +124,7 @@ test('a sign-in that ends is renewed, and one that can’t be asks for a new one
   s.desk.refresh.clear();
   await s.mine('check');
   const { signIn } = await s.info();
-  assert.deepEqual([signIn.ready, signIn.error], [false, 'The sign-in to Acme Desk is over. Sign in again.']);
+  assert.deepEqual([signIn.ready, signIn.error], [false, 'Your sign-in to Acme Desk has expired. Sign in again.']);
 });
 
 test('what was there before makes no task until one asks for it; what comes later does, with what the tables say', mac, async (t) => {
@@ -194,12 +194,41 @@ test('an update needs a yes, and says which rights are new', mac, async (t) => {
   await s.mine('lookForUpdate');
   const { version, update } = await s.info();
   assert.equal(version, '1.0.0');
-  assert.deepEqual([update.version, update.changes], ['1.1.0', ['Asks files.acme.example', 'You sign in in the browser. It never sees the password or the token', 'Wants to put tasks in your top 3. You allow that with a switch of its own']]);
+  assert.deepEqual([update.version, update.changes], ['1.1.0', ['Exchanges data with files.acme.example', 'You sign in using your browser, and the plugin never sees your password or sign-in key', 'Asks to add tasks to your top 3 (off unless you turn on its switch)']]);
   await s.mine('update', { commit: update.commit });
   const after = await s.info();
   assert.deepEqual([after.version, after.update, after.allowed], ['1.1.0', null, { top3: false, pins: true }]);
   // It signs in for more, so that is a new sign-in.
   assert.equal(after.signIn.ready, false);
+});
+
+test('an update that swaps a switch for a choice and asks for one right more keeps the sign-in, the tables and the rights given', mac, async (t) => {
+  const s = await setup(t, { change: (m) => ({ ...m, touches: ['top3'] }) });
+  await s.add();
+  await s.signIn();
+  await s.mine('set', { allowed: { top3: true }, settings: { top3: true }, row: { key: 'customers', of: 'bakery', value: { project: 'bakery', area: 'work' } } });
+  const m = JSON.parse(s.repo.files['trotzdem.json']);
+  const fields = m.settings[1].fields.filter((f) => f.key !== 'top3');
+  fields.push({ key: 'special', type: 'choice', label: 'Urgent ones', options: [{ value: 'nothing' }, { value: 'top3', needs: 'top3' }, { value: 'pin', needs: 'pins' }] });
+  s.repo.files['trotzdem.json'] = JSON.stringify({ ...m, version: '1.1.0', touches: ['top3', 'pins'], settings: [m.settings[0], { ...m.settings[1], fields }] });
+  s.repo.commit = 'd'.repeat(40);
+  await s.mine('lookForUpdate');
+  assert.equal((await s.info()).update.changes.length, 1);
+  assert.equal((await s.mine('update', { commit: s.repo.commit })).status, 200);
+  await s.restart();
+  const p = await s.info();
+  assert.deepEqual([p.version, p.signIn.ready, p.allowed, p.error], ['1.1.0', true, { top3: true, pins: false }, null]);
+  assert.deepEqual([p.settings.customers, p.settings.special, p.settings.top3], [{ bakery: { project: 'bakery', area: 'work' } }, 'nothing', undefined]);
+  assert.equal((await s.mine('set', { settings: { special: 'pin' } })).status, 200);
+  assert.equal((await s.info()).settings.special, 'pin');
+});
+
+test('a choice can only need a right the plugin asks for', () => {
+  const settings = (needs) => [{ title: 'A', fields: [{ key: 'a', type: 'choice', label: 'A', options: [{ value: 'x', needs }] }] }];
+  const read = (touches, needs) => readManifest(JSON.stringify({ ...JSON.parse(MANIFEST), touches, settings: settings(needs) }));
+  assert.equal(read(['pins'], 'pins').settings[0].fields[0].options[0].needs, 'pins');
+  assert.throws(() => read(['top3'], 'pins'), RangeError);
+  assert.throws(() => read([], 'files'), RangeError);
 });
 
 test('a file changed on this Mac does not run', mac, async (t) => {
@@ -208,7 +237,7 @@ test('a file changed on this Mac does not run', mac, async (t) => {
   await s.signIn();
   await writeFile(join(s.dir, 'acme-desk.js'), 'export const news = () => ({ items: [] })');
   await s.mine('check');
-  assert.match((await s.info()).error, /Its file was changed/);
+  assert.match((await s.info()).error, /changed this plugin’s file/);
 });
 
 for (const what of ['keep', 'take']) {

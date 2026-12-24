@@ -19,7 +19,8 @@ const TYPES = ['switch', 'choice', 'text', 'list', 'table'];
 const FROM = ['areas', 'projects', 'tags', 'people', 'plugin'];
 
 export const refuse = (message) => { throw new RangeError(message); };
-const need = (ok, message) => ok || refuse(`This isn’t a plugin Trotzdem can use: ${message}`);
+export const broken = (detail) => refuse(`This plugin has an error or needs another version of Trotzdem, so it can’t be added. For its maker: ${detail}`);
+const need = (ok, detail) => ok || broken(detail);
 const only = (x, keys, what) => {
   need(x && typeof x === 'object' && !Array.isArray(x), `${what} is missing`);
   for (const k of Object.keys(x)) need(keys.includes(k), `${what} has “${String(k).slice(0, 40)}”, which this version doesn’t know`);
@@ -35,7 +36,7 @@ const some = (x, of, what) => {
   return [...new Set(x ?? [])];
 };
 
-function field(f, seen) {
+function field(f, seen, touches) {
   only(f, ['key', 'type', 'label', 'note', 'default', 'options', 'columns'], 'a setting');
   need(KEY_RE.test(f.key ?? '') && !seen.has(f.key), 'a setting has no key of its own');
   seen.add(f.key);
@@ -45,8 +46,9 @@ function field(f, seen) {
     if (Array.isArray(f.options)) {
       need(f.options.length && f.options.length <= 200, 'a setting has no options');
       out.options = f.options.map((o) => {
-        only(o, ['value', 'label'], 'an option');
-        return { value: words(o.value, 100, 'an option'), label: words(o.label ?? o.value, 100, 'an option') };
+        only(o, ['value', 'label', 'needs'], 'an option');
+        need(o.needs === undefined || (f.type === 'choice' && touches.includes(o.needs)), 'an option needs something the plugin doesn’t ask for');
+        return { value: words(o.value, 100, 'an option'), label: words(o.label ?? o.value, 100, 'an option'), ...(o.needs && { needs: o.needs }) };
       });
     } else {
       only(f.options, ['from', 'name'], 'where options come from');
@@ -116,14 +118,15 @@ export function readManifest(text, { hostOk = () => false } = {}) {
   }
   need(m.settings === undefined || (Array.isArray(m.settings) && m.settings.length <= 10), 'it has too many settings');
   const seen = new Set();
+  const touches = some(m.touches, TOUCHES, 'what it touches');
   const settings = (m.settings ?? []).map((p) => {
     only(p, ['title', 'fields'], 'a group of settings');
     need(Array.isArray(p.fields) && p.fields.length && p.fields.length <= 40, 'a group of settings is empty or too long');
-    return { title: words(p.title, 60, 'the title of settings'), fields: p.fields.map((f) => field(f, seen)) };
+    return { title: words(p.title, 60, 'the title of settings'), fields: p.fields.map((f) => field(f, seen, touches)) };
   });
   return {
     id: m.id, name: words(m.name, 40, 'its name'), version: m.version, about: clean(m.about, 300) || null, main: m.main, hosts: [...new Set(m.hosts)], signIn,
-    sets: some(m.sets, SETS, 'what it sets'), touches: some(m.touches, TOUCHES, 'what it touches'), settings,
+    sets: some(m.sets, SETS, 'what it sets'), touches, settings,
   };
 }
 
@@ -134,11 +137,11 @@ const SAY = { area: 'area', project: 'project', tags: 'tags', person: 'person', 
 // What it may do, one line each, with a key to compare by.
 export function rightsOf(m) {
   return [
-    ...m.hosts.map((h) => ({ key: `host ${h}`, text: `Asks ${h}${m.signIn.type !== 'none' && (m.signIn.host ?? new URL(m.signIn.resource).host) === h ? ', signed in as you. It can do there what your account can' : ''}` })),
-    { key: `sign-in ${m.signIn.type} ${m.signIn.scope ?? ''}`, text: { none: 'Needs no sign-in', token: 'Needs a token, which it never sees', oauth: 'You sign in in the browser. It never sees the password or the token' }[m.signIn.type] },
-    { key: 'tasks', text: 'Makes tasks in your inbox, and takes out those you haven’t changed when nobody waits for them any more' },
-    ...(m.sets.length ? [{ key: `sets ${m.sets.join()}`, text: `Sets on its tasks: ${list(m.sets.map((k) => SAY[k]))}` }] : []),
-    ...m.touches.map((k) => ({ key: `touches ${k}`, text: k === 'top3' ? 'Wants to put tasks in your top 3. You allow that with a switch of its own' : 'Wants to pin tasks. You allow that with a switch of its own' })),
+    ...m.hosts.map((h) => ({ key: `host ${h}`, text: `Exchanges data with ${h}${m.signIn.type !== 'none' && (m.signIn.host ?? new URL(m.signIn.resource).host) === h ? ' as you, so it can do anything your account can do there' : ''}` })),
+    { key: `sign-in ${m.signIn.type} ${m.signIn.scope ?? ''}`, text: { none: 'No sign-in needed', token: 'Uses an access key (“token”) you paste into Trotzdem, and the plugin never sees it', oauth: 'You sign in using your browser, and the plugin never sees your password or sign-in key' }[m.signIn.type] },
+    { key: 'tasks', text: 'Adds tasks to your inbox, and removes ones you haven’t changed once nobody is waiting' },
+    ...(m.sets.length ? [{ key: `sets ${m.sets.join()}`, text: `Fills in ${list(m.sets.map((k) => SAY[k]))} on its tasks` }] : []),
+    ...m.touches.map((k) => ({ key: `touches ${k}`, text: k === 'top3' ? 'Asks to add tasks to your top 3 (off unless you turn on its switch)' : 'Asks to pin tasks (off unless you turn on its switch)' })),
   ];
 }
 export const newRights = (before, after) => {

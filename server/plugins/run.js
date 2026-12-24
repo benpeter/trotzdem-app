@@ -20,6 +20,13 @@ const MEMORY = 300;   // MB, all of it; Node alone takes about 45
 const HEAP = 128;
 const OUTPUT = 4 * 1024 * 1024;
 
+// What there is to say when it doesn't work. Trotzdem asks again by itself (index.js).
+const LONG = 'The check took too long, so Trotzdem stopped it.';
+const MUCH = 'The check used too much memory or too much data, so Trotzdem stopped it.';
+const UNCLEAR = 'Trotzdem couldn’t understand the plugin’s response. It will try again automatically.';
+const unprotected = (detail) => `macOS couldn’t start this plugin in its protected space, and Trotzdem won’t run it unprotected. Technical detail: ${detail}`;
+const failed = (detail) => `The plugin reported a problem, so Trotzdem will try again automatically. Details: ${detail}`;
+
 const memoryOf = (pid) => new Promise((done) => {
   execFile('/bin/ps', ['-o', 'rss=', '-p', String(pid)], (err, out) => done(err ? 0 : Number(out) / 1024));
 });
@@ -35,6 +42,7 @@ export function runPlugin({ code, call, context = {}, request, time = TIME, memo
     let rest = '';
     let size = 0;
     let complaint = '';
+    let up = false;
     const end = (error, value) => {
       if (over) return;
       over = true;
@@ -44,30 +52,35 @@ export function runPlugin({ code, call, context = {}, request, time = TIME, memo
       if (error) reject(new Error(error));
       else resolve(value);
     };
-    const clock = setTimeout(() => end('it took too long'), time);
-    const scale = setInterval(async () => { if (await memoryOf(child.pid) > memory) end('it used too much memory'); }, 500);
+    const clock = setTimeout(() => end(LONG), time);
+    const scale = setInterval(async () => { if (await memoryOf(child.pid) > memory) end(MUCH); }, 500);
     const tell = (x) => { if (!over) child.stdin.write(`${JSON.stringify(x)}\n`); };
-    child.on('error', () => end('macOS did not start it'));
+    child.on('error', () => end(unprotected('sandbox-exec did not start')));
     // What macOS or Node said when it died, for the log and whoever writes a plugin.
     child.stderr.setEncoding('utf8');
     child.stderr.on('data', (text) => { if (complaint.length < 2000) complaint += text; });
-    child.on('close', (status, signal) => end(`it stopped without an answer (${complaint.match(/^.*(?:error|denied|not permitted|not loaded|abort).*$/im)?.[0].trim().slice(0, 150) ?? signal ?? `code ${status}`})`));
+    child.on('close', (status, signal) => {
+      if (/heap out of memory/.test(complaint)) return end(MUCH);
+      // With what it says at the start it can only have been stopped before.
+      return end(up ? UNCLEAR : unprotected(complaint.match(/^.*(?:error|denied|not permitted|not loaded|abort).*$/im)?.[0].trim().slice(0, 150) ?? signal ?? `code ${status}`));
+    });
     child.stdin.on('error', () => {});
     child.stdout.setEncoding('utf8');
     child.stdout.on('data', (text) => {
       size += text.length;
-      if (size > OUTPUT) return end('it said too much');
+      if (size > OUTPUT) return end(MUCH);
       const lines = (rest + text).split('\n');
       rest = lines.pop();
       for (const line of lines) {
         let x;
-        try { x = JSON.parse(line); } catch { return end('it gave no answer Trotzdem understands'); }
-        if (x?.request && Number.isInteger(x.id)) {
+        try { x = JSON.parse(line); } catch { return end(UNCLEAR); }
+        if (x?.up) up = true;
+        else if (x?.request && Number.isInteger(x.id)) {
           Promise.resolve().then(() => request(x.request)).then((answer) => tell({ id: x.id, answer }), (e) => tell({ id: x.id, error: e.message }));
         } else if (x?.missing) return end(null, undefined);
-        else if (typeof x?.error === 'string') return end(x.error.slice(0, 300) || 'it failed');
+        else if (typeof x?.error === 'string') return end(failed(x.error.slice(0, 200) || 'none'));
         else if (x && 'result' in x) return end(null, x.result);
-        else return end('it gave no answer Trotzdem understands');
+        else return end(UNCLEAR);
       }
     });
     tell({ code: Buffer.from(code).toString('base64'), call, context });

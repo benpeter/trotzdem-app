@@ -580,8 +580,8 @@ token first; the settings say when. Tokens are kept in this Mac's keychain, and 
 
 A plugin makes tasks from another service, the way Trotzdem does it with GitHub. This is in the download only.
 
-- Add one in the settings (`⌘,`) under Plugins: `⏎`, then `owner/repository` on GitHub. You see which servers it asks, how it signs in and what it sets on your tasks before you say yes.
-- It has its own settings there, such as which customer means which project and area. In such a table, `⏎` on a row lets you type what the tasks get: `+bakery #a/work !2`.
+- Add one in the settings (`⌘,`) under Plugins: `⏎`, then type its address on GitHub right there, such as `acme/desk-plugin`. You see which servers it asks, how it signs in and what it sets on your tasks before you say yes.
+- It has its own settings there, such as which customer means which project and area. In such a table, `⏎` on a row lets you type what the tasks get: `+bakery #a/work !2`. The names in use are offered.
 - It can put tasks in your top 3 or pin them only if you turn that on.
 - A new version waits for your yes, and says what more it may do.
 - When you remove it, you choose whether the tasks you haven't changed stay.
