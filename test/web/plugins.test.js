@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { offersFor, parseSet, setText, pluginRows } from '../../web/plugins.js';
-import { above, pageName, pageRows, search, tabOf } from '../../web/settings.js';
+import { above, firstOf, pageName, pageRows, search, tabOf } from '../../web/settings.js';
 import { readManifest } from '../../server/plugins/manifest.js';
 
 const manifest = readManifest(await readFile(new URL('../../examples/plugin/trotzdem.json', import.meta.url), 'utf8'));
@@ -184,10 +184,10 @@ test('in the search each row says which plugin it is of, and is found by its nam
 const update = { commit: 'b'.repeat(40), version: '1.1.0', changes: [], says: [] };
 const signIn = { type: 'oauth', ready: false, waiting: false, error: null };
 
-test('the page has one row for each plugin, with what matters most about it, and then the one to add another', () => {
+test('the page starts with the row to add a plugin, then has one for each, with what matters most about it', () => {
   const list = rows([plugin(), plugin({ id: 'other', name: 'Bakery Post' })]).filter((r) => r.page === 'plugins');
-  assert.deepEqual(list.map((r) => r.label), ['Acme Desk', 'Bakery Post', 'Add a plugin']);
-  const state = (x) => { const [r] = rows([plugin(x)]); return [r.shows, Boolean(r.alert)]; };
+  assert.deepEqual(list.map((r) => r.label), ['Add a plugin', 'Acme Desk', 'Bakery Post']);
+  const state = (x) => { const [, r] = rows([plugin(x)]); return [r.shows, Boolean(r.alert)]; };
   const wrong = { error: 'It failed.', lookError: 'GitHub can’t be reached' };
   // Each has what comes after it as well.
   assert.deepEqual(state({ looking: true, running: true, update, signIn }), ['looking…', false]);
@@ -202,10 +202,18 @@ test('the page has one row for each plugin, with what matters most about it, and
   assert.deepEqual(state({ enabled: false, signIn, error: 'It failed.' }), ['off', false]);
 });
 
+test('one starts on the first plugin, or on the row to add one; elsewhere on the first row', () => {
+  const start = (list) => list[firstOf(list)].label;
+  const own = rows([plugin(), plugin({ id: 'other', name: 'Bakery Post' })]);
+  assert.equal(start(own.filter((r) => r.page === 'plugins')), 'Acme Desk');
+  assert.equal(start(rows()), 'Add a plugin');
+  assert.equal(firstOf(own.filter((r) => r.page !== 'plugins')), 0);
+});
+
 test('a plugin’s page is one inside Plugins: there and back, to the row one came from', async () => {
   const s = { native: true, facets: { areas: [] }, collapseDelay: null, vault: null, hotkeys: null, gateway: { settings: { areas: {} }, plugins: { list: [plugin(), plugin({ id: 'other', name: 'Bakery Post' })], pending: null } } };
   const went = [];
-  const other = pageRows(s, 'plugins')[1];
+  const other = pageRows(s, 'plugins')[2];
   await other.does({ go: (...x) => went.push(x) });
   assert.deepEqual(went, [[other.opens]]);
   const own = pageRows(s, other.opens);
@@ -226,7 +234,7 @@ test('after adding, its page is there, on the row to sign in with; signed out, t
     return went;
   };
   const add = rows([], pending).find((r) => r.key === 'add').question.Enter[1];
-  const page = rows([plugin()])[0].opens;
+  const page = row(rows([plugin()]), 'Acme Desk').opens;
   assert.deepEqual(await at(signIn, add), [[page, 'plugin:sign:acme-desk']]);
   assert.deepEqual(await at({ type: 'token', ready: false, page: 'https://desk.acme.example/keys' }, add), [[page, 'plugin:page:acme-desk']]);
   assert.deepEqual(await at({ type: 'none', ready: true }, add), [[page, 'plugin:on:acme-desk']]);

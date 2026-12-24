@@ -52,7 +52,8 @@ async function setup(t, { notes = '', change = (m) => m } = {}) {
     step: async (step, body = {}) => { const r = await post('/api/plugins', { step, ...body }); await plugins.idle(); return r; },
     mine: async (step = 'set', body = {}) => s.step(step, { id: 'acme-desk', ...body }),
     info: async () => (await plugins.info()).list[0],
-    line: async () => (await api.handle({ method: 'GET', path: '/api/view', query: {} })).body.update,
+    view: async () => (await api.handle({ method: 'GET', path: '/api/view', query: {} })).body,
+    line: async () => (await s.view()).update,
     release: (version, more = {}) => {
       repo.files['trotzdem.json'] = JSON.stringify({ ...JSON.parse(repo.files['trotzdem.json']), version, ...more });
       repo.commit = version.replace(/\D/g, '').padEnd(40, 'e');
@@ -459,4 +460,15 @@ test('a plugin can say in a few plain lines what changed in a version', mac, asy
   s.release('1.2.0', { changes: undefined });
   await s.mine('lookForUpdate');
   assert.deepEqual([(await s.info()).update.says, (await s.line()).says], [[], false]);
+});
+
+test('the Mac app says whether someone is there while a plugin is on, also without GitHub', mac, async (t) => {
+  const s = await setup(t);
+  const watched = async () => (await s.view()).presence;
+  assert.equal(await watched(), false);
+  await s.add();
+  assert.equal(await watched(), true);
+  assert.deepEqual((await s.post('/api/presence', { away: true })).body, { ok: true });
+  await s.mine('set', { enabled: false });
+  assert.equal(await watched(), false);
 });
