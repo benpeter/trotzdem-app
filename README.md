@@ -232,16 +232,6 @@ In your note it is a bullet under the task, `- 👣 find the key`, in the same p
 asked about, and neither are several snoozed at once. Pressing the same day again doesn't count as another snooze. How often a task was snoozed is kept on this Mac, not in your notes; with the second snooze a task
 gets a block id (`^tro-…`), so the count stays with it when you edit or move it.
 
-### Back at your desk
-
-After 15 minutes or more away, the floater can say for 15 seconds where you stopped, or the first small step: "You were at: the
-prices of page 2", with the task under it. It is the task you are working on, else the one you paused last. Without such a line
-nothing changes. There is no sound, your keyboard stays where it is, and in privacy mode nothing shows. A meeting with tasks for
-its people goes first.
-
-It is off until you turn it on in Settings › General. Trotzdem then asks macOS how long ago the last input was and whether the
-screen is locked, not what you type.
-
 ### What is done
 
 `⇧X` also shows what you finished today, struck through where it was in the list, in the inbox and in All tasks. What had no place in the list

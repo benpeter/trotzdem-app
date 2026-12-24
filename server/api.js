@@ -73,8 +73,6 @@ const dateAction = (field) => (line, value) => {
 const APP_ID_RE = /^tro-/;
 // So long after a key (ms), ⌘Z is meant for it.
 const JUST_NOW = 15_000;
-// A break this long (ms) is one to come back from.
-const BREAK = 15 * 60_000;
 const pathOf = (id) => id.slice(0, id.lastIndexOf(':'));
 
 export function createApi({
@@ -90,10 +88,7 @@ export function createApi({
   // When the person last did something, and the task a source took out of the notes last.
   let acted = -Infinity;
   let went = null;
-  // The task one stopped working on last, since when nobody is at the desk, and what the Focus of the Mac shows:
-  // { areas, except, lifted }, or null.
-  let stopped = null;
-  let gone = null;
+  // What the Focus of the Mac shows: { areas, except, lifted }, or null.
   let focus = null;
   // Since when a waiting task asks again on its start date (server/main.js).
   const asks = () => settings?.get().waiting?.since ?? null;
@@ -137,7 +132,7 @@ export function createApi({
     const met = meetingsNow();
     // A review and what got done are about all of it.
     if (focus && !focus.lifted && ['focus', 'inbox', 'all'].includes(viewName(name))) filter = { ...filter, focus };
-    const v = { undo: undoStack.length > 0, went, update: updates?.line() ?? null, updates: updates?.info().available ?? false, tour: tour(), presence: Boolean(watching() || settings?.get().desk?.back), focus, huddles: Boolean(meetings && settings.get().meetings.enabled && settings.get().meetings.slack), meetings: met.map(({ groups, size, people, me, ...m }) => ({ ...m, names: groups.map((g) => g.name) })), github: github?.on() ?? false, ...groupView(views[viewName(name)](vault.tasks(), today(), { pins: pins(), filter, github, sources, repos: vault.repos(), asks: asks(), meetings: met, old: memory.picked, ...(filter.done ? { done: doneTasks(today()) } : {}) }), group, today()) };
+    const v = { undo: undoStack.length > 0, went, update: updates?.line() ?? null, updates: updates?.info().available ?? false, tour: tour(), presence: watching(), focus, huddles: Boolean(meetings && settings.get().meetings.enabled && settings.get().meetings.slack), meetings: met.map(({ groups, size, people, me, ...m }) => ({ ...m, names: groups.map((g) => g.name) })), github: github?.on() ?? false, ...groupView(views[viewName(name)](vault.tasks(), today(), { pins: pins(), filter, github, sources, repos: vault.repos(), asks: asks(), meetings: met, old: memory.picked, ...(filter.done ? { done: doneTasks(today()) } : {}) }), group, today()) };
     v.update ??= plugins?.line() ?? null; // download only
     // The app's own inbox note goes by what it is, whatever its file is called.
     const own = v.sections.find((s) => s.id === inbox);
@@ -591,15 +586,7 @@ export function createApi({
   const activeTask = () => vault.tasks().find((t) => t.tags.includes(ACTIVE_TAG)) ?? null;
   const leftNow = (before) => {
     const item = before && itemOf(before.id);
-    if (!item || item.active) return null;
-    stopped = { path: item.path, text: item.text };
-    return item;
-  };
-  // Where one stopped, for someone back at the desk: at the task under way, else at the one before it.
-  const stoppedAt = () => {
-    const t = activeTask();
-    const item = t ? itemOf(t.id) : stopped && vault.tasks().filter((x) => x.path === stopped.path).map((x) => itemOf(x.id)).find((x) => x.text === stopped.text);
-    return item?.where ? { text: item.text, where: item.where, step: item.step } : null;
+    return item && !item.active ? item : null;
   };
 
   // Takes back what an action did: its changes to notes, and what it changed elsewhere (undo).
@@ -794,17 +781,12 @@ export function createApi({
       return { ...(await settingsBody()), ...answer };
     },
     // to here.
-    // From the Mac app: whether someone is at the computer, for how often GitHub is asked, and the seconds since the last
-    // input (idle). back: where one stopped, after a break of BREAK or more.
+    // From the Mac app: whether someone is at the computer, for how often GitHub and plugins are asked.
     'POST /api/presence': async ({ body }) => {
-      const { away, idle = 0 } = body ?? {};
-      need(typeof away === 'boolean', 'away must be true or false');
-      need(typeof idle === 'number' && idle >= 0, 'idle must be a number of seconds');
-      github?.presence(away);
-      plugins?.presence(away); // download only
-      const since = gone;
-      gone = away ? gone ?? now() - idle * 1000 : null;
-      return { ok: true, back: !away && since !== null && now() - since >= BREAK && settings?.get().desk?.back ? stoppedAt() : null };
+      need(typeof body?.away === 'boolean', 'away must be true or false');
+      github?.presence(body.away);
+      plugins?.presence(body.away); // download only
+      return { ok: true };
     },
     // What the Focus of the Mac shows: { areas, except }, no areas for no Focus, or { lift: true } to see all until it changes, false to see less again.
     'GET /api/focus': () => ({ focus, areas: [...new Set([...facets(vault.tasks()).areas.map(([a]) => a), ...Object.values(vault.folders ?? {})])].sort() }),

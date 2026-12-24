@@ -24,7 +24,7 @@ SETTINGS > REMINDERS (both off by default)
 
 SETTINGS > GITHUB (off by default)
 Shows the state of pull requests and issues linked in tasks. It only reads. The user pastes a token of their own account; it is kept in the keychain. Without an account the app asks GitHub nothing and says "Trotzdem needs an account to read GitHub"; links still open in the browser. To try it: make a classic token without scopes on github.com, copy it, press Return on "Connect to GitHub", then on "Add the key you copied", add the task https://github.com/cli/cli/pull/1.
-While GitHub is on, or "Say where I stopped when I'm back at my desk" under Settings > General (off by default), the app asks macOS how many seconds ago the last input was and whether the screen is locked: to ask GitHub less often when nobody is there, and to show in the small window where the person stopped. It never sees keys or clicks and stores nothing about it.
+While GitHub is on, the app asks macOS how many seconds ago the last input was and whether the screen is locked, to ask GitHub less often when nobody is there. It never sees keys or clicks and stores nothing about it.
 
 SHORTCUTS
 "Add a Task", "What Am I On?" and "Finish the Current Task" work once a folder is chosen.

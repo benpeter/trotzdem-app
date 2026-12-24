@@ -21,8 +21,6 @@ const DEFAULTS = {
   // Whether to look for a new version once a day (server/update.js); null until it was asked.
   updates: { check: null },
   tour: { folders: [] },
-  // Back at the desk after a longer break, the floater says where one stopped.
-  desk: { back: false },
   // The tasks for the people in a meeting (server/meetings.js): minutes before it starts, the notification, calendars left out, huddles in Slack too.
   meetings: { enabled: false, before: 10, notify: true, skip: [], slack: false },
 };
@@ -75,8 +73,6 @@ function check(patch) {
   if (look !== undefined && look !== null && typeof look !== 'boolean') throw new RangeError('updates.check must be true or false');
   const since = patch?.waiting?.since;
   if (since !== undefined && since !== null && !/^\d{4}-\d{2}-\d{2}$/.test(since)) throw new RangeError('waiting.since must be a day');
-  const back = patch?.desk?.back;
-  if (back !== undefined && typeof back !== 'boolean') throw new RangeError('desk.back must be true or false');
   const folders = patch?.tour?.folders;
   if (folders !== undefined && !(Array.isArray(folders) && folders.every((x) => typeof x === 'string'))) throw new RangeError('tour.folders must list folders');
   const { meetings = {} } = patch ?? {};
@@ -107,7 +103,6 @@ const merge = (base, patch) => {
     waiting: { ...base.waiting, ...patch?.waiting },
     updates: { ...base.updates, ...patch?.updates },
     tour: { ...base.tour, ...patch?.tour },
-    desk: { ...base.desk, ...patch?.desk },
     meetings: { ...base.meetings, ...patch?.meetings },
   };
 };

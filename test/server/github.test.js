@@ -379,7 +379,7 @@ test('coming back does not get around a limit; a network that is not there yet g
 
 test('the Mac app says whether someone is at the computer; the time away is no reason to ask GitHub', async (t) => {
   const s = await watched(t);
-  assert.equal((await s.post('/api/presence', { away: true })).status, 200);
+  assert.deepEqual((await s.post('/api/presence', { away: true })).body, { ok: true });
   assert.equal((await s.call('GET', '/api/settings')).body.github.presence, 'away');
   assert.equal((await s.post('/api/presence', { away: 'yes' })).status, 400);
   assert.equal((await s.post('/api/settings', { github: { away: 120 } })).status, 200);

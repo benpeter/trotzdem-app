@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp } from 'node:fs/promises';
+import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openSettings } from '../../server/settings.js';
@@ -17,7 +17,6 @@ test('settings start from the defaults, are kept in a file, and refuse what is n
     waiting: { since: null },
     updates: { check: null },
     tour: { folders: [] },
-    desk: { back: false },
     meetings: { enabled: false, before: 10, notify: true, skip: [], slack: false },
   });
   await s.set({ suggest: { model: 'embeddinggemma', bars: { project: 0.25 } } });
@@ -27,6 +26,16 @@ test('settings start from the defaults, are kept in a file, and refuse what is n
   await assert.rejects(s.set({ suggest: { bars: { area: 1.5 } } }), /between 0 and 1/);
   await assert.rejects(s.set({ suggest: { bars: { colour: 0.5 } } }), /colour/);
   assert.equal(s.get().suggest.model, 'embeddinggemma');
+});
+
+test('what a build of before kept beside them does no harm, and goes with the next change', async () => {
+  const file = join(await mkdtemp(join(tmpdir(), 'tro-settings-')), 'settings.json');
+  await writeFile(file, JSON.stringify({ desk: { back: true }, tour: { folders: ['a'] } }));
+  const s = await openSettings(file);
+  assert.deepEqual([s.get().tour, 'desk' in s.get()], [{ folders: ['a'] }, false]);
+  await s.set({ updates: { check: true } });
+  const kept = JSON.parse(await readFile(file, 'utf8'));
+  assert.deepEqual([kept.tour, kept.updates, 'desk' in kept], [{ folders: ['a'] }, { check: true }, false]);
 });
 
 const off = { enabled: false, list: null, items: {} };
