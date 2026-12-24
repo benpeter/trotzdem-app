@@ -632,14 +632,14 @@ export function createGithub({ api = GITHUB, tasks, repos, settings, save, state
     // A token of the user's, kept in the keychain. Errors say what to do and never have the token.
     async add(token) {
       if (!on()) throw new RangeError('GitHub is turned off');
-      if (!keychain) throw new RangeError('keeping a token needs the Mac app');
-      if (typeof token !== 'string' || !TOKEN_RE.test(token.trim())) throw new RangeError('There is no GitHub token on the clipboard. Make one on GitHub, copy it, then try again.');
+      if (!keychain) throw new RangeError('Add the key in the Mac app.');
+      if (typeof token !== 'string' || !TOKEN_RE.test(token.trim())) throw new RangeError('There is no access key for GitHub on the clipboard. Copy it first, then press ⏎ again.');
       const secret = token.trim();
       let login;
       try {
         ({ data: { viewer: { login } } } = await ask(secret, 'query { viewer { login } }'));
       } catch (e) {
-        throw new RangeError(e.state === 'refused' ? 'GitHub does not accept this token.' : e.state === 'limited' ? 'GitHub asks to wait. Try again in a few minutes.' : 'GitHub can’t be reached.');
+        throw new RangeError(e.state === 'refused' ? 'GitHub doesn’t accept this key. Create a new one.' : e.state === 'limited' ? 'GitHub asks to wait. Try again in a few minutes.' : 'GitHub can’t be reached.');
       }
       const kind = secret.startsWith('github_pat_') ? 'fine-grained' : 'classic';
       const names = named();
@@ -662,7 +662,7 @@ export function createGithub({ api = GITHUB, tasks, repos, settings, save, state
         await keychain.set(id, secret);
         for (const other of over.filter((x) => x !== id)) await keychain.remove(other);
       } catch (e) {
-        throw new RangeError(`The token could not be kept: ${e.message}`);
+        throw new RangeError(`The key couldn’t be saved in this Mac’s keychain: ${e.message}`);
       }
       const gone = over.filter((x) => x !== id);
       for (const x of over) known.delete(x);

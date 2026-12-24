@@ -27,7 +27,7 @@ const JUST = 5 * MINUTE;
 const MANIFEST = 128 * 1024;
 const CODE = 1024 * 1024;
 const REPO_RE = /^[A-Za-z0-9-]{1,39}\/[\w.-]{1,100}$/;
-const NEWER = 'A newer version was published while you were deciding. Try again to review the latest one.';
+const NEWER = 'A newer version has come out since you looked. Look again to see what it may do.';
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 // !1 to !5, as the notes keep them.
 const PRIORITY = { 1: '0', 2: '1', 3: '2', 4: '4', 5: '5' };
@@ -111,7 +111,7 @@ export async function createPlugins({ dir, github, keychain = null, sources, tas
     l.tried = now();
     if (!(await l.signIn.ready())) { l.error = null; return; }
     const answer = await call(id, 'news');
-    if (!Array.isArray(answer?.items)) throw new Error('Trotzdem couldn’t understand the plugin’s response. It will try again automatically.');
+    if (!Array.isArray(answer?.items)) throw new Error('Trotzdem couldn’t read what the plugin sent. It tries again by itself.');
     const items = [...new Map(answer.items.slice(0, 500).map((x) => itemOf(p, x)).filter(Boolean).map((x) => [x.id, x])).values()];
     // What was there before it was turned on makes no task by itself.
     if (p.first) {
@@ -152,9 +152,9 @@ export async function createPlugins({ dir, github, keychain = null, sources, tas
 
   // What a repository holds at its newest commit, or null when that is one of `known`.
   async function fetchRepo(repo, known = []) {
-    if (!REPO_RE.test(repo) || repo.split('/').some((x) => /^\.+$/.test(x))) refuse('Enter a GitHub address in the form owner/name, such as acme/desk-plugin.');
+    if (!REPO_RE.test(repo) || repo.split('/').some((x) => /^\.+$/.test(x))) refuse('Type its address on GitHub, such as acme/desk-plugin.');
     const commit = (await github(`/repos/${repo}/commits/HEAD`, { accept: 'application/vnd.github.sha', most: 200 }))?.trim();
-    if (!/^[0-9a-f]{40}$/.test(commit ?? '')) refuse(`Trotzdem couldn’t find ${repo} on GitHub, or none of your GitHub accounts in Trotzdem can see it.`);
+    if (!/^[0-9a-f]{40}$/.test(commit ?? '')) refuse(`Trotzdem can’t find ${repo} on GitHub. If it is private, first add an account that can read it on the GitHub page.`);
     if (known.includes(commit)) return null;
     const get = (path, most) => github(`/repos/${repo}/contents/${path.split('/').map(encodeURIComponent).join('/')}?ref=${commit}`, { accept: 'application/vnd.github.raw+json', most });
     const manifest = readManifest(await get(FILE, MANIFEST) ?? refuse(`${repo} is on GitHub, but it isn’t a Trotzdem plugin.`), { hostOk });
@@ -174,7 +174,7 @@ export async function createPlugins({ dir, github, keychain = null, sources, tas
   async function lookOnce(id, p, l) {
     try {
       const found = await fetchRepo(p.repo, p.latest ? [l.found?.commit] : [p.commit]);
-      if (found && found.manifest.id !== id) refuse('A different plugin is now at that GitHub address. Remove this one and add it again.');
+      if (found && found.manifest.id !== id) refuse('There is another plugin at this address now. The one you have keeps working, but gets no new versions.');
       if (kept.plugins[id] !== p) return;
       if (found && hash(found.code) === p.sha256 && JSON.stringify(found.manifest) === JSON.stringify(p.manifest)) Object.assign(p, { commit: found.commit, latest: null });
       else if (found) {
@@ -309,14 +309,14 @@ export async function createPlugins({ dir, github, keychain = null, sources, tas
         const signed = await l.signIn.ready().catch(() => false);
         const { waiting, error } = l.signIn.state();
         list.push({
-          id, name: p.manifest.name, version: p.manifest.version, about: p.manifest.about, repo: p.repo, commit: p.commit, enabled: p.enabled, rights: rightsOf(p.manifest).map((r) => r.text),
+          id, name: p.manifest.name, version: p.manifest.version, about: p.manifest.about, repo: p.repo, commit: p.commit, enabled: p.enabled, rights: rightsOf(p.manifest),
           signIn: { type: p.manifest.signIn.type, page: p.manifest.signIn.page ?? null, note: p.manifest.signIn.note ?? null, ready: signed, waiting, error },
           touches: p.manifest.touches, allowed: allowedOf(p), pages: p.manifest.settings, settings: settingsOf(p), options: p.options, error: l.error, running: Boolean(l.running), checked: p.checked,
           skipped: p.skipped.length, untouched: await sources.release(source(id), '', { count: true }),
           update: p.latest, looked: new Date(p.looked).toISOString(), looking: Boolean(l.looking), lookError: l.lookError,
         });
       }
-      return { list, pending: pending && { id: pending.manifest.id, repo: pending.repo, commit: pending.commit, name: pending.manifest.name, version: pending.manifest.version, about: pending.manifest.about, rights: rightsOf(pending.manifest).map((r) => r.text) } };
+      return { list, pending: pending && { id: pending.manifest.id, repo: pending.repo, commit: pending.commit, name: pending.manifest.name, version: pending.manifest.version, about: pending.manifest.about, rights: rightsOf(pending.manifest) } };
     },
     on: () => Object.values(kept.plugins).some((p) => p.enabled),
     // The line over the list: { state: 'plugin', id, name, next: its version, commit, says: whether it says what is new }, or null.

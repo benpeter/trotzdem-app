@@ -43,6 +43,7 @@ const MAKE = [
   ['review', 'New task when someone asks you for a review'], ['changes', 'New task when changes are requested on your pull request'], ['assigned', 'New task when an issue is assigned to you'],
   ['mention', 'New task when someone mentions you'], ['team', 'New task when your team is asked for a review'], ['checks', 'New task when checks fail on your pull request'],
 ];
+const EVERYTHING = 'Create one key for everything';
 // So many owners that need a token get a row; the page of each lets one choose another.
 const OWNER_ROWS = 3;
 export const LINKS = {
@@ -53,7 +54,7 @@ export const LINKS = {
 // Switches that others wait for, by the id of their row.
 const SWITCHES = {
   'meetings:meetings': 'Show what I have for the people in a meeting', 'reminders:enabled': 'Move a Reminders list into the inbox',
-  'github:github': 'Show the state of GitHub pull requests and issues', 'github:make:enabled': 'Create new tasks when someone on GitHub needs you',
+  'github:github': 'Connect to GitHub', 'github:make:enabled': 'Create new tasks when someone on GitHub needs you',
 };
 
 // What is said about a row, by its `note`; rows after each other with the same one share it.
@@ -70,25 +71,23 @@ const NOTES = {
     + 'In privacy mode, only the notification says how much there is, without names.',
   huddles: 'Reads who is in it from the huddle’s window in the Slack app, while Slack uses the microphone. It reads no messages and hears nothing.',
   who: 'Which tag is which person, by mail address. Trotzdem asks once and writes it there.',
-  github: 'Asks GitHub about the pull requests and issues your open tasks link to.',
-  readOnly: ({ missing, cli }) => `On GitHub’s page, choose “All repositories” or the ones you need under Repository access. ${missing.length === 1 ? missing[0] : 'The organisation'} may have to approve `
-    + `the token; until then it reads only public ones. An owner the page doesn’t offer allows no such token: take a classic one${cli ? ', or GitHub CLI' : ''}.`,
-  tokens: 'Tokens are kept in this Mac’s keychain. ⏎ on an account opens its page on GitHub, for a new token or an SSO approval; ⌫ removes it. A token that only reads works for one owner, so several '
-    + 'need one each, and GitHub may not show it all checks. A classic one covers them all, but could also write. Trotzdem only reads.',
-  away: 'The second interval applies once the Mac has been idle for 5 minutes, is locked or asleep, and never asks more often than the first. When you’re back, GitHub is asked at once if it is time. '
-    + 'Trotzdem looks only at how long ago the last input was, not at what you type.',
-  make: 'Creates one inbox task per pull request or issue for activity from now on. If a task already has that link, no duplicate is created. Your own actions and bot activity don’t count. '
-    + 'Once it no longer needs your attention, a task you haven’t edited is removed; ⌘Z brings it back.',
-  back: 'When a waiting task comes back, it appears under Today and shows why. Press w to mark it as waiting again until something new happens. Your own comments and commits don’t count, nor does bot activity.',
+  github: 'Shows how the pull requests and issues in your tasks stand, can create new tasks and brings waiting ones back. Trotzdem only reads on GitHub.',
+  readOnly: ({ missing }) => 'On GitHub’s page, pick the repositories under “Repository access”, press “Generate token” and copy the key. '
+    + `${missing.length === 1 ? missing[0] : 'An organisation'} may have to approve the key before it can read private ones.${missing.length ? ` If the page doesn’t offer ${missing.length === 1 ? missing[0] : 'the right owner'}, use “${EVERYTHING}”.` : ''}`,
+  everything: 'It covers everything your account can read, checks included; an organisation may have to allow it first. It could also make changes, but Trotzdem only reads.',
+  away: 'Away means the Mac has been idle for 5 minutes, or is locked or asleep. When you’re back, Trotzdem catches up.',
+  make: 'Only what comes in after you turn this on counts. Requests from yourself or from bots don’t. '
+    + 'Once a task no longer needs you, it is removed, unless you have changed it; ⌘Z brings it back.',
+  back: 'It comes back under Today and says why. Press w to let it wait again until something new happens. Comments and commits from you or from bots don’t count.',
 };
 // What GitHub lets a token look for, in its own words, by kind; and why it doesn't (server/github-requests.js).
 const RIGHTS = { assigned: 'Issues', mention: 'Pull requests and Issues' };
 const LACKS = {
-  right: (login, rights) => `GitHub won’t let the token for ${login} check for this. On GitHub, give it read access to ${rights}.`,
-  other: (login) => `GitHub won’t let ${login} check for this with its current token. Add another token for it above.`,
-  checks: (login) => `GitHub doesn’t show all checks to read-only tokens (no setting changes this), so Trotzdem can miss failures for ${login}. If you need them, use a classic token, which can also write.`,
-  sso: (login) => `An organisation requires single sign-on approval for ${login} before Trotzdem can check for this. Press ⏎ on that account above to open GitHub and approve its token.`,
-  failed: (login) => `GitHub gave an error when checking this for ${login}. Trotzdem will try again automatically, so you don’t need to do anything; the reason is in Trotzdem’s log.`,
+  right: (login, rights) => `The access key of ${login} doesn’t cover this. Press ⏎ on ${login} above, and give the key read access to ${rights} on GitHub.`,
+  other: (login) => `The access key of ${login} doesn’t cover this. Create another one above.`,
+  checks: (login) => `GitHub doesn’t show all checks to the access key of ${login}, so some failures can be missed. “${EVERYTHING}” above covers them.`,
+  sso: (login) => `An organisation wants you to approve the access key of ${login} first. Press ⏎ on ${login} above.`,
+  failed: (login) => `GitHub had a problem when asked about this for ${login}. Trotzdem tries again by itself.`,
 };
 export const lacksOf = (kind, accounts) => accounts.filter((a) => a.lacks?.[kind]).map((a) => {
   const why = a.lacks[kind] !== 'right' ? a.lacks[kind] : a.kind !== 'fine-grained' ? 'other' : kind === 'checks' ? 'checks' : 'right';
@@ -118,9 +117,9 @@ export function settingRows(s, { all = false } = {}) {
   // The download only: the App Store updates its own.
   if (g?.updates?.available) {
     const section = 'Updates';
-    add('general', 'update', 'look', 'Look for a new version once a day', { section, note: 'updates' });
-    if (g.updates.latest) add('general', 'update', 'install', `Install ${g.updates.latest.version}`, { section, act: true, note: 'updates' });
-    else add('general', 'update', 'now', 'Check now for a new version', { section, act: true, note: 'updates' });
+    add('general', 'update', 'look', 'Look for a new version of Trotzdem once a day', { section, note: 'updates' });
+    if (g.updates.latest) add('general', 'update', 'install', `Install Trotzdem ${g.updates.latest.version}`, { section, act: true, note: 'updates' });
+    else add('general', 'update', 'now', 'Look for a new version of Trotzdem now', { section, act: true, note: 'updates' });
   } else if (g?.updates) add('general', 'update', 'version', 'Version', { section: 'Updates', act: true, note: 'updates' });
   if (s.collapseDelay !== null) add('general', 'delay', 'collapseDelay', 'Shrink to the floater', { section: 'Window', note: 'delay' });
   if (g && s.native) add('general', 'desk', 'desk', 'Say where I stopped when I’m back at my desk', { section: 'Window', note: 'desk' });
@@ -163,26 +162,32 @@ export function settingRows(s, { all = false } = {}) {
   if (g?.github) {
     const github = (key, label, more) => add('github', 'github', key, label, more);
     const { cli, accounts, tokens, missing } = g.github;
-    github('github', SWITCHES['github:github'], { note: 'github' });
+    github('github', SWITCHES['github:github'], { note: 'github', find: 'state' });
     behind('github:github', g.settings.github.enabled, true, null, (more) => {
-      if (cli) github('cli', 'Use the accounts from GitHub CLI', more);
-      for (const a of accounts) github('account', a.login, { account: a, of: a.id, act: true, ...more });
+      const section = 'Accounts';
+      const lead = 'An access key lets Trotzdem read GitHub without your password. GitHub calls it a “token”. It is kept in this Mac’s keychain.';
+      if (cli) github('cli', 'Use the accounts from GitHub CLI', { section, lead, ...more });
+      for (const a of accounts) github('account', a.login, { find: 'token SSO', section, lead, account: a, of: a.id, act: true, ...more });
       if (tokens && s.native) {
-        github('add', 'Add an account', { act: true, ...more });
         const owners = missing.slice(0, OWNER_ROWS);
-        for (const owner of owners) github('readOnly', `Make a token for ${owner}`, { act: true, owner, of: owner, note: 'readOnly', ...more });
-        if (!owners.length) github('readOnly', 'Make a token that only reads', { act: true, note: 'readOnly', ...more });
-        github('classic', 'Make a classic token', { act: true, note: 'tokens', ...more });
+        for (const owner of owners) github('readOnly', `Create an access key for ${owner}`, { section, lead, act: true, owner, of: owner, note: 'readOnly', ...more });
+        if (!owners.length) github('readOnly', accounts.length ? 'Create another access key' : 'Create an access key', { section, lead, act: true, note: 'readOnly', ...more });
+        if (owners.length || accounts.some((a) => a.lacks?.checks)) github('classic', EVERYTHING, { find: 'classic', section, lead, act: true, note: 'everything', ...more });
+        github('add', 'Add the key you copied', { section, lead, act: true, ...more });
       }
-      github('every', 'Check GitHub', { ...(s.native && { note: 'away' }), ...more });
-      if (s.native) github('away', 'While you’re away', { note: 'away', ...more });
-      github('check', 'Check now', { act: true, ...more });
-      const made = { section: 'Create new tasks from GitHub', lead: 'Creates new inbox tasks when GitHub needs you. Turn the switch on to choose when; nothing is created while it’s off.', note: 'make' };
+    });
+    // Without an account nothing of this can work.
+    behind('github:github', g.settings.github.enabled, accounts.length, 'Add a GitHub account first', (more) => {
+      const made = { section: 'Create new tasks from GitHub', lead: 'You get one task in your inbox for each pull request or issue.', note: 'make' };
       github('make', SWITCHES['github:make:enabled'], { news: 'enabled', of: 'enabled', ...made, ...more });
       behind('github:make:enabled', !more.needs && g.settings.github.make.enabled, true, null, (also) => {
         for (const [key, label] of MAKE) github('make', label, { news: key, of: key, ...made, ...also, ...more });
       });
       for (const [key, label] of BACK) github('back', label, { news: key, of: key, section: 'Bring back existing waiting tasks', lead: 'Only affects tasks you already marked as waiting (w) that link to GitHub. Never creates new tasks.', note: 'back', ...more });
+      const section = 'How often to check';
+      github('every', 'Check GitHub', { find: 'interval', section, ...(s.native && { note: 'away' }), ...more });
+      if (s.native) github('away', 'While you’re away', { find: 'interval', section, note: 'away', ...more });
+      github('check', 'Check GitHub now', { section, act: true, ...more });
     });
   }
 
@@ -202,8 +207,8 @@ const words = (text) => (text ?? '').replace(/[^\p{L}\p{N}]+/gu, ' ');
 export function search(typed, s) {
   if (!typed.trim()) return [];
   return settingRows(s, { all: true }).flatMap((r) => {
-    const place = words(`${pageName(r.page)} | ${r.section ?? ''}`);
-    const note = words(noteOf(r, s));
+    const place = words(`${pageName(r.page)} | ${r.section ?? ''} | ${r.place ?? ''} | ${r.find ?? ''}`);
+    const note = words(`${r.lead ?? ''} ${noteOf(r, s) ?? ''}`);
     const hit = rate(typed, { name: r.label, words: `${place} ${note}` });
     if (!hit) return [];
     return [{ ...r, ...hit, by: hit.at.length ? 'label' : rate(typed, { name: '', words: place }) ? 'place' : 'note' }];

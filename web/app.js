@@ -388,7 +388,7 @@ const octicon = (icon, small) => (icon ? `<svg class="${icon[1]}${small ? ' smal
 const UNREAD_ICON = ['eye-closed', 'grey'];
 function unreadHtml(r) {
   const repo = r.name.slice(0, r.name.indexOf('#'));
-  const words = r.missed === 'absent' ? `${r.name} isn’t there.` : `No account can read ${repo}. Check the token’s access under GitHub in the settings.`;
+  const words = r.missed === 'absent' ? `${r.name} isn’t there.` : `No account can read ${repo}. Create an access key for it under GitHub in the settings.`;
   return `<a class="gh state unread" href="${esc(r.url)}" title="${esc(words)}" aria-label="${esc(words)}">${octicon(UNREAD_ICON)}</a>`;
 }
 
@@ -577,9 +577,9 @@ function updateHtml() {
   const button = (does, key, text) => `<button data-update="${does}">${key ? `<b>${key}</b> ` : ''}${text}</button>`;
   const yes = on ? '⏎' : '↑ ⏎';
   const no = on ? 'esc' : '';
-  const words = u.ask ? 'Look for a new version once a day? Trotzdem asks GitHub, without an account.'
+  const words = u.ask ? 'Look for a new version of Trotzdem once a day? It asks GitHub, without an account.'
     : u.state === 'getting' ? `Getting ${u.version}: ${u.progress} %` : u.state === 'checking' ? `Checking ${u.version}…` : updateBusy(u) ? `${u.version} is here. Trotzdem restarts…`
-      : `${u.version} is out${u.error ? `. ${u.error}` : ''}`;
+      : `Trotzdem ${u.version} is out${u.error ? `. ${u.error}` : ''}`;
   const buttons = u.ask ? button('yes', yes, 'yes') + button('no', no, 'no')
     : updateBusy(u) ? '' : button('yes', yes, u.state === 'link' ? 'opens its page' : u.error ? 'tries again' : 'installs it') + button('news', '', 'what’s new') + button('no', no, 'not now');
   return `<p class="update${on ? ' sel' : ''}"><span>${esc(words)}</span>${buttons}</p>`;
@@ -588,7 +588,7 @@ function updateHtml() {
 // A new version of a plugin (server/plugins/), in the same place: it leads to the question on its page.
 function pluginLine(u) {
   const on = onUpdate();
-  return `<p class="update${on ? ' sel' : ''}"><span>${esc(`${u.name} ${u.next} is out`)}</span><button data-update="yes"><b>${on ? '⏎' : '↑ ⏎'}</b> ${u.says ? 'what’s new' : 'see the update'}</button><button data-update="no">${on ? '<b>esc</b> ' : ''}not now</button></p>`;
+  return `<p class="update${on ? ' sel' : ''}"><span>${esc(`${u.name} ${u.next} is out`)}</span><button data-update="yes"><b>${on ? '⏎' : '↑ ⏎'}</b> shows it</button><button data-update="no">${on ? '<b>esc</b> ' : ''}not now</button></p>`;
 }
 const pluginNews = ({ id }) => openSettings('plugins', `plugin:update:${id}`);
 const pluginLater = ({ id, commit }) => request('/api/plugins', { step: 'later', id, commit }).then(() => load(), handleError);
@@ -1961,6 +1961,7 @@ const hasQuestion = (row) => Boolean(row.question) && (row.asking || state.setti
 const settingsUi = {
   // Download only, from here
   step: (body) => request('/api/plugins', body).then((g) => { showSettings(g); if (g.open) openUrl(g.open); }),
+  plugin: (id) => state.settings?.gateway?.plugins.list.find((p) => p.id === id),
   token: (id) => native.postMessage({ type: 'pluginToken', id }),
   // to here.
   open: openUrl,
@@ -1972,7 +1973,19 @@ const settingsUi = {
     state.settings.typing = { value: '', placeholder: '', offers: () => ({ list: [] }), ...line, on: state.settings.on, pick: -1, closed: false, busy: false, error: null };
   },
 };
-const does = (fn, step = 1) => Promise.resolve().then(() => fn(settingsUi, step)).catch(handleError).then(render);
+// What it does shows in its row, and so does what went wrong, until something else is done.
+const does = (fn, step = 1) => {
+  const s = state.settings;
+  const { on } = s;
+  Object.assign(s, { busy: on, failed: null });
+  return Promise.resolve().then(() => fn(settingsUi, step)).catch((e) => {
+    if (state.settings === s) s.failed = { on, text: e.message };
+    else handleError(e);
+  }).then(() => {
+    if (s.busy === on) s.busy = null;
+    render();
+  });
+};
 
 // The line that is typed in the settings. It is one element that stays while everything around it is drawn once, so nothing takes
 // the cursor away from it.
@@ -2330,7 +2343,8 @@ function githubAdded(text, ok) {
 const pluginsShown = () => request('/api/plugins', { step: 'opened' }).then(showSettings, () => {});
 // The Mac app is back with the token for a plugin, or with what is wrong.
 function pluginToken(text, ok) {
-  toast(ok ? 'Your access key is saved in this Mac’s keychain.' : text);
+  if (ok || !state.settings) toast(ok ? 'Your access key is saved in this Mac’s keychain.' : text);
+  else state.settings.failed = { on: state.settings.on, text };
   if (state.settings) loadSettings();
 }
 // to here.
@@ -2339,15 +2353,15 @@ function pluginToken(text, ok) {
 function addedHtml({ added }) {
   if (!added) return '';
   const { login, replaced, links, read, unreadable } = added;
-  const start = replaced ? `This token takes the place of the one ${esc(login)} had here.` : '';
+  const start = replaced ? `It replaces the earlier key of ${esc(login)}.` : '';
   if (!links) return start ? `<p class="note">${start}</p>` : '';
   if (read === null) return `<p class="note">${start} What it can read shows after the next check.</p>`;
   const theirs = madeFor && unreadable.filter((repo) => repo.toLowerCase().startsWith(`${madeFor.toLowerCase()}/`));
   if (theirs?.length) {
-    return `<p class="note warn">${start} GitHub accepts it, but it can’t read ${esc(few(theirs))}. Either ${esc(madeFor)} has yet to approve it, or the repository isn’t chosen under Repository access on its page.</p>`;
+    return `<p class="note warn">${start} This key can’t read ${esc(few(theirs))} yet. Either ${esc(madeFor)} still has to approve it, or the repositories aren’t picked under “Repository access” on GitHub.</p>`;
   }
   const all = `${start} It reads ${read} of your ${links} ${links === 1 ? 'link' : 'links'}`;
-  return unreadable.length ? `<p class="note">${all}, not those to ${esc(few(unreadable))}. A token that only reads needs their owner chosen as its own, and perhaps the owner’s approval.</p>` : `<p class="note">${all}.</p>`;
+  return unreadable.length ? `<p class="note">${all}. For ${esc(few(unreadable))}, create another key above.</p>` : `<p class="note">${all}.</p>`;
 }
 
 // ⌫ twice, because the token is gone with it.
@@ -2360,32 +2374,31 @@ function removeAccount({ id }) {
   s.removing = null;
   request('/api/github/remove', { id }).then((g) => {
     showSettings(g);
-    toast('Removed, and its token is out of the keychain');
+    toast('The account and its access key are removed');
   }, handleError);
 }
 
 const ACCOUNT_STATES = {
-  refused: 'token expired or refused', limited: 'waits, GitHub’s rate limit is used up', unreachable: 'GitHub can’t be reached', locked: 'the keychain is locked',
+  refused: 'GitHub no longer accepts its key, create a new one', limited: 'GitHub asks to wait', unreachable: 'GitHub can’t be reached', locked: 'the keychain is locked',
 };
 function accountHtml(a) {
-  if (state.settings.removing === a.id) return '<span class="warn">⌫ again removes it and its token</span>';
+  if (state.settings.removing === a.id) return '<span class="warn">⌫ again removes it and its access key</span>';
   const warn = (text) => `<span class="warn">${esc(text)}</span>`;
   const parts = [
-    a.state === 'works' ? (a.owners.length ? esc(`works, reads ${a.owners.join(', ')}`) : state.settings.gateway.github.links ? warn('GitHub accepts it, but it reads none of your links') : 'works') : ACCOUNT_STATES[a.state] ? warn(ACCOUNT_STATES[a.state]) : 'not needed so far',
-    a.sso.length && warn(`${a.sso.join(', ')} needs SSO approval`), a.refusedBy.length && warn(`${a.refusedBy.join(', ')} refuses this token`),
-    a.state === 'works' && Object.keys(a.lacks).length && warn('can’t check some new-task types below'),
+    a.state === 'works' ? (a.owners.length ? esc(`works, reads ${a.owners.join(', ')}`) : state.settings.gateway.github.links ? warn('works, but can’t read any of your links') : 'works') : ACCOUNT_STATES[a.state] ? warn(a.state === 'refused' && a.source === 'cli' ? 'GitHub no longer accepts it, sign in again in GitHub CLI' : ACCOUNT_STATES[a.state]) : 'not needed so far',
+    a.sso.length && warn(`approve it for ${a.sso.join(', ')}: ⏎ opens GitHub`), a.refusedBy.length && warn(`${a.refusedBy.join(', ')} doesn’t allow it`),
   ].filter(Boolean).join(', ');
-  const more = [a.source === 'cli' && 'GitHub CLI', a.kind === 'classic' && 'classic token', a.kind === 'fine-grained' && 'only reads', a.expires && `until ${dateTitle(a.expires).replace(/^\w+,? /, '')} ${a.expires.slice(0, 4)}`].filter(Boolean).join(', ');
+  const more = [a.source === 'cli' && 'from GitHub CLI', a.expires && `until ${dateTitle(a.expires).replace(/^\w+,? /, '')} ${a.expires.slice(0, 4)}`].filter(Boolean).join(', ');
   return `${parts}${more ? ` <span class="size">${esc(more)}</span>` : ''}`;
 }
 
 // Without an account nothing can be asked, so the first switch says what to do next.
 function noAccountHtml({ offer, cli, tokens, running }, useCli) {
   if (running && !offer.length) return '<p class="note">Looking for accounts…</p>';
-  const add = tokens && native ? 'make a token on GitHub, copy it, then press ⏎ on “Add an account”' : 'add one in the Mac app';
-  const next = offer.length ? `GitHub CLI has ${esc(inWords(offer))} on this Mac: turn on “Use the accounts from GitHub CLI” below. Or ${add}.`
-    : cli && useCli ? `GitHub CLI is not logged in to any. Run <b>gh auth login</b> in Terminal, or ${add}.` : `Next: ${add}.`;
-  return `<p class="note warn">Trotzdem has no GitHub account yet, so it can’t ask for anything. ${next}</p>`;
+  const add = tokens && native ? 'create an access key below and add it' : 'add one in the Mac app';
+  const next = offer.length ? `GitHub CLI on this Mac has ${esc(inWords(offer))}: turn on “Use the accounts from GitHub CLI” below. Or ${add}.`
+    : cli && useCli ? `GitHub CLI isn’t signed in. Run <b>gh auth login</b> in Terminal, or ${add}.` : `Next, ${add}.`;
+  return `<p class="note warn">Trotzdem needs an account to read GitHub. ${next}</p>`;
 }
 
 async function saveSettings(patch) {
@@ -2436,6 +2449,7 @@ function renderSettings() {
   const typed = el.find.value.trim();
   const value = (row) => {
     if (row.needs) return `<span class="size">${esc(row.needs)}</span>`;
+    if (row.busy && state.settings.busy === row.id) return esc(row.busy);
     if (row.shows) return esc(row.shows.time ? [row.shows.first, `last checked ${timeLabel(row.shows.time)}`].filter(Boolean).join(', ') : row.shows);
     if (row.kind === 'link') return row.key === 'licences' && native ? 'opens the list' : 'opens the browser';
     if (row.kind === 'hotkey') {
@@ -2458,7 +2472,7 @@ function renderSettings() {
       if (row.key === 'away') return `‹ ${AWAY_LABELS[g.settings.github.away]} ›`;
       if (row.key === 'check') return running ? 'checking…' : at ? `last checked ${timeLabel(at)} <span class="size">${read} of ${links} links read</span>` : 'not checked yet';
       if (row.key === 'account') return accountHtml(row.account);
-      return row.key === 'add' ? esc(state.settings.adding ?? '⏎ takes the token you copied') : 'opens GitHub';
+      return row.key === 'add' ? esc(state.settings.adding ?? 'from the clipboard') : 'opens GitHub';
     }
     if (row.key === 'before') return `‹ ${g.settings.meetings.before ? `${g.settings.meetings.before} minutes` : 'at the start'} ›`;
     if (row.key === 'who') return 'opens the note';
@@ -2478,6 +2492,7 @@ function renderSettings() {
   // What there is to say after a row: what is wrong, else what it is about (settings.js), once for rows that share it.
   const about = (row, next) => {
     if (hasQuestion(row)) return questionHtml(row.question);
+    if (state.settings.failed?.on === row.id) return warn(state.settings.failed.text);
     if (row.warn) return warn(row.warn);
     // What the others say goes by their keys, which are not this one's.
     if (row.does) return row.says ? plain(row.says) : '';
@@ -2495,11 +2510,10 @@ function renderSettings() {
     if (row.key === 'cli' && g.github.cliError) return warn(g.github.cliError);
     if (row.key === 'add' && state.settings.addError) return warn(state.settings.addError);
     if (row.key === 'add' && state.settings.added) return addedHtml(g.github);
-    if (row.key === 'check') {
-      const { unreadable, absent } = g.github;
-      const lines = [unreadable.length && `No account can read ${few(unreadable)}.`, absent.length && `${few(absent)} ${absent.length === 1 ? 'isn’t' : 'aren’t'} there.`].filter(Boolean);
-      return lines.length ? warn(lines.join(' ')) : '';
-    }
+    // Where a key can be created, else where GitHub is asked.
+    const unread = g?.github?.accounts.length && g.github.unreadable.length ? warn(`No account can read ${few(g.github.unreadable)} yet.`) : '';
+    if (row.key === 'check') return (g.github.tokens && native ? '' : unread) + (g.github.absent.length ? warn(`GitHub has no ${few(g.github.absent)}. Check the address in your task.`) : '');
+    if (row.key === 'readOnly' && next?.key !== 'readOnly' && unread) return unread + plain(noteOf(row, said()));
     const lacks = row.key === 'make' ? lacksOf(row.news, g.github.accounts).map(warn).join('') : '';
     if (row.note && row.note === next?.note) return lacks;
     if (row.note === 'harvest' && g.reminders.error) return warn(g.reminders.error);
@@ -2513,8 +2527,8 @@ function renderSettings() {
     const tick = isSwitch(row) && !row.needs;
     return `${head}<div class="option${i === at ? ' sel' : ''}" data-row="${i}" tabindex="-1" ${tick ? `role="checkbox" aria-checked="${checked(row)}"` : 'role="button"'}>`
       + (tick ? `<span class="box" aria-hidden="true">${TICK}</span><span class="is">${label}</span>` : `<span class="name${typed || row.does || ['hotkey', 'delay', 'github', 'meetings', 'link'].includes(row.kind) ? ' wide' : ''}">${label}</span><span class="value">${value(row)}</span>`)
-      + (typed ? `<span class="on-page">${pageName(row.page)}</span>` : '') + '</div>'
-      + (typed ? (hasQuestion(row) ? about(row) : state.settings.choice?.key === row.key && isChoice(row) ? about(row) : row.by === 'note' && noteOf(row, said()) !== noteOf(list[i + 1] ?? {}, said()) ? plain(noteOf(row, said())) : '') : about(row, list[i + 1]));
+      + (typed ? `<span class="on-page">${esc(row.place ?? pageName(row.page))}</span>` : '') + '</div>'
+      + (typed ? (hasQuestion(row) || state.settings.failed?.on === row.id || (row.does && row.warn && i === at) ? about(row) : state.settings.choice?.key === row.key && isChoice(row) ? about(row) : row.by === 'note' && noteOf(row, said()) !== noteOf(list[i + 1] ?? {}, said()) ? plain(noteOf(row, said())) : '') : about(row, list[i + 1]));
   };
   const selected = currentSetting();
   const at = selected ? state.settings.sel : -1;
@@ -2525,7 +2539,7 @@ function renderSettings() {
   el.options.innerHTML = (typed ? '' : `<h2>${pageName(state.settings.page)}</h2>`) + all.map(draw).join('')
     + (all.length ? '' : `<p class="note">${typed ? 'No setting fits that' : 'This page has settings in the Mac app only'}</p>`);
   el.settingsKeys.innerHTML = [
-    ...(selected?.needs ? [k('⏎', 'shows what to turn on')] : selected ? [hasQuestion(selected) ? k('⏎', 'confirm') : isSwitch(selected) ? k('space', 'switches') : selected.act || selected.kind === 'vault' || selected.kind === 'areas' ? k('⏎', 'does it') : selected.kind === 'hotkey' ? k('⏎', 'records') : k('← →', isChoice(selected) ? 'look' : 'change'),
+    ...(selected?.needs ? [k('⏎', 'shows what to turn on')] : selected ? [hasQuestion(selected) ? k('⏎', 'confirm') : isSwitch(selected) ? k('space', 'switches') : selected.account ? k('⏎', 'opens its page on GitHub') : selected.act || selected.kind === 'vault' || selected.kind === 'areas' ? k('⏎', 'does it') : selected.kind === 'hotkey' ? k('⏎', 'records') : k('← →', isChoice(selected) ? 'look' : 'change'),
       ...(isChoice(selected) && state.settings.choice ? [k('⏎', state.settings.choice.asked ? 'yes' : 'chooses')] : []),
       ...(selected.account?.source === 'token' ? [k('⌫ ⌫', 'removes')] : [])] : typed && all.length ? [k('⏎', 'shows the first')] : []),
     k('↑ ↓', 'move'), k('tab', 'next page'), k('esc', selected && hasQuestion(selected) ? 'cancel' : state.settings.choice ? 'keeps the old one' : typed ? 'clears' : 'closes'),
@@ -2769,8 +2783,8 @@ function commandContext() {
     items, item: selected(), marked: Boolean(state.marked), screen: state.screen, filter: state.filter, group: state.group, active: state.view.active,
     link: linkOf(selected()), links: selected() ? stopsOf(selected()).length : 0, at: linkAt(), undo: state.view.undo, github: state.view.github, slack: state.slack, obsidian: state.obsidian, native: Boolean(native),
     floaterTop3: state.floaterTop3, today: state.view.today, areas: areaKeys(), suggestions: state.marked ? [] : suggested, hotkeys: state.hotkeys, reviewsDue: state.view.reviewsDue ?? [], tour: state.view.tour,
-    update: state.view.update, updates: state.view.updates, onUpdate: onUpdate(), updateBusy: onUpdate() && updateBusy(state.view.update),
-    back: linkAt() ? 'back to the task' : onUpdate() ? updateBusy(state.view.update) ? null : state.view.update.ask ? 'no' : 'not now' : onQuestion() ? 'put away' : state.query.trim() ? 'clear search' : state.filter ? 'clear filter' : state.group ? 'ungroup' : onScreen() ? 'home' : !state.picked && meetingOf(selected()) ? 'put away' : inFocus() && !offered() ? 'all areas' : null, focus: state.view.focus,
+    update: state.view.update, updates: state.view.updates, onUpdate: onUpdate(), updateBusy: onUpdate() && updateBusy(updateLine()),
+    back: linkAt() ? 'back to the task' : onUpdate() ? updateBusy(updateLine()) ? null : updateLine().ask ? 'no' : 'not now' : onQuestion() ? 'put away' : state.query.trim() ? 'clear search' : state.filter ? 'clear filter' : state.group ? 'ungroup' : onScreen() ? 'home' : !state.picked && meetingOf(selected()) ? 'put away' : inFocus() && !offered() ? 'all areas' : null, focus: state.view.focus,
     old: inOld(), doneToday: showsDone(), meeting: (meetingOf(selected()) ?? meetingsHere()[0])?.id ?? null, question: asked(),
   };
 }

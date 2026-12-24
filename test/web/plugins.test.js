@@ -37,6 +37,14 @@ test('its settings are rows like the others, with what only the service knows', 
   assert.equal(rows([plugin({ enabled: false })]).some((r) => r.label === 'Questions, too'), false);
 });
 
+test('the rows ask only for what the page has', async () => {
+  const [rows_, page] = await Promise.all(['plugins', 'app'].map((x) => readFile(new URL(`../../web/${x}.js`, import.meta.url), 'utf8')));
+  const has = page.match(/const settingsUi = \{([^]*?)\n\};/)[1];
+  const asked = new Set([...rows_.matchAll(/\bui\.(\w+)\(/g)].map((m) => m[1]));
+  assert.ok(asked.size > 3);
+  for (const name of asked) assert.match(has, new RegExp(`^  ${name}(: |\\()`, 'm'), name);
+});
+
 test('nothing is added, updated or removed without a question', async () => {
   const pending = { repo: 'acme/desk-plugin', commit: 'a'.repeat(40), id: 'acme-desk', name: 'Acme Desk', version: '1.0.0', about: null, rights: ['Asks desk.acme.example'] };
   const said = [];
@@ -158,6 +166,7 @@ test('what the rows promise is what happens', () => {
   assert.equal(remove({ signIn: { type: 'none', ready: true } }).lines[0], 'Its settings are deleted.');
   assert.deepEqual([remove({ untouched: 3 }).lines[1], remove({ untouched: 1 }).lines[1]], [
     'You haven’t changed 3 of its open tasks. Keep them, or remove them too? The ones you changed stay.', 'You haven’t changed 1 of its open tasks. Keep it, or remove it too? The ones you changed stay.']);
+  assert.deepEqual([3, 1].map((n) => { const q = remove({ untouched: n }); return [q.Enter[0], q.t[0]]; }), [['Remove, keep the tasks', 'Remove with those tasks'], ['Remove, keep the task', 'Remove with that task']]);
   // One that is turned off isn't looked at once a day (server/plugins/index.js).
   const look = (enabled) => row(rows([plugin({ enabled })]), 'Look for a new version').says;
   assert.deepEqual([look(true), look(false)], ['Trotzdem also looks once a day, and when you open this page.', 'Trotzdem also looks when you open this page.']);

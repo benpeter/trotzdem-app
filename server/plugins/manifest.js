@@ -19,11 +19,12 @@ const TYPES = ['switch', 'choice', 'text', 'list', 'table'];
 const FROM = ['areas', 'projects', 'tags', 'people', 'plugin'];
 
 export const refuse = (message) => { throw new RangeError(message); };
-export const broken = (detail) => refuse(`This plugin has an error or needs another version of Trotzdem, so it can’t be added. For its maker: ${detail}`);
+export const broken = (detail) => refuse(`The newest version of this plugin has a mistake, so Trotzdem can’t use it. For its maker: ${detail}`);
 const need = (ok, detail) => ok || broken(detail);
+const newer = (detail) => refuse(`The newest version of this plugin needs a newer Trotzdem. Look for one on the General page, then try again. If there is none, the plugin has a mistake. For its maker: ${detail}`);
 const only = (x, keys, what) => {
   need(x && typeof x === 'object' && !Array.isArray(x), `${what} is missing`);
-  for (const k of Object.keys(x)) need(keys.includes(k), `${what} has “${String(k).slice(0, 40)}”, which this version doesn’t know`);
+  for (const k of Object.keys(x)) if (!keys.includes(k)) newer(`${what} has “${String(k).slice(0, 40)}”, which this version doesn’t know`);
 };
 export const clean = (s, most) => (typeof s === 'string' ? s.replace(/[\p{Cc}\p{Cf}\s]+/gu, ' ').trim().slice(0, most) : '');
 const words = (x, most, what) => {
@@ -96,6 +97,7 @@ export function readManifest(text, { hostOk = () => false } = {}) {
   let m;
   try { m = JSON.parse(text); } catch { need(false, `${FILE} isn’t JSON`); }
   only(m, ['trotzdem', 'id', 'name', 'version', 'about', 'main', 'hosts', 'signIn', 'sets', 'touches', 'settings', 'changes'], FILE);
+  if (m.trotzdem > API) newer(`it is made for another version of Trotzdem (${clean(String(m.trotzdem), 10)}, not ${API})`);
   need(m.trotzdem === API, `it is made for another version of Trotzdem (${clean(String(m.trotzdem), 10)}, not ${API})`);
   need(ID_RE.test(m.id ?? '') && m.id !== 'github', 'it has no id of its own');
   need(VERSION_RE.test(m.version ?? ''), 'its version isn’t like 1.2.3');
@@ -135,18 +137,31 @@ export function readManifest(text, { hostOk = () => false } = {}) {
 export const fieldsOf = (manifest) => manifest.settings.flatMap((p) => p.fields);
 
 const list = (xs) => new Intl.ListFormat('en-GB').format(xs);
-const SAY = { area: 'area', project: 'project', tags: 'tags', person: 'person', priority: 'priority', due: 'due date', start: 'start date', waiting: 'waiting for' };
-// What it may do, one line each, with a key to compare by.
-export function rightsOf(m) {
-  return [
-    ...m.hosts.map((h) => ({ key: `host ${h}`, text: `Exchanges data with ${h}${m.signIn.type !== 'none' && (m.signIn.host ?? new URL(m.signIn.resource).host) === h ? ' as you, so it can do anything your account can do there' : ''}` })),
-    { key: `sign-in ${m.signIn.type} ${m.signIn.scope ?? ''}`, text: { none: 'No sign-in needed', token: 'Uses an access key (“token”) you paste into Trotzdem, and the plugin never sees it', oauth: 'You sign in using your browser, and the plugin never sees your password or sign-in key' }[m.signIn.type] },
-    { key: 'tasks', text: 'Adds tasks to your inbox, and removes ones you haven’t changed once nobody is waiting' },
-    ...(m.sets.length ? [{ key: `sets ${m.sets.join()}`, text: `Fills in ${list(m.sets.map((k) => SAY[k]))} on its tasks` }] : []),
-    ...m.touches.map((k) => ({ key: `touches ${k}`, text: k === 'top3' ? 'Asks to add tasks to your top 3 (off unless you turn on its switch)' : 'Asks to pin tasks (off unless you turn on its switch)' })),
-  ];
+const SAY = { area: 'area', project: 'project', tags: 'tags', person: 'person', priority: 'priority', due: 'due date', start: 'start date', waiting: '“waiting for”' };
+// The server it signs in at, if any.
+const homeOf = ({ signIn: { type, host, resource } }) => (type === 'none' ? null : host ?? new URL(resource).host);
+// Each right on its own, to compare by. rightsOf puts several into a sentence.
+function keysOf(m) {
+  const { type, scope } = m.signIn;
+  return ['tasks', ...m.hosts.map((h) => `host ${h}`), ...(type === 'none' ? [] : [`sign-in ${type} ${homeOf(m)} ${scope ?? ''}`]), ...m.sets.map((k) => `sets ${k}`), ...m.touches.map((k) => `touches ${k}`)];
 }
-export const newRights = (before, after) => {
-  const had = rightsOf(before).map((r) => r.key);
-  return rightsOf(after).filter((r) => !had.includes(r.key)).map((r) => r.text);
-};
+// What it may do, in sentences. had: keys of what it may do already, which is left out.
+export function rightsOf(m, had = []) {
+  const fresh = keysOf(m).filter((k) => !had.includes(k));
+  const some = (what, all) => all.filter((x) => fresh.includes(`${what} ${x}`));
+  const { type } = m.signIn;
+  const home = homeOf(m);
+  const others = some('host', m.hosts.filter((h) => h !== home));
+  const sets = some('sets', m.sets).map((k) => SAY[k]);
+  const touches = some('touches', m.touches).map((k) => ({ top3: 'to put tasks in your top 3', pins: 'to pin tasks' })[k]);
+  const how = { oauth: 'You sign in with your browser; the plugin never sees your password.', token: 'You give Trotzdem an access key (“token”) for it, which the plugin never sees.' }[type];
+  return [
+    fresh.some((k) => k.startsWith('sign-in ')) && `It uses your account at ${home} and can do there whatever you can. ${how}`,
+    others.length && (home ? `It also exchanges data with ${list(others)}.` : `It exchanges data with ${list(others)}, without an account.`),
+    fresh.includes('tasks') && `It runs apart from your notes and files. It does get what you choose in its settings, and could send that to ${list(m.hosts)}.`,
+    fresh.includes('tasks') ? `It creates tasks in your inbox${sets.length ? ` and can fill in their ${list(sets)}` : ''}. Once a task no longer needs you, it is removed, unless you have changed it.`
+      : sets.length && `It can also fill in the ${list(sets)} of its tasks.`,
+    touches.length && `It asks ${list(touches)}. ${touches.length > 1 ? 'Both are off until you allow them.' : 'That is off until you allow it.'}`,
+  ].filter(Boolean);
+}
+export const newRights = (before, after) => rightsOf(after, keysOf(before));

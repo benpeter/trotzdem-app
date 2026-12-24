@@ -21,11 +21,11 @@ const HEAP = 128;
 const OUTPUT = 4 * 1024 * 1024;
 
 // What there is to say when it doesn't work. Trotzdem asks again by itself (index.js).
-const LONG = 'The check took too long, so Trotzdem stopped it.';
-const MUCH = 'The check used too much memory or too much data, so Trotzdem stopped it.';
-const UNCLEAR = 'Trotzdem couldn’t understand the plugin’s response. It will try again automatically.';
-const unprotected = (detail) => `macOS couldn’t start this plugin in its protected space, and Trotzdem won’t run it unprotected. Technical detail: ${detail}`;
-const failed = (detail) => `The plugin reported a problem, so Trotzdem will try again automatically. Details: ${detail}`;
+const LONG = 'The check took too long, so Trotzdem stopped it. It tries again by itself.';
+const MUCH = 'The check used too much memory or data, so Trotzdem stopped it. It tries again by itself.';
+const UNCLEAR = 'Trotzdem couldn’t read what the plugin sent. It tries again by itself.';
+const unprotected = (detail) => `macOS couldn’t keep the plugin apart from your notes and files, so Trotzdem didn’t start it. The reason: ${detail}`;
+const failed = (detail) => `Something went wrong in the plugin. Trotzdem tries again by itself. The plugin says: ${detail}`;
 
 const memoryOf = (pid) => new Promise((done) => {
   execFile('/bin/ps', ['-o', 'rss=', '-p', String(pid)], (err, out) => done(err ? 0 : Number(out) / 1024));

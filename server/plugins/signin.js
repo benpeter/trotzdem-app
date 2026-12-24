@@ -11,8 +11,8 @@ const EARLY = 60_000;
 const url64 = (bytes) => bytes.toString('base64url');
 const stop = (message) => { throw new RangeError(message); };
 
-const unreachable = (host) => `Trotzdem couldn’t reach ${host} to sign in. Your Mac may be offline, or the service may be down. Try again later.`;
-const unusable = (name, detail) => `Sign-in for ${name} isn’t set up in a way Trotzdem can use, so it can’t sign you in. For its maker: ${detail}`;
+const unreachable = (host) => `${host} can’t be reached. You may be offline, or the service may be down. Try again later.`;
+const unusable = (name, detail) => `Trotzdem can’t sign you in to ${name}. Its maker has to fix this: ${detail}`;
 const page = (text) => `<!doctype html><meta charset="utf-8"><title>Trotzdem</title><meta name="color-scheme" content="light dark"><body style="font:17px system-ui;max-width:26em;margin:20vh auto;padding:0 1em"><p>${text}</p>`;
 
 // keychain: { get, set, remove }; onChange: after a sign-in in the browser came to an end; insecure: http, for tests.
@@ -68,13 +68,13 @@ export function createSignIn({ id, manifest, keychain, now = Date.now, insecure 
     if (about.body?.resource !== resource || !issuer) unfit('oauth-protected-resource names no server for it');
     const { body: at } = await ask(wellKnown(ours(issuer), 'oauth-authorization-server'));
     if (!at || at.issuer?.replace(/\/$/, '') !== issuer.replace(/\/$/, '')) unfit('oauth-authorization-server is missing or names another issuer');
-    if (!at.code_challenge_methods_supported?.includes('S256')) stop(`Trotzdem stopped sign-in for ${name} because it lacks a required security step (PKCE, for the plugin’s maker).`);
+    if (!at.code_challenge_methods_supported?.includes('S256')) stop(`Trotzdem stopped the sign-in, because ${name} leaves out a step that protects your account. For its maker: PKCE is missing.`);
     return { authorize: ours(at.authorization_endpoint), token: ours(at.token_endpoint), register: ours(at.registration_endpoint) };
   }
 
   async function exchange(at, client, form) {
     const { status, body } = await ask(at, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ ...form, client_id: client, resource }) });
-    if (status !== 200 || typeof body?.access_token !== 'string') throw Object.assign(new RangeError(`${name} turned down your sign-in.`), { refused: status >= 400 && status < 500 });
+    if (status !== 200 || typeof body?.access_token !== 'string') throw Object.assign(new RangeError(`${name} didn’t accept the sign-in. Try again.`), { refused: status >= 400 && status < 500 });
     return { access: body.access_token, refresh: body.refresh_token ?? form.refresh_token ?? null, until: Number(body.expires_in) > 0 ? now() + body.expires_in * 1000 : null, client, token: at };
   }
 
@@ -160,7 +160,7 @@ export function createSignIn({ id, manifest, keychain, now = Date.now, insecure 
     async paste(text) {
       if (type !== 'token') unfit('it takes no token');
       const token = typeof text === 'string' ? text.trim() : '';
-      if (!/^[\x21-\x7e]{8,4096}$/.test(token)) stop('There’s no access key (“token”) on your clipboard. Copy it from the service, then try again.');
+      if (!/^[\x21-\x7e]{8,4096}$/.test(token)) stop('There is no access key on the clipboard. Copy it first, then press ⏎ again.');
       await keep({ access: token });
       error = null;
     },
