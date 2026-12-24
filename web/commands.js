@@ -369,7 +369,7 @@ export function hintBar(c) {
     return [{ key: 'y', label: 'yes' }, { key: '⇧Y', label: 'another tag' }, { key: '⇧N', label: c.question.meeting ? 'no' : 'nobody' }, ...(t ? [h('activate'), h('done')] : []), ...last];
   }
   if (c.onUpdate) {
-    if (c.update.state === 'plugin') return [{ key: '⏎', label: 'what’s new' }, { key: '↓', label: 'to the tasks' }, ...last]; // download only
+    if (c.update.state === 'plugin') return [{ key: '⏎', label: c.update.says ? 'what’s new' : 'see the update' }, { key: '↓', label: 'to the tasks' }, ...last]; // download only
     const yes = c.updateBusy ? [] : [{ key: '⏎', label: c.update.ask ? 'yes' : c.update.state === 'link' ? 'open its page' : 'install' }];
     return [...yes, { key: '↓', label: 'to the tasks' }, ...last];
   }

@@ -178,7 +178,7 @@ export async function createPlugins({ dir, github, keychain = null, sources, tas
       if (kept.plugins[id] !== p) return;
       if (found && hash(found.code) === p.sha256 && JSON.stringify(found.manifest) === JSON.stringify(p.manifest)) Object.assign(p, { commit: found.commit, latest: null });
       else if (found) {
-        p.latest = { commit: found.commit, version: found.manifest.version, changes: newRights(p.manifest, found.manifest) };
+        p.latest = { commit: found.commit, version: found.manifest.version, changes: newRights(p.manifest, found.manifest), says: found.manifest.changes ?? [] };
         l.found = found;
       }
       Object.assign(p, { looked: now(), missed: null });
@@ -319,10 +319,10 @@ export async function createPlugins({ dir, github, keychain = null, sources, tas
       return { list, pending: pending && { id: pending.manifest.id, repo: pending.repo, commit: pending.commit, name: pending.manifest.name, version: pending.manifest.version, about: pending.manifest.about, rights: rightsOf(pending.manifest).map((r) => r.text) } };
     },
     on: () => Object.values(kept.plugins).some((p) => p.enabled),
-    // The line over the list: { state: 'plugin', id, name, next: its version, commit }, or null.
+    // The line over the list: { state: 'plugin', id, name, next: its version, commit, says: whether it says what is new }, or null.
     line() {
       const [id, p] = Object.entries(kept.plugins).find(([, x]) => x.enabled && x.latest && ![x.manifest.version, x.hidden].includes(x.latest.version)) ?? [];
-      return id ? { state: 'plugin', id, name: p.manifest.name, next: p.latest.version, commit: p.latest.commit } : null;
+      return id ? { state: 'plugin', id, name: p.manifest.name, next: p.latest.version, commit: p.latest.commit, says: Boolean(p.latest.says?.length) } : null;
     },
     presence(gone) { away = gone; },
     // Once a minute.

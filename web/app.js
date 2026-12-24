@@ -588,7 +588,7 @@ function updateHtml() {
 // A new version of a plugin (server/plugins/), in the same place: it leads to the question on its page.
 function pluginLine(u) {
   const on = onUpdate();
-  return `<p class="update${on ? ' sel' : ''}"><span>${esc(`${u.name} ${u.next} is out`)}</span><button data-update="yes"><b>${on ? '⏎' : '↑ ⏎'}</b> what’s new</button><button data-update="no">${on ? '<b>esc</b> ' : ''}not now</button></p>`;
+  return `<p class="update${on ? ' sel' : ''}"><span>${esc(`${u.name} ${u.next} is out`)}</span><button data-update="yes"><b>${on ? '⏎' : '↑ ⏎'}</b> ${u.says ? 'what’s new' : 'see the update'}</button><button data-update="no">${on ? '<b>esc</b> ' : ''}not now</button></p>`;
 }
 const pluginNews = ({ id }) => openSettings('plugins', `plugin:update:${id}`);
 const pluginLater = ({ id, commit }) => request('/api/plugins', { step: 'later', id, commit }).then(() => load(), handleError);

@@ -95,7 +95,7 @@ export function valueOf(f, x) {
 export function readManifest(text, { hostOk = () => false } = {}) {
   let m;
   try { m = JSON.parse(text); } catch { need(false, `${FILE} isn’t JSON`); }
-  only(m, ['trotzdem', 'id', 'name', 'version', 'about', 'main', 'hosts', 'signIn', 'sets', 'touches', 'settings'], FILE);
+  only(m, ['trotzdem', 'id', 'name', 'version', 'about', 'main', 'hosts', 'signIn', 'sets', 'touches', 'settings', 'changes'], FILE);
   need(m.trotzdem === API, `it is made for another version of Trotzdem (${clean(String(m.trotzdem), 10)}, not ${API})`);
   need(ID_RE.test(m.id ?? '') && m.id !== 'github', 'it has no id of its own');
   need(VERSION_RE.test(m.version ?? ''), 'its version isn’t like 1.2.3');
@@ -117,6 +117,8 @@ export function readManifest(text, { hostOk = () => false } = {}) {
     Object.assign(signIn, { host: s.host, scheme: s.scheme ?? 'Bearer', page: s.page ?? null, note: clean(s.note, 300) || null });
   }
   need(m.settings === undefined || (Array.isArray(m.settings) && m.settings.length <= 10), 'it has too many settings');
+  // Its own words about this version: a few lines, or none.
+  need(m.changes === undefined || (Array.isArray(m.changes) && m.changes.length && m.changes.length <= 5), 'what changed is a list of one to five lines');
   const seen = new Set();
   const touches = some(m.touches, TOUCHES, 'what it touches');
   const settings = (m.settings ?? []).map((p) => {
@@ -126,7 +128,7 @@ export function readManifest(text, { hostOk = () => false } = {}) {
   });
   return {
     id: m.id, name: words(m.name, 40, 'its name'), version: m.version, about: clean(m.about, 300) || null, main: m.main, hosts: [...new Set(m.hosts)], signIn,
-    sets: some(m.sets, SETS, 'what it sets'), touches, settings,
+    sets: some(m.sets, SETS, 'what it sets'), touches, settings, ...(m.changes && { changes: m.changes.map((x) => words(x, 160, 'a line about what changed')) }),
   };
 }
 

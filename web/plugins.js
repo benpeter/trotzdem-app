@@ -84,7 +84,10 @@ export function pluginRows(s) {
       act: true, shows: p.looking ? 'checking…' : p.update ? 'asks first' : { time: p.looked, ...(!p.lookError && { first: 'up to date' }) }, warn: p.lookError,
       does: (ui) => (p.update ? ui.ask(`plugin:update:${id}`) : ui.step({ id, step: 'lookForUpdate' })),
       question: p.update && {
-        title: `Update ${name} to version ${p.update.version}?`, lines: p.update.changes.length ? ['New things it can do:', ...p.update.changes] : ['What it can do hasn’t changed.'],
+        title: `Update ${name} to version ${p.update.version}?`, lines: [
+          ...(p.update.says?.length ? [`What’s new, in ${name}’s own words:`, ...p.update.says.map((x) => `“${x}”`)] : []),
+          ...(p.update.changes.length ? ['New things it can do:', ...p.update.changes] : ['What it can do hasn’t changed.']),
+        ],
         Enter: ['Update', step({ step: 'update', commit: p.update.commit })], Escape: [`Keep ${p.version}`, step({ step: 'later', commit: p.update.commit })],
       },
     });

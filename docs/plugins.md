@@ -41,8 +41,9 @@ What this doesn't cover, so only add a plugin you trust:
 | `sets` | what it sets on a task, of `area`, `project`, `tags`, `person`, `priority`, `due`, `start`, `waiting`. Anything else it sets is dropped |
 | `touches` | `top3`, `pins` or both, if it wants to put tasks there. Each has a switch in the settings, off at first. An option of a `choice` can say `"needs": "top3"` or `"pins"`; picked while that switch is off, its row says so |
 | `settings` | groups of settings: `[{ "title", "fields": [ … ] }]` |
+| `changes` | optional: what changed in this version, as one to five lines of plain text, up to 160 characters each. The question before an update shows them first, as the plugin's own words. Leave it out when there is nothing to say, so the last version's lines aren't shown again |
 
-A field that isn't in this list is an error, not ignored.
+A field that isn't in this list is an error, not ignored. That goes for older versions of Trotzdem, too: `changes` came after the others, and a version that doesn't know it refuses the plugin.
 
 **Sign-in with OAuth:** `{ "type": "oauth", "resource": "https://…", "scope": "…" }`. The server at `resource` has to say where to sign in (RFC 9728 and RFC 8414), register clients by itself (RFC 7591)
 and support PKCE with S256. All of these addresses have to be on servers in `hosts`. The browser comes back to a port on `127.0.0.1` that is open only for that.
