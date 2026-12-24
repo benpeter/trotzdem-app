@@ -781,7 +781,7 @@ export function createApi({
       return { ...(await settingsBody()), ...answer };
     },
     // to here.
-    // From the Mac app: whether someone is at the computer, for how often GitHub and plugins are asked.
+    // From the Mac app: whether someone is at the computer, for how often servers are asked (watching).
     'POST /api/presence': async ({ body }) => {
       need(typeof body?.away === 'boolean', 'away must be true or false');
       github?.presence(body.away);

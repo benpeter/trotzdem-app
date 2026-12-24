@@ -9,7 +9,7 @@ import { focusLabel } from '/focus.js';
 import { createIdle } from '/idle.js';
 import { linkStep, linkStops, linkWords } from '/links.js';
 import { browse, modelNote, questionOf, shown as shownChoice, shownModel } from '/choice.js';
-import { LINKS, OPTIONS, PAGES, above, lacksOf, noteOf, pageName, pageRows, search as findSettings, settingRows, tabOf, delayLabel, nextDelay } from '/settings.js';
+import { LINKS, OPTIONS, PAGES, above, firstOf, lacksOf, noteOf, pageName, pageRows, search as findSettings, settingRows, tabOf, delayLabel, nextDelay } from '/settings.js';
 import { asking, headline, inShort, notice, withThings } from '/meetings.js';
 import { obsidianUrl, parseTaskUrl, slackLink, taskUrl } from '/core/links.js';
 import { quick, signsAt, tokenAt, valuesAt } from '/core/quick.js';
@@ -1894,7 +1894,7 @@ function settingsPage(page, on = null) {
   el.find.value = '';
   el.options.scrollTop = 0;
   if (on) Object.assign(s, { on, sel: 0 });
-  else toSetting(stay ? 0 : -1);
+  else toSetting(stay ? firstOf(shownSettings()) : -1);
   if (tabOf(page) === 'plugins') pluginsShown(); // download only
 }
 // From a page inside another back to that one.
@@ -2108,7 +2108,7 @@ function settingsKey(key) {
     } else if (above(s.page, said())) settingsUp();
     else state.settings = null;
     deleting.closed();
-  } else if (key === 'ArrowDown' || (row && key === 'j')) toSetting(s.sel + 1);
+  } else if (key === 'ArrowDown' || (row && key === 'j')) toSetting(row || el.find.value.trim() ? s.sel + 1 : firstOf(shownSettings()));
   // From the first row up into the field.
   else if (key === 'ArrowUp' || (row && key === 'k')) toSetting(Math.max(s.sel - 1, -1));
   else if (key === '/') toSetting(-1);

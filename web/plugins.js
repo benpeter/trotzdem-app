@@ -65,7 +65,6 @@ export function pluginRows(s) {
   const rows = [];
   const add = (key, of, label, more) => rows.push({ id: ['plugin', key, of].filter(Boolean).join(':'), page: 'plugins', kind: 'plugin', key, label, ...more });
 
-  for (const p of list) add('open', p.id, p.name, { act: true, opens: pageOf(p.id), ...stateOf(p), does: (ui) => ui.go(pageOf(p.id)) });
   add('add', null, 'Add a plugin', {
     act: true, shows: 'from GitHub', busy: 'adding…',
     says: list.length ? null : 'A plugin creates tasks from another service. Before you add one, you see what it may do.',
@@ -76,6 +75,7 @@ export function pluginRows(s) {
       Enter: ['Add plugin', (ui) => ui.step({ step: 'install', commit: pending.commit }).then(() => toStart(ui, pending.id))], Escape: ['Cancel', (ui) => ui.step({ step: 'no' })],
     },
   });
+  for (const p of list) add('open', p.id, p.name, { act: true, opens: pageOf(p.id), ...stateOf(p), does: (ui) => ui.go(pageOf(p.id)) });
 
   for (const p of list) {
     const { id, name } = p;

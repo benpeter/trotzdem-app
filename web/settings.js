@@ -200,6 +200,8 @@ export const pageRows = (s, page) => settingRows(s).filter((r) => r.page === pag
 // A page inside another has the id of that one, a colon and its own; it has no tab.
 export const tabOf = (page) => page.split(':')[0];
 export const pageName = (id) => PAGES.find((p) => p.id === tabOf(id)).name;
+// The row to start on: the first that leads to a page inside this one, else the first.
+export const firstOf = (rows) => Math.max(0, rows.findIndex((r) => r.opens));
 // Where one goes back to from a page inside another: { page, on: the row that opens it, null when that is gone }, else null.
 export const above = (page, s) => (tabOf(page) === page ? null : { page: tabOf(page), on: pageRows(s, tabOf(page)).find((r) => r.opens === page)?.id ?? null });
 
