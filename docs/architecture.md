@@ -53,7 +53,7 @@ note), so it is two patches that undo together.
 | `POST /api/reminders/confirm` | `{ list, after, open }`: the list to harvest from now on, and `complete` or `delete`; `open` is the number the question said, with more by now it fails with 409. Harvests at once; answers like `GET /api/settings`, with `harvested` |
 | `POST /api/reminders/harvest` | moves the open reminders of the confirmed list to the inbox now, and syncs the top 3; `{ added, skipped, error? }` |
 | `POST /api/github/check` | asks GitHub now; with `{ opened }` at most once a minute. Answers like `GET /api/settings`, whose `github` has the accounts and their states |
-| `POST /api/presence` | `{ away, idle }` from the Mac app: whether someone is at the computer, for how often GitHub is asked, and the seconds since the last input. After 15 minutes or more away, with `desk.back` in the settings, the reply's `back` is where they stopped: `{ text, where, step }` |
+| `POST /api/presence` | `{ away }` from the Mac app: whether someone is at the computer, for how often GitHub is asked |
 | `GET /api/focus` | what the Focus of the Mac shows, and the areas to choose from |
 | `POST /api/focus` | `{ areas, except }` from the Mac app, no areas for no Focus; `{ lift }` shows all areas until it changes, or its own again. Kept in memory only |
 | `POST /api/capture/text` | `{ text, title, url }`: a task from text selected in another app (`selectionTaskText` in `core/links.js`) |
@@ -143,8 +143,8 @@ signature offers nothing. `mac/build.sh` leaves both files out of the App Store 
 app: `mac/presence.swift` asks macOS for the seconds since the last input (`CGEventSource.secondsSinceLastEventType`, no
 permission, also in the sandbox) when five minutes without input could be over, and every 3 seconds only while the Mac is
 idle with its screen on. Locked, dark, asleep or with another user in front it waits for macOS to say that this ended. It
-posts each change to `/api/presence`, one at a time and until it is heard, again to a new gateway, and only while GitHub or
-`desk.back` is on (`presence` of the view). The app hands the reply's `back` to the floater (`tro.back`), unless privacy mode is on. Without a word from it, as in a gateway of its own, someone is there. A return checks at once when a
+posts each change to `/api/presence`, one at a time and until it is heard, again to a new gateway, and only while GitHub is
+on (`presence` of the view). Without a word from it, as in a gateway of its own, someone is there. A return checks at once when a
 round is due; when GitHub could not be reached, as right after waking up, it is tried once more after a minute. An account
 that has to wait still does. Nothing of this is stored or logged.
 

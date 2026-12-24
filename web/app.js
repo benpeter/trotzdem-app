@@ -4,8 +4,8 @@ import { foldersText, parseFolders } from '/core/rules.js';
 import { BY_KEY, GROUPS, GROUP_KEYS, GROUP_LABELS, REPEAT_KEYS, REVIEW_KEYS, command, deleteQuestion, find, hintBar, keyList, ranked } from '/commands.js';
 import { createCursor } from '/cursor.js';
 import { createDelete } from '/delete.js';
-import { DESK_MS, deskLines, focusLabel } from '/desk.js';
 import { ON_DONE, PERIOD_KEYS, PERIOD_LABELS, doneText, nothingIn } from '/done.js';
+import { focusLabel } from '/focus.js';
 import { createIdle } from '/idle.js';
 import { linkStep, linkStops, linkWords } from '/links.js';
 import { browse, modelNote, questionOf, shown as shownChoice, shownModel } from '/choice.js';
@@ -786,11 +786,6 @@ function renderFloater() {
   const a = v.active;
   const list = state.floaterTop3 ? v.sections.filter((s) => s.id === 'pinned' || s.id === 'top3').flatMap((s) => s.tasks) : [];
   const met = inShort(v.meetings ?? []);
-  if (state.desk && !met) {
-    const { said, task } = deskLines(state.desk);
-    el.floater.innerHTML = `<div class="f-inner with-where desk"><div class="f-active"><span class="dot"></span><span class="txt">${esc(said)}</span></div><div class="f-where">${esc(task)}</div></div>`;
-    return;
-  }
   const cls = (t) => [t.pinned && 'pin', t.overdue && 'late'].filter(Boolean).join(' ');
   el.floater.innerHTML = `<div class="f-inner${list.length ? ' with-list' : ''}${a?.where && !met ? ' with-where' : ''}" style="--n: ${list.length}">`
     + `<div class="f-active${met ? ' meeting' : a ? '' : ' empty'}"><span class="dot"></span><span class="txt">${met ? esc(met) : a ? textHtml(a, { brief: true }) : 'Nothing in progress'}</span></div>`
@@ -2077,10 +2072,6 @@ function changeSetting(row, step) {
     native.postMessage({ type: 'setCollapseDelay', seconds: nextDelay(state.settings.collapseDelay, step) });
     return;
   }
-  if (row.kind === 'desk') {
-    saveSettings({ desk: { back: !state.settings.gateway.settings.desk.back } });
-    return;
-  }
   if (row.kind === 'update') {
     const g = state.settings.gateway;
     if (row.key === 'look') update({ step: 'answer', yes: !g.settings.updates.check });
@@ -2307,8 +2298,8 @@ function renderSettings() {
     return `‹ ${Math.round(g.settings.suggest.bars[row.key] * 100)}% ›`;
   };
   const { reminders, github, meetings } = g?.settings ?? {};
-  const switches = ['look', 'desk', 'enabled', 'top3', 'github', 'cli', 'back', 'make', 'meetings', 'meetingNotice', 'huddles', 'calendar'];
-  const checked = (row) => (row.kind === 'toggle' ? state.prefs[row.key] : row.key === 'look' ? Boolean(g.settings.updates.check) : row.key === 'desk' ? g.settings.desk.back : row.key === 'meetings' ? meetings.enabled : row.key === 'meetingNotice' ? meetings.notify : row.key === 'huddles' ? meetings.slack : row.key === 'calendar' ? !meetings.skip.includes(row.of) : row.key === 'github' ? github.enabled : row.key === 'cli' ? github.cli : row.key === 'back' ? github.back[row.news] : row.key === 'make' ? github.make[row.news] : row.key === 'top3' ? reminders.top3.enabled : reminders.enabled);
+  const switches = ['look', 'enabled', 'top3', 'github', 'cli', 'back', 'make', 'meetings', 'meetingNotice', 'huddles', 'calendar'];
+  const checked = (row) => (row.kind === 'toggle' ? state.prefs[row.key] : row.key === 'look' ? Boolean(g.settings.updates.check) : row.key === 'meetings' ? meetings.enabled : row.key === 'meetingNotice' ? meetings.notify : row.key === 'huddles' ? meetings.slack : row.key === 'calendar' ? !meetings.skip.includes(row.of) : row.key === 'github' ? github.enabled : row.key === 'cli' ? github.cli : row.key === 'back' ? github.back[row.news] : row.key === 'make' ? github.make[row.news] : row.key === 'top3' ? reminders.top3.enabled : reminders.enabled);
   const isSwitch = (row) => row.kind === 'toggle' || switches.includes(row.key);
   const plain = (text) => `<p class="note">${esc(text)}</p>`;
   const warn = (text) => `<p class="note warn">${esc(text)}</p>`;
@@ -2871,7 +2862,6 @@ function setMode(mode) {
     state.selId = null;
     state.selIndex = 0;
   }
-  state.desk = null;
   if (mode === 'full' && state.mode !== 'full') state.reveal = 'top';
   // Opening the full view brings in what was added to Reminders since the last harvest, and what GitHub says now.
   if (mode === 'full' && state.mode !== 'full') {
@@ -2881,20 +2871,6 @@ function setMode(mode) {
   state.mode = mode;
   document.documentElement.dataset.mode = mode;
   load();
-}
-
-// Someone is back at the desk ({ text, where, step }): the floater says where they stopped, for a while. In the full list it is
-// there anyway.
-let deskTimer;
-function showDesk(back) {
-  if (state.mode === 'full' || !back?.where) return;
-  clearTimeout(deskTimer);
-  state.desk = back;
-  deskTimer = setTimeout(() => {
-    state.desk = null;
-    render();
-  }, DESK_MS);
-  render();
 }
 
 // The native shell's new-task hotkey: the capture prompt, filled with the clipboard text, selected.
@@ -2937,7 +2913,7 @@ const showTextSize = (percent) => toast(`Text ${percent}%`);
 window.tro = {
   voiceOver: (on) => whereClock.hold(on),
   setMode, capture: captureFrom, settings: () => openSettings(), open: openLink, copy: copyText, hotkeys: showHotkeys,
-  collapseDelay: showCollapseDelay, vault: showVault, textSize: showTextSize, githubAdded, commands: toggleCommands, meeting: showMeeting, huddles: showHuddles, back: showDesk,
+  collapseDelay: showCollapseDelay, vault: showVault, textSize: showTextSize, githubAdded, commands: toggleCommands, meeting: showMeeting, huddles: showHuddles,
 };
 
 const events = new EventSource('/api/events');

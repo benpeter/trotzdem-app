@@ -56,7 +56,6 @@ const SWITCHES = {
 const NOTES = {
   updates: (github, updates) => updates.why ?? `This is ${updates.version}. Trotzdem asks GitHub for the latest release, without an account. ⏎ installs it: only one that is signed by the same developer and checked by Apple, and the old one stays until the new one runs.`,
   delay: 'After you go to another app. Coming back in time keeps the full view; esc shrinks it at once. With never it stays, behind the windows of other apps, until you shrink it.',
-  desk: 'After 15 minutes or more away, the floater says for 15 seconds where you stopped, or the first small step. Trotzdem looks only at how long ago the last input was, not at what you type. Not in privacy mode.',
   areas: 'The tasks of a folder belong to its area, without a tag of their own.',
   bars: 'A label is offered when the similar tasks that have it carry this share of their weight. Lower offers more, and more wrong ones.',
   hotkeys: '⏎ records a new one, ⌫ puts the default back.',
@@ -118,7 +117,6 @@ export function settingRows(s, { all = false } = {}) {
     else add('general', 'update', 'now', 'Check now for a new version', { section, act: true, note: 'updates' });
   } else if (g?.updates) add('general', 'update', 'version', 'Version', { section: 'Updates', act: true, note: 'updates' });
   if (s.collapseDelay !== null) add('general', 'delay', 'collapseDelay', 'Shrink to the floater', { section: 'Window', note: 'delay' });
-  if (g && s.native) add('general', 'desk', 'desk', 'Say where I stopped when I’m back at my desk', { section: 'Window', note: 'desk' });
 
   for (const [key, label] of OPTIONS) add('tasks', 'toggle', key, label);
   if (g) {
