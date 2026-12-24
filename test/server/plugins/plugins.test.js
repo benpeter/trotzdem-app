@@ -389,7 +389,7 @@ test('a new version is one line over the list until it is put off, which holds f
   assert.equal(await s.line(), null);
   s.release('1.1.0');
   await s.mine('lookForUpdate');
-  const line = { state: 'plugin', id: 'acme-desk', name: 'Acme Desk', next: '1.1.0' };
+  const line = { state: 'plugin', id: 'acme-desk', name: 'Acme Desk', next: '1.1.0', commit: s.repo.commit };
   assert.deepEqual(await s.line(), line);
   assert.equal((await s.info()).version, '1.0.0');
   await s.mine('later', { commit: s.repo.commit });
@@ -399,7 +399,14 @@ test('a new version is one line over the list until it is put off, which holds f
   assert.equal((await s.info()).update.version, '1.1.0', 'still offered in the settings');
   s.release('1.2.0');
   await s.mine('lookForUpdate');
-  assert.deepEqual(await s.line(), { ...line, next: '1.2.0' });
+  assert.deepEqual(await s.line(), { ...line, next: '1.2.0', commit: s.repo.commit });
+  // Taken back by its maker.
+  s.release('1.0.0');
+  s.repo.commit = 'a'.repeat(40);
+  await s.mine('lookForUpdate');
+  assert.deepEqual([await s.line(), (await s.info()).update], [null, null]);
+  s.release('1.2.0');
+  await s.mine('lookForUpdate');
   // One that is off says nothing.
   await s.mine('set', { enabled: false });
   assert.equal(await s.line(), null);

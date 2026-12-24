@@ -690,6 +690,10 @@ export function createGithub({ api = GITHUB, tasks, repos, settings, save, state
     async file(path, { accept, most }) {
       const say = (message) => { throw new RangeError(message); };
       const tokens = [null, ...await accounts()];
+      // For a repository that was read before, the way that worked is first: null for without an account, else its id.
+      const repo = path.match(/^\/repos\/([^/]+\/[^/]+)\//)[1].toLowerCase();
+      const way = tokens.findIndex((a) => (a?.id ?? null) === state.ways?.[repo]);
+      if (way > 0) tokens.unshift(...tokens.splice(way, 1));
       let limited = false;
       for (const a of tokens) {
         const token = a && await tokenOf(a).catch(() => null);
@@ -710,6 +714,10 @@ export function createGithub({ api = GITHUB, tasks, repos, settings, save, state
           size += c.length;
           if (size > most) say('A file of it is too large');
           chunks.push(c);
+        }
+        if (state.ways?.[repo] !== (a?.id ?? null)) {
+          (state.ways ??= {})[repo] = a?.id ?? null;
+          await state.save();
         }
         return Buffer.concat(chunks).toString('utf8');
       }

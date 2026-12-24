@@ -81,15 +81,11 @@ export function pluginRows(s) {
       own('check', 'Check now', { act: true, shows: p.running ? 'checking…' : p.checked ? { time: p.checked } : 'not checked yet', does: step({ step: 'check' }) });
     }
     own('update', p.update ? `Update to version ${p.update.version}` : 'Check for updates', {
-      act: true, shows: p.update ? 'asks first' : `version ${p.version}`,
-      does: async (ui) => {
-        if (p.update) return ui.ask(`plugin:update:${id}`);
-        await ui.step({ id, step: 'lookForUpdate' });
-        return ui.toast(ui.plugin(id)?.update ? `Version ${ui.plugin(id).update.version} is available.` : `${name} is up to date.`);
-      },
+      act: true, shows: p.looking ? 'checking…' : p.update ? 'asks first' : { time: p.looked, ...(!p.lookError && { first: 'up to date' }) }, warn: p.lookError,
+      does: (ui) => (p.update ? ui.ask(`plugin:update:${id}`) : ui.step({ id, step: 'lookForUpdate' })),
       question: p.update && {
         title: `Update ${name} to version ${p.update.version}?`, lines: p.update.changes.length ? ['New things it can do:', ...p.update.changes] : ['What it can do hasn’t changed.'],
-        Enter: ['Update', step({ step: 'update', commit: p.update.commit })], Escape: [`Keep ${p.version}`, null],
+        Enter: ['Update', step({ step: 'update', commit: p.update.commit })], Escape: [`Keep ${p.version}`, step({ step: 'later', commit: p.update.commit })],
       },
     });
     own('remove', `Remove ${name}`, {

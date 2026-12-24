@@ -20,7 +20,10 @@ const MINUTE = 60_000;
 const EVERY = 5;
 const AWAY = 60;
 const SLACK = 5000;
-const DAY = 24 * 60 * MINUTE;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
+// The page looks for new versions when it opens, unless that was just done.
+const JUST = 5 * MINUTE;
 const MANIFEST = 128 * 1024;
 const CODE = 1024 * 1024;
 const REPO_RE = /^[A-Za-z0-9-]{1,39}\/[\w.-]{1,100}$/;
@@ -37,7 +40,7 @@ export async function createPlugins({ dir, github, keychain = null, sources, tas
   const hostOk = insecure ? (h) => /^127\.0\.0\.1:\d+$/.test(h) : undefined;
   const kept = { plugins: {} };
   try { Object.assign(kept, JSON.parse(await readFile(file, 'utf8'))); } catch { /* none yet */ }
-  const live = new Map();   // id: { signIn, tried, fails, running, error }
+  const live = new Map();   // id: { signIn, tried, fails, running, error, looking, lookError, found }
   let pending = null;       // what was looked at and waits for a yes
   let away = false;
 
@@ -60,7 +63,7 @@ export async function createPlugins({ dir, github, keychain = null, sources, tas
     const { manifest } = kept.plugins[id];
     live.get(id)?.signIn.cancel();
     live.set(id, {
-      tried: -Infinity, fails: 0, running: null, error: null,
+      tried: -Infinity, fails: 0, running: null, error: null, looking: null, lookError: null,
       signIn: createSignIn({ id, manifest, keychain, now, insecure, log, onChange: () => { check(id).catch(() => {}); onChange(); } }),
     });
     sources.add(source(id), keysOf);
@@ -147,11 +150,12 @@ export async function createPlugins({ dir, github, keychain = null, sources, tas
     return l.running;
   }
 
-  // What a repository holds at its newest commit.
-  async function fetchRepo(repo) {
+  // What a repository holds at its newest commit, or null when that is one of `known`.
+  async function fetchRepo(repo, known = []) {
     if (!REPO_RE.test(repo) || repo.split('/').some((x) => /^\.+$/.test(x))) refuse('Enter a GitHub address in the form owner/name, such as acme/desk-plugin.');
     const commit = (await github(`/repos/${repo}/commits/HEAD`, { accept: 'application/vnd.github.sha', most: 200 }))?.trim();
     if (!/^[0-9a-f]{40}$/.test(commit ?? '')) refuse(`Trotzdem couldn’t find ${repo} on GitHub, or none of your GitHub accounts in Trotzdem can see it.`);
+    if (known.includes(commit)) return null;
     const get = (path, most) => github(`/repos/${repo}/contents/${path.split('/').map(encodeURIComponent).join('/')}?ref=${commit}`, { accept: 'application/vnd.github.raw+json', most });
     const manifest = readManifest(await get(FILE, MANIFEST) ?? refuse(`${repo} is on GitHub, but it isn’t a Trotzdem plugin.`), { hostOk });
     const code = await get(manifest.main, CODE) ?? broken(`${manifest.main} is missing`);
@@ -166,15 +170,34 @@ export async function createPlugins({ dir, github, keychain = null, sources, tas
     wake(manifest.id);
   }
 
-  async function lookForUpdate(id) {
-    const p = the(id);
-    p.looked = now();
-    const found = await fetchRepo(p.repo);
-    if (found.manifest.id !== id) refuse('A different plugin is now at that GitHub address. Remove this one and add it again.');
-    p.latest = found.commit === p.commit ? null : { commit: found.commit, version: found.manifest.version, changes: newRights(p.manifest, found.manifest) };
-    live.get(id).found = p.latest ? found : null;
-    await save();
+  // looked: when a look was finished; missed: when one failed after that, so the next is in an hour.
+  async function lookOnce(id, p, l) {
+    try {
+      const found = await fetchRepo(p.repo, p.latest ? [l.found?.commit] : [p.commit]);
+      if (found && found.manifest.id !== id) refuse('A different plugin is now at that GitHub address. Remove this one and add it again.');
+      if (kept.plugins[id] !== p) return;
+      if (found && hash(found.code) === p.sha256 && JSON.stringify(found.manifest) === JSON.stringify(p.manifest)) Object.assign(p, { commit: found.commit, latest: null });
+      else if (found) {
+        p.latest = { commit: found.commit, version: found.manifest.version, changes: newRights(p.manifest, found.manifest) };
+        l.found = found;
+      }
+      Object.assign(p, { looked: now(), missed: null });
+      l.lookError = null;
+    } catch (e) {
+      p.missed = now();
+      l.lookError = clean(e.message, 400);
+      throw e;
+    } finally { if (kept.plugins[id] === p) await save(); }
   }
+  function lookForUpdate(id) {
+    const [p, l] = [the(id), live.get(id)];
+    l.looking ??= lookOnce(id, p, l).finally(() => { l.looking = null; onChange(); });
+    onChange();
+    return l.looking;
+  }
+  // As lookForUpdate, for when nobody waits for it; the row says what went wrong.
+  const looks = (id) => lookForUpdate(id).catch((e) => log(`${source(id)}: ${e.message}`));
+  const lastLook = (p) => Math.max(p.looked, p.missed ?? 0);
 
   const steps = {
     // { repo }: what it is and may do, before anything of it is kept or run.
@@ -192,7 +215,16 @@ export async function createPlugins({ dir, github, keychain = null, sources, tas
       await put(found, { enabled: true, allowed: {}, settings: {}, options: {}, skipped: [], first: true, since: now(), looked: now(), checked: null });
       check(found.manifest.id);
     },
-    async lookForUpdate({ id }) { await lookForUpdate(id); },
+    async lookForUpdate({ id }) { await looks(id); },
+    // The page is there.
+    opened() { for (const [id, p] of Object.entries(kept.plugins)) if (now() - lastLook(p) >= JUST) looks(id); },
+    // Not this version; the settings still offer it.
+    async later({ id, commit }) {
+      const p = the(id);
+      if (p.latest?.commit !== commit) return;
+      p.hidden = p.latest.version;
+      await save();
+    },
     async update({ id, commit }) {
       const p = the(id);
       if (live.get(id).found?.commit !== commit) await lookForUpdate(id);
@@ -281,12 +313,17 @@ export async function createPlugins({ dir, github, keychain = null, sources, tas
           signIn: { type: p.manifest.signIn.type, page: p.manifest.signIn.page ?? null, note: p.manifest.signIn.note ?? null, ready: signed, waiting, error },
           touches: p.manifest.touches, allowed: allowedOf(p), pages: p.manifest.settings, settings: settingsOf(p), options: p.options, error: l.error, running: Boolean(l.running), checked: p.checked,
           skipped: p.skipped.length, untouched: await sources.release(source(id), '', { count: true }),
-          update: p.latest,
+          update: p.latest, looked: new Date(p.looked).toISOString(), looking: Boolean(l.looking), lookError: l.lookError,
         });
       }
       return { list, pending: pending && { id: pending.manifest.id, repo: pending.repo, commit: pending.commit, name: pending.manifest.name, version: pending.manifest.version, about: pending.manifest.about, rights: rightsOf(pending.manifest).map((r) => r.text) } };
     },
     on: () => Object.values(kept.plugins).some((p) => p.enabled),
+    // The line over the list: { state: 'plugin', id, name, next: its version, commit }, or null.
+    line() {
+      const [id, p] = Object.entries(kept.plugins).find(([, x]) => x.enabled && x.latest && ![x.manifest.version, x.hidden].includes(x.latest.version)) ?? [];
+      return id ? { state: 'plugin', id, name: p.manifest.name, next: p.latest.version, commit: p.latest.commit } : null;
+    },
     presence(gone) { away = gone; },
     // Once a minute.
     async tick() {
@@ -295,9 +332,9 @@ export async function createPlugins({ dir, github, keychain = null, sources, tas
         if (!p.enabled) continue;
         const pause = Math.max(away ? AWAY : EVERY, Math.min(EVERY * 2 ** l.fails, 60)) * MINUTE;
         if (now() - l.tried >= pause - SLACK) await check(id);
-        if (kept.plugins[id] === p && now() - p.looked >= DAY) await lookForUpdate(id).then(onChange, (e) => log(`${source(id)}: ${e.message}`));
+        if (kept.plugins[id] === p && now() - p.looked >= DAY && now() - lastLook(p) >= HOUR - SLACK) await looks(id);
       }
     },
-    idle: async () => { for (const l of live.values()) await l.running; await last; },
+    idle: async () => { for (const l of live.values()) { await l.running; await l.looking?.catch(() => {}); } await last; },
   };
 }

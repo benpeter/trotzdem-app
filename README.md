@@ -588,7 +588,7 @@ A plugin makes tasks from another service, the way Trotzdem does it with GitHub.
 - Add one in the settings (`⌘,`) under Plugins: `⏎`, then type its address on GitHub right there, such as `acme/desk-plugin`. You see which servers it asks, how it signs in and what it sets on your tasks before you say yes.
 - It has its own settings there, such as which customer means which project and area. In such a table, `⏎` on a row lets you type what the tasks get: `+bakery #a/work !2`. The names in use are offered.
 - It can put tasks in your top 3 or pin them only if you turn that on.
-- A new version waits for your yes, and says what more it may do.
+- A new version is one line over the list: `↑` `⏎` shows what more it may do and asks, `esc` puts it off until the next version. Trotzdem looks once a day and when you open the page; nothing is installed without your yes.
 - When you remove it, you choose whether the tasks you haven't changed stay.
 
 A plugin runs apart from everything else. It can't read your notes, your files or your sign-in, and reaches only the servers it named. It does get what you choose in its own settings, including names of projects, areas, tags and people, and could send that to those servers. It also acts there as you, so add only plugins you trust.

@@ -572,6 +572,7 @@ const updateBusy = (u) => ['getting', 'checking', 'ready', 'installing'].include
 function updateHtml() {
   const u = updateLine();
   if (!u) return '';
+  if (u.state === 'plugin') return pluginLine(u); // download only
   const on = onUpdate();
   const button = (does, key, text) => `<button data-update="${does}">${key ? `<b>${key}</b> ` : ''}${text}</button>`;
   const yes = on ? '⏎' : '↑ ⏎';
@@ -583,6 +584,15 @@ function updateHtml() {
     : updateBusy(u) ? '' : button('yes', yes, u.state === 'link' ? 'opens its page' : u.error ? 'tries again' : 'installs it') + button('news', '', 'what’s new') + button('no', no, 'not now');
   return `<p class="update${on ? ' sel' : ''}"><span>${esc(words)}</span>${buttons}</p>`;
 }
+// Download only, from here
+// A new version of a plugin (server/plugins/), in the same place: it leads to the question on its page.
+function pluginLine(u) {
+  const on = onUpdate();
+  return `<p class="update${on ? ' sel' : ''}"><span>${esc(`${u.name} ${u.next} is out`)}</span><button data-update="yes"><b>${on ? '⏎' : '↑ ⏎'}</b> what’s new</button><button data-update="no">${on ? '<b>esc</b> ' : ''}not now</button></p>`;
+}
+const pluginNews = ({ id }) => openSettings('plugins', `plugin:update:${id}`);
+const pluginLater = ({ id, commit }) => request('/api/plugins', { step: 'later', id, commit }).then(() => load(), handleError);
+// to here.
 async function update(body) {
   try {
     const g = await request('/api/update', body);
@@ -597,10 +607,15 @@ async function update(body) {
 function updateYes() {
   const u = updateLine() ?? state.view?.update;
   if (!u || updateBusy(u)) return null;
+  if (u.state === 'plugin') return pluginNews(u); // download only
   if (u.ask) return update({ step: 'answer', yes: true });
   return u.state === 'link' ? openUrl(u.url) : update({ step: 'get' });
 }
-const updateNo = () => (updateLine()?.ask ? update({ step: 'answer', yes: false }) : updateBusy(updateLine()) ? null : update({ step: 'hide' }));
+function updateNo() {
+  const u = updateLine();
+  if (u.state === 'plugin') return pluginLater(u); // download only
+  return u.ask ? update({ step: 'answer', yes: false }) : updateBusy(u) ? null : update({ step: 'hide' });
+}
 // The new version is there and checked: the app quits, and the new one opens where this one was. Not while something is typed.
 let restarting = false;
 async function restart() {
@@ -1832,7 +1847,8 @@ function emptyHome({ now, next, later, wf, inbox }) {
 // ↑ ↓ go to the rows, where space or ⏎ switches and ← → change a value. ⌘1 to ⌘6 and tab change the page, esc closes. on:
 // the id of the row one is on, null in the field; sel: where that row is.
 let lastPage = PAGES[0].id;
-function openSettings(page = state.view?.noAccount ? 'github' : lastPage) {
+// ask: the row whose question is open.
+function openSettings(page = state.view?.noAccount ? 'github' : lastPage, ask = null) {
   lastPage = page;
   el.find.value = '';
   state.settings = { page, on: null, sel: -1, gateway: null, hotkeys: null, huddles: null, recording: null, collapseDelay: null, vault: null };
@@ -1842,7 +1858,11 @@ function openSettings(page = state.view?.noAccount ? 'github' : lastPage) {
   native?.postMessage({ type: 'huddles' });
   native?.postMessage({ type: 'vault' });
   render();
-  loadSettings();
+  loadSettings().then(() => {
+    if (ask && state.settings) Object.assign(state.settings, { on: ask, sel: 0, ask });
+    render();
+    if (page === 'plugins') pluginsShown(); // download only
+  });
 }
 
 // The rows that show: those of the page, or what was found.
@@ -1878,12 +1898,13 @@ function settingsPage(page, on = null) {
   el.options.scrollTop = 0;
   if (on) Object.assign(s, { on, sel: 0 });
   else toSetting(stay ? 0 : -1);
+  if (page === 'plugins') pluginsShown(); // download only
 }
 // To a setting that was found, on its page; one that waits for a switch leads to that switch.
 const showSetting = (row) => settingsPage(row.page, row.first ?? row.id);
 
 function loadSettings() {
-  request('/api/settings').then(showSettings, () => {});
+  return request('/api/settings').then(showSettings, () => {});
 }
 function showSettings(g) {
   if (!state.settings) return;
@@ -1940,11 +1961,9 @@ const hasQuestion = (row) => Boolean(row.question) && (row.asking || state.setti
 const settingsUi = {
   // Download only, from here
   step: (body) => request('/api/plugins', body).then((g) => { showSettings(g); if (g.open) openUrl(g.open); }),
-  plugin: (id) => state.settings?.gateway.plugins.list.find((p) => p.id === id),
   token: (id) => native.postMessage({ type: 'pluginToken', id }),
   // to here.
   open: openUrl,
-  toast,
   ask(id) { state.settings.ask = id; },
   on(id) { if (state.settings) Object.assign(state.settings, { on: id, sel: 0 }); },
   // A line to type, right under the row one is on: what it is called, what it starts with, and done(value), which may throw what is
@@ -2307,6 +2326,8 @@ function githubAdded(text, ok) {
 }
 
 // Download only, from here
+// Their page is there: time to look for new versions (server/plugins/).
+const pluginsShown = () => request('/api/plugins', { step: 'opened' }).then(showSettings, () => {});
 // The Mac app is back with the token for a plugin, or with what is wrong.
 function pluginToken(text, ok) {
   toast(ok ? 'Your access key is saved in this Mac’s keychain.' : text);
@@ -2415,7 +2436,7 @@ function renderSettings() {
   const typed = el.find.value.trim();
   const value = (row) => {
     if (row.needs) return `<span class="size">${esc(row.needs)}</span>`;
-    if (row.shows) return esc(row.shows.time ? `last checked ${timeLabel(row.shows.time)}` : row.shows);
+    if (row.shows) return esc(row.shows.time ? [row.shows.first, `last checked ${timeLabel(row.shows.time)}`].filter(Boolean).join(', ') : row.shows);
     if (row.kind === 'link') return row.key === 'licences' && native ? 'opens the list' : 'opens the browser';
     if (row.kind === 'hotkey') {
       const h = state.settings.hotkeys[row.key];
