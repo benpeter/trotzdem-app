@@ -161,16 +161,16 @@ test('to pick what isn’t allowed yet asks right there, and a no leaves the cho
 
 test('what the rows promise is what happens', () => {
   const remove = (x) => inside([plugin(x)]).at(-1).question;
-  assert.deepEqual(remove().lines, ['Its settings are deleted, and you are signed out.', 'Its tasks stay.']);
+  assert.deepEqual(remove().lines, ['Deletes settings and signs you out.', 'Its tasks stay.']);
   // Nobody is signed out who wasn't signed in.
-  assert.equal(remove({ enabled: false, signIn: { type: 'oauth', ready: false } }).lines[0], 'Its settings are deleted.');
-  assert.equal(remove({ signIn: { type: 'none', ready: true } }).lines[0], 'Its settings are deleted.');
+  assert.equal(remove({ enabled: false, signIn: { type: 'oauth', ready: false } }).lines[0], 'Deletes settings.');
+  assert.equal(remove({ signIn: { type: 'none', ready: true } }).lines[0], 'Deletes settings.');
   assert.deepEqual([remove({ untouched: 3 }).lines[1], remove({ untouched: 1 }).lines[1]], [
-    'You haven’t changed 3 of its open tasks. Keep them, or remove them too? The ones you changed stay.', 'You haven’t changed 1 of its open tasks. Keep it, or remove it too? The ones you changed stay.']);
+    'Remove 3 unchanged tasks too? Changed tasks stay.', 'Remove 1 unchanged task too? Changed tasks stay.']);
   assert.deepEqual([3, 1].map((n) => { const q = remove({ untouched: n }); return [q.Enter[0], q.t[0]]; }), [['Remove, keep the tasks', 'Remove with those tasks'], ['Remove, keep the task', 'Remove with that task']]);
   // One that is turned off isn't looked at once a day (server/plugins/index.js).
   const look = (enabled) => row(rows([plugin({ enabled })]), 'Look for a new version').says;
-  assert.deepEqual([look(true), look(false)], ['Trotzdem also looks once a day, and when you open this page.', 'Trotzdem also looks when you open this page.']);
+  assert.deepEqual([look(true), look(false)], ['Checks daily and when you open this page.', 'Checks when you open this page.']);
 });
 
 test('in the search each row says which plugin it is of, and is found by its name', () => {

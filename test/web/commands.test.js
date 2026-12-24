@@ -48,8 +48,8 @@ test('delete is next to cancel, and both say what becomes of the line', () => {
   assert.equal(found('delete', { items: [task(), task({ id: 'a:2' })] })[0], 'Delete the tasks…');
   assert.ok(!ids({ items: [] }).includes('delete'));
   const text = (id) => HELP.find((r) => r.id === id).text;
-  assert.equal(text('cancel'), 'cancel: the line stays in the note, marked as cancelled');
-  assert.equal(text('delete'), 'delete: the line goes from the note. It asks first, ⌫ again does it');
+  assert.equal(text('cancel'), 'Cancel task, keep its line in the note');
+  assert.equal(text('delete'), 'Delete task and its line in the note');
 });
 
 test('what the question before a delete says', () => {
@@ -107,6 +107,7 @@ test('the best match first: by name, by shortcut, by other words', () => {
   assert.equal(found('cmd z', { undo: true })[0], 'Undo');
   assert.equal(found('x')[0], 'Done');
   assert.equal(found('shift r')[0], 'Repeat…');
+  assert.equal(found('bigger text')[0], 'Larger text');
   assert.ok(found('font').includes('Larger text') && found('font').includes('Normal text size'));
   assert.deepEqual(found('PR', { github: true, link: 'x' }).filter((n) => /GitHub/.test(n)), ['Check GitHub now']);
   assert.deepEqual(found('qqq'), []);
@@ -150,23 +151,25 @@ test('the App Store edition says nothing of Slack or GitHub CLI', () => {
   const all = { slack: false, github: true, link: 'x', undo: true, active: task(), group: 'area', filter: { area: 'home' }, screen: 'daily' };
   const text = JSON.stringify([commandsFor(ctx(all)), choicesFor(ctx(all))]) + list(all);
   assert.doesNotMatch(text, /slack|GitHub CLI|\bgh\b|download/i);
-  assert.match(list(all), /the mail selected in Mail or the page open in Chrome or Safari, linking to it/);
-  assert.match(list(all), /open the task's link: its mail \(✉ on the row\) or web page/);
-  assert.match(list(), /the mail selected in Mail, the page open in Chrome or Safari, or the Slack message or thread you're on, linking to it/);
-  assert.match(list(), /its mail \(✉ on the row\), Slack message \(the bubble\) or web page/);
+  assert.match(list(all), /Save task from Mail or browser/);
+  assert.match(list(all), /Open mail, web or GitHub link/);
+  assert.match(list(), /Save task from Mail, Slack or browser/);
+  assert.match(list(), /Open mail, Slack, web or GitHub link/);
 });
 
 test('the key list has every key once, in its groups, each command on a line of its own', () => {
   const rows = keyList('', ctx());
   assert.deepEqual([...new Set(rows.map((r) => r.group))], ['task', 'find', 'views', 'app', 'window']);
-  assert.match(list(), /^⌘\+ larger text$/m);
-  assert.match(list(), /^2 tier: next$/m);
-  assert.match(list(), /^⌘K all commands/m);
+  assert.match(list(), /^⌘\+ Make text larger$/m);
+  assert.match(list(), /^2 Move to next$/m);
+  assert.match(list(), /^⌘K Find any command or setting/m);
+  // Short enough to scan.
+  for (const r of rows) assert.ok(r.text.split(' ').length <= 10, r.text);
   const run = rows.map((r) => r.id).filter(Boolean);
   assert.equal(new Set(run).size, run.length);
   // The shortcuts the person changed, not the ones it came with.
-  assert.match(list(), /^⌥⌘\[ new task from anywhere/m);
-  assert.match(list({ hotkeys: { capture: { spec: 'cmd+opt+n' } } }), /^⌥⌘N new task from anywhere/m);
+  assert.match(list(), /^⌥⌘\[ Add task from anywhere/m);
+  assert.match(list({ hotkeys: { capture: { spec: 'cmd+opt+n' } } }), /^⌥⌘N Add task from anywhere/m);
 });
 
 test('the key list narrows as the menu does; what cannot run now is there to read, not to choose', () => {
@@ -178,7 +181,7 @@ test('the key list narrows as the menu does; what cannot run now is there to rea
   assert.equal(keys('clipboard')[0].id, null);
   assert.deepEqual(keys('qqq'), []);
   const [undo] = keys('undo');
-  assert.deepEqual([undo.text, undo.id], ['undo', null]);
+  assert.deepEqual([undo.text, undo.id], ['Undo last change', null]);
   assert.equal(keys('undo', { undo: true })[0].id, 'undo');
   assert.equal(keys('several')[0].id, null);
   // The letters that matched are those of the line shown.
@@ -188,10 +191,12 @@ test('the key list narrows as the menu does; what cannot run now is there to rea
 });
 
 const bar = (x) => hintBar(ctx(x)).map((r) => `${r.key} ${r.label}`);
+const MENU = '⌘K find anything';
 
-test('the hint bar: three keys that stay, three for this task, the menu and the list', () => {
+test('the hint bar: the menu of commands first, then three keys that stay and three for this task', () => {
   const plain = bar();
-  assert.deepEqual(plain, ['⏎ work on', 'x done', 'n new', 'd due', 's snooze', 'w waiting', '⌘K commands', '? keys']);
+  assert.deepEqual(plain, [MENU, '⏎ work on', 'x done', 'n new', 'd due', 's snooze', 'w waiting']);
+  assert.deepEqual(hintBar(ctx()).map((r) => Boolean(r.first)), [true, false, false, false, false, false, false]);
   const cases = {
     inbox: [{ item: { tier: null } }, ['1 2 3 now, next, later', 'a area']],
     overdue: [{ item: { tier: 'now', overdue: true } }, ['d due', 's snooze']],
@@ -202,21 +207,21 @@ test('the hint bar: three keys that stay, three for this task, the menu and the 
   };
   for (const [name, [x, first]] of Object.entries(cases)) {
     const keys = bar(x);
-    assert.deepEqual(keys.slice(0, 3), plain.slice(0, 3), name);
-    assert.deepEqual(keys.slice(3, 3 + first.length), first, name);
-    assert.deepEqual(keys.slice(-2), ['⌘K commands', '? keys'], name);
-    assert.ok(keys.length <= 9, `${name}: ${keys.length}`);
+    assert.deepEqual(keys.slice(0, 4), plain.slice(0, 4), name);
+    assert.deepEqual(keys.slice(4, 4 + first.length), first, name);
+    assert.ok(!keys.some((x) => x.startsWith('? ')), name);
+    assert.ok(keys.length <= 8, `${name}: ${keys.length}`);
   }
 });
 
 test('the hint bar says how to get back, that a review is due, and what several tasks take', () => {
-  assert.equal(bar({ back: 'clear filter' }).at(-3), 'esc clear filter');
-  assert.match(bar({ reviewsDue: ['daily'] }).at(-3), /^r .*review/);
+  assert.equal(bar({ back: 'clear filter' }).at(-1), 'esc clear filter');
+  assert.match(bar({ reviewsDue: ['daily'] }).at(-1), /^r .*review/);
   assert.doesNotMatch(bar({ reviewsDue: ['daily'], screen: 'daily' }).join(), /^r /m);
-  assert.deepEqual(bar({ items: [task(), task({ id: 'a:2' })] }), ['x done', 'd due', 's snooze', 'w waiting', 'a area', 'esc just one', '⌘K commands', '? keys']);
+  assert.deepEqual(bar({ items: [task(), task({ id: 'a:2' })] }), [MENU, 'x done', 'd due', 's snooze', 'w waiting', 'a area', 'esc just one']);
   // Nothing selected: the same places, so the bar does not jump.
-  assert.deepEqual(bar({ items: [] }).slice(0, 5), ['⏎ work on', 'x done', 'n new', 'i inbox', '⌘/ all tasks']);
-  assert.deepEqual(bar({ items: [], screen: 'inbox', back: 'home' }).slice(3), ['⌘/ all tasks', '/ search', 'esc home', '⌘K commands', '? keys']);
+  assert.deepEqual(bar({ items: [] }).slice(0, 6), [MENU, '⏎ work on', 'x done', 'n new', 'i inbox', '⌘/ all tasks']);
+  assert.deepEqual(bar({ items: [], screen: 'inbox', back: 'home' }).slice(4), ['⌘/ all tasks', '/ search', 'esc home']);
   // A waiting task is not in the inbox, so it needs no tier.
   assert.doesNotMatch(bar({ item: { tier: null, wf: true } }).join(), /1 2 3/);
 });
@@ -237,8 +242,8 @@ test('names in use for a field: best match first with its letters, all of them w
 
 test('⏎ says pause on the active task, in the hint bar, the menu and the key list', () => {
   const on = { item: { active: true }, active: task({ active: true }) };
-  assert.deepEqual(hintBar(ctx(on))[0], { key: '⏎', label: 'pause' });
-  assert.deepEqual(hintBar(ctx())[0], { key: '⏎', label: 'work on' });
+  assert.deepEqual(hintBar(ctx(on))[1], { key: '⏎', label: 'pause' });
+  assert.deepEqual(hintBar(ctx())[1], { key: '⏎', label: 'work on' });
   assert.equal(hintBar(ctx(on)).filter((x) => x.label === 'pause').length, 1);
   const row = (x) => commandsFor(ctx(x)).filter((r) => ['activate', 'pause'].includes(r.id)).map((r) => [r.name, r.key]);
   assert.deepEqual(row(on), [['Pause', '⏎ .']]);
@@ -257,19 +262,19 @@ test('! is the key for priority, u is free', () => {
 
 test('← → stay in the task and go through its links; with ⌘ they are the jumps in the list', () => {
   assert.deepEqual(['ArrowRight', 'ArrowLeft', '⌘ArrowRight', '⌘ArrowLeft', 'End', 'Home'].map((k) => BY_KEY.get(k)), ['linkNext', 'linkBack', 'last', 'before', 'last', 'first']);
-  assert.match(list(), /^→ highlight the task's first link, then the next/m);
-  assert.match(list(), /^← back one link, from the first to the task$/m);
-  assert.match(list(), /^⌘← back to the row you were on before the cursor jumped; again: the first row$/m);
-  assert.match(list(), /^⌘→ the last row$/m);
-  assert.match(list(), /^o ⌘⏎ open the highlighted link; without one the note/m);
+  assert.match(list(), /^→ Highlight next link in task/m);
+  assert.match(list(), /^← Highlight previous link$/m);
+  assert.match(list(), /^⌘← Jump back to previous row$/m);
+  assert.match(list(), /^⌘→ Jump to last row$/m);
+  assert.match(list(), /^o ⌘⏎ Open task note or highlighted link$/m);
 });
 
 test('with a link highlighted the hint bar and the menu name what opens', () => {
   const on = { link: 'x', links: 3, at: { name: 'web-shop#12' }, back: 'back to the task' };
-  assert.deepEqual(bar(on).slice(0, 3), ['⏎ o open web-shop#12', 'x done', 'n new']);
+  assert.deepEqual(bar(on).slice(1, 4), ['⏎ o open web-shop#12', 'x done', 'n new']);
   assert.ok(bar(on).includes('← → links') && bar(on).includes('esc back to the task'));
   assert.ok(!bar({ ...on, links: 1 }).includes('← → links'));
-  assert.deepEqual(bar({ ...on, item: { active: true }, active: task({ active: true }) })[0], '⏎ o open web-shop#12');
+  assert.deepEqual(bar({ ...on, item: { active: true }, active: task({ active: true }) })[1], '⏎ o open web-shop#12');
   assert.equal(names(on).note, 'Open web-shop#12');
   assert.deepEqual(commandsFor(ctx(on)).find((r) => r.id === 'note').key, 'o ⌘⏎');
   assert.equal(found('open', on)[0], 'Open web-shop#12');
@@ -290,7 +295,7 @@ test('⌘⏎ is o, but finishes a review where one is open', () => {
 
 test('a folder without tasks offers the first tasks, and they can go again in one step', () => {
   const offer = { items: [], tour: 'offer' };
-  assert.deepEqual(bar(offer), ['⏎ show me how it works', 'esc start empty', 'n new', '⌘K commands', '? keys']);
+  assert.deepEqual(bar(offer), [MENU, '⏎ show me how it works', 'esc start empty', 'n new']);
   assert.ok(ids(offer).includes('tour') && !ids(offer).includes('tourEnd'));
   assert.ok(!bar({ ...offer, screen: 'inbox' }).includes('esc start empty'));
   const on = { tour: { left: ['due'], lines: 5 } };
@@ -310,17 +315,21 @@ test('a question about someone in a meeting is answered with one key, and the me
   assert.deepEqual(['personOther', 'personNone', 'meetingAway'].map((id) => names(q)[id]), ['Another tag for Tobias Example…', 'Nobody I have a tag for', 'Put the meeting away']);
   assert.equal(names({ question: { meeting: 'Team weekly', tag: 'team' } }).personYes, 'Yes, the meeting is @team');
   assert.equal(found('meeting', q)[0], 'Put the meeting away');
-  assert.equal(bar({ back: 'put away' }).at(-3), 'esc put away');
-  assert.deepEqual(bar(q).slice(0, 3), ['y yes', '⇧Y another tag', '⇧N nobody']);
-  assert.deepEqual(bar({ question: { meeting: 'Team weekly', tag: 'team' } }).slice(0, 3), ['y yes', '⇧Y another tag', '⇧N no']);
-  assert.deepEqual(bar({ ...q, item: null, back: 'put away' }).slice(3), ['esc put away', '⌘K commands', '? keys']);
+  assert.equal(bar({ back: 'put away' }).at(-1), 'esc put away');
+  assert.deepEqual(bar(q).slice(1, 4), ['y yes', '⇧Y another tag', '⇧N nobody']);
+  assert.deepEqual(bar({ question: { meeting: 'Team weekly', tag: 'team' } }).slice(1, 4), ['y yes', '⇧Y another tag', '⇧N no']);
+  assert.deepEqual(bar({ ...q, item: null, back: 'put away' }).slice(4), ['esc put away']);
+});
+
+test('what came with each version is found in the menu', () => {
+  for (const typed of ['changelog', 'what’s new', 'whats new', 'release notes']) assert.ok(found(typed).includes(names().changelog), typed);
 });
 
 test('on the line about a new version the hint bar says what ⏎ does, and nothing while it is being fetched', () => {
-  const line = (update, updateBusy = false) => bar({ onUpdate: true, updateBusy, update, back: updateBusy ? null : 'not now' }).slice(0, 2);
+  const line = (update, updateBusy = false) => bar({ onUpdate: true, updateBusy, update, back: updateBusy ? null : 'not now' }).slice(1, -1);
   assert.deepEqual(line({ ask: true }), ['⏎ yes', '↓ to the tasks']);
-  assert.deepEqual(line({ state: 'new' }), ['⏎ install', '↓ to the tasks']);
-  assert.deepEqual(line({ state: 'link' }), ['⏎ open its page', '↓ to the tasks']);
+  assert.deepEqual(line({ state: 'out' }), ['⏎ install', 'l what’s new', '↓ to the tasks']);
+  assert.deepEqual(line({ state: 'link' }), ['⏎ open its page', 'l what’s new', '↓ to the tasks']);
   assert.deepEqual(line({ state: 'plugin', says: true }), ['⏎ show it', '↓ to the tasks']);
   assert.deepEqual(line({ state: 'plugin', says: false }), ['⏎ show it', '↓ to the tasks']);
   assert.ok(!bar({ onUpdate: true, updateBusy: true, update: { state: 'getting' }, back: null }).some((x) => /install|not now/.test(x)));

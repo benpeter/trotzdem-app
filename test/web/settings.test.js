@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { PAGES, lacksOf, noteOf, pageRows, search, settingRows, delayLabel, nextDelay } from '../../web/settings.js';
+import { LINKS, PAGES, asCommands, lacksOf, noteOf, pageRows, search, settingRows, delayLabel, nextDelay } from '../../web/settings.js';
 import { COMMANDS } from '../../web/commands.js';
 
 const account = { id: 'k1', login: 'priya-example', source: 'token' };
@@ -26,12 +26,12 @@ const off = (x = {}) => {
 };
 const store = (s) => { s.huddles = null; s.slack = false; s.gateway.github.cli = false; s.gateway.updates = null; return s; };
 const MADE = ['someone asks you for a review', 'changes are requested on your pull request', 'an issue is assigned to you', 'someone mentions you', 'your team is asked for a review', 'checks fail on your pull request'].map((x) => `New task when ${x}`);
-const NEW = ['While you’re away', 'Create new tasks when someone on GitHub needs you', ...MADE, 'Look for a new version of Trotzdem once a day', 'Look for a new version of Trotzdem now'];
+const NEW = ['While you’re away', 'Create new tasks when someone on GitHub needs you', ...MADE, 'Check for updates once a day', 'Check for updates now'];
 const labels = (list) => list.map((r) => r.label);
 
 // Every row the settings had as one long page, up to 35dc903.
 const BEFORE = [
-  'Link pull requests and issues on GitHub in the text of tasks', 'Suggest an area, project, tags and waiting for from similar tasks', 'Ask where you stopped when you pause or switch tasks', 'Ask for a first small step when you snooze a task for the third time',
+  'Link GitHub pull requests and issues in tasks', 'Suggest labels from similar tasks', 'Ask where you stopped when pausing or switching', 'Ask for a first step on a third snooze',
   'Show or hide Trotzdem', 'New task from the clipboard', 'Task from Mail, Slack or the browser', 'Privacy', 'Shrink to the floater', 'Folder', 'Areas by folder',
   'Model', 'Area', 'Project', 'Tags', 'Waiting for',
   'Show today’s top 3 in Reminders, on iPhone and Watch too', 'Move a Reminders list into the inbox', 'List', 'In Reminders',
@@ -42,8 +42,8 @@ const BEFORE = [
 
 test('nothing is lost: every setting of the long page is on one of the pages, once', () => {
   const all = PAGES.flatMap((p) => pageRows(on(), p.id));
-  assert.deepEqual(labels(all).filter((l) => !['Privacy policy', 'Source code', 'Licences'].includes(l)).sort(), [...BEFORE, ...NEW].sort());
-  assert.deepEqual(['Privacy policy', 'Source code', 'Licences'].filter((l) => !labels(all).includes(l)), []);
+  assert.deepEqual(labels(all).filter((l) => !['What’s new', 'Privacy policy', 'Source code', 'Licences'].includes(l)).sort(), [...BEFORE, ...NEW].sort());
+  assert.deepEqual(['What’s new', 'Privacy policy', 'Source code', 'Licences'].filter((l) => !labels(all).includes(l)), []);
   assert.equal(all.length, settingRows(on()).length);
   assert.equal(new Set(all.map((r) => r.id)).size, all.length, 'each has an id of its own');
   const none = on({}, { github: { cli: false, tokens: true, accounts: [], missing: [] } });
@@ -53,13 +53,13 @@ test('nothing is lost: every setting of the long page is on one of the pages, on
 test('the pages, in their order, and what is on them', () => {
   assert.deepEqual(PAGES.map((p) => p.name), ['General', 'Tasks', 'Meetings', 'Reminders', 'GitHub', 'Shortcuts', 'Plugins']);
   const page = (id) => labels(pageRows(on(), id));
-  assert.deepEqual(page('general'), ['Folder', 'Areas by folder', 'Look for a new version of Trotzdem once a day', 'Look for a new version of Trotzdem now', 'Shrink to the floater', 'Privacy policy', 'Source code', 'Licences']);
+  assert.deepEqual(page('general'), ['Folder', 'Areas by folder', 'Check for updates once a day', 'Check for updates now', 'Shrink to the floater', 'What’s new', 'Privacy policy', 'Source code', 'Licences']);
   assert.deepEqual(page('shortcuts'), ['Show or hide Trotzdem', 'New task from the clipboard', 'Task from Mail, Slack or the browser', 'Privacy']);
   assert.deepEqual(page('meetings').slice(0, 5), ['Show what I have for the people in a meeting', 'Show it before the meeting', 'Send a notification then', 'Also for Slack huddles', 'Who is who']);
   // Off, a page has the switch.
   assert.deepEqual(['meetings', 'reminders', 'github'].map((id) => pageRows(off(), id).length), [1, 2, 1]);
   // Before the gateway and the app answered, and in a browser without the app.
-  assert.deepEqual(labels(settingRows({ ...off(), gateway: null, hotkeys: null, collapseDelay: null, vault: null })), [...BEFORE.slice(0, 4), 'Privacy policy', 'Source code', 'Licences']);
+  assert.deepEqual(labels(settingRows({ ...off(), gateway: null, hotkeys: null, collapseDelay: null, vault: null })), [...BEFORE.slice(0, 4), 'What’s new', 'Privacy policy', 'Source code', 'Licences']);
 });
 
 test('the search finds a setting by its name, its page, its section and what is said about it', () => {
@@ -158,13 +158,28 @@ test('tasks from GitHub: one switch, and what counts once it is on', () => {
   assert.equal(search('mentions', off()).find((r) => r.label === 'New task when someone mentions you').first, 'github:github');
 });
 
+test('⌘K finds single settings too, and leads to the row, or to the switch it waits for', () => {
+  const of = (typed, s = on()) => asCommands(typed, s).map(({ name, page, on: row }) => [name, page, row]);
+  assert.deepEqual(of('shrink'), [['Settings: Shrink to the floater', 'general', 'delay:collapseDelay']]);
+  assert.deepEqual(of('someone mentions', off()), [['Settings: New task when someone mentions you', 'github', 'github:github']]);
+  const [first] = asCommands('shrink', on());
+  assert.equal(first.at.map((i) => first.name[i]).join(''), 'Shrink');
+  // What the menu has as a command isn't there twice, and it stays short.
+  for (const x of ['privacy policy', 'licences', 'check github now', 'check for updates now']) assert.deepEqual(of(x), [], x);
+  assert.equal(asCommands('waiting', on()).length, 5);
+  assert.deepEqual(asCommands('shrink', { ...on(), gateway: null, collapseDelay: null }), []);
+});
+
 test('updates: only in the download; a copy that can not take them says why', () => {
   const rows = (updates) => settingRows(on({}, { updates })).filter((r) => r.section === 'Updates');
-  assert.deepEqual(labels(rows({ available: true, version: '1.3.0', latest: { version: '1.3.1' } })), ['Look for a new version of Trotzdem once a day', 'Install Trotzdem 1.3.1']);
+  assert.deepEqual(labels(rows({ available: true, version: '1.3.0', latest: { version: '1.3.1' } })), ['Check for updates once a day', 'Install Trotzdem 1.3.1']);
   const none = { available: false, why: 'Not signed for the public.', version: '1.3.0', latest: null };
   assert.deepEqual(labels(rows(none)), ['Version']);
   assert.equal(noteOf(rows(none)[0], on({}, { updates: none })), 'Not signed for the public.');
   assert.deepEqual(settingRows(store(on())).filter((r) => r.section === 'Updates'), []);
+  // What came with a version is there in both.
+  for (const s of [on(), store(on())]) assert.ok(settingRows(s).some((r) => r.id === 'link:changelog'));
+  assert.equal(LINKS.changelog[1], 'https://trotzdem.dev/changelog');
 });
 
 test('new tasks from GitHub and tasks that come back can’t be mixed up: each row says which it is, and each group starts with what it does', () => {
@@ -180,13 +195,13 @@ test('new tasks from GitHub and tasks that come back can’t be mixed up: each r
 test('what an account can’t ask for stands at the kind, with what to do about it', () => {
   const a = (kind, lacks, source = 'token') => ({ login: 'priya-example', source, kind, lacks });
   const only = a('fine-grained', { review: 'right', assigned: 'right', mention: 'right', checks: 'right' });
-  assert.deepEqual(lacksOf('review', [only]), ['The access key of priya-example doesn’t cover this. Press ⏎ on priya-example above, and give the key read access to Pull requests on GitHub.']);
-  assert.match(lacksOf('assigned', [only])[0], /read access to Issues on GitHub\.$/);
-  assert.match(lacksOf('mention', [only])[0], /read access to Pull requests and Issues on GitHub\.$/);
-  assert.match(lacksOf('checks', [only])[0], /doesn’t show all checks.*“Create one key for everything” above/);
+  assert.deepEqual(lacksOf('review', [only]), ['priya-example’s key needs read access to Pull requests. Press ⏎ on priya-example above.']);
+  assert.match(lacksOf('assigned', [only])[0], /read access to Issues\. Press ⏎ on priya-example above\.$/);
+  assert.match(lacksOf('mention', [only])[0], /read access to Pull requests and Issues\. Press ⏎/);
+  assert.match(lacksOf('checks', [only])[0], /misses some checks.*“Create one key for everything” above/);
   assert.deepEqual(lacksOf('changes', [only]), []);
-  assert.match(lacksOf('checks', [a('classic', { checks: 'right' }), a(undefined, { checks: 'sso' }, 'cli')]).join('|'), /^The access key of priya-example doesn’t cover this\. Create another.*\|An organisation wants you to approve/);
-  assert.match(lacksOf('team', [a('classic', { team: 'failed' })])[0], /^GitHub had a problem/);
+  assert.match(lacksOf('checks', [a('classic', { checks: 'right' }), a(undefined, { checks: 'sso' }, 'cli')]).join('|'), /^priya-example’s key doesn’t cover this\. Create another.*\|priya-example’s key needs organisation approval/);
+  assert.match(lacksOf('team', [a('classic', { team: 'failed' })])[0], /^GitHub couldn’t answer for/);
   assert.deepEqual(lacksOf('team', [a('classic', undefined)]), []);
 });
 

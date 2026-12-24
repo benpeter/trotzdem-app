@@ -113,7 +113,7 @@ test('o, ⌘⏎ and ⏎ open the link that is highlighted, once per press; witho
   assert.match(js, /const openAt = \(e\) => \(e\.repeat \? null : openUrl\(linkAt\(\)\.url\)\);/);
   // ⌘⏎ finishes a review; everywhere else it is o.
   assert.match(js, /if \(id === 'finish' && !inReview\(\)\) return 'note';/);
-  assert.match(js, /link: \(\) => \(linkOf\(selected\(\)\) \? openUrl\(linkOf\(selected\(\)\)\) : toast\('No link in this task'\)\),/);
+  assert.match(js, /link: \(\) => \(onUpdate\(\) \? openNews\(\) : linkOf\(selected\(\)\) \? openUrl\(linkOf\(selected\(\)\)\) : toast\('No link in this task'\)\),/);
 });
 
 test('the highlight is a frame and an underline, not a colour alone, and stays in forced colours', () => {
