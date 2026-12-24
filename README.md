@@ -229,7 +229,7 @@ in the list, and in the floater while you work on it, until you save where you s
 time; emptied, the step is done. `⌘,` › Tasks turns the question off.
 
 In your note it is a bullet under the task, `- 👣 find the key`, in the same place as where you stopped. Waiting tasks aren't
-asked about, and neither are several snoozed at once. How often a task was snoozed is kept on this Mac, not in your notes; with the second snooze a task
+asked about, and neither are several snoozed at once. Pressing the same day again doesn't count as another snooze. How often a task was snoozed is kept on this Mac, not in your notes; with the second snooze a task
 gets a block id (`^tro-…`), so the count stays with it when you edit or move it.
 
 ### Back at your desk

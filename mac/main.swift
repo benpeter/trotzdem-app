@@ -456,8 +456,20 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScr
             return TaskGateway.http(base, cookie: "\(cookie.name)=\(cookie.value)", path, body)
         }
         NSApp.servicesProvider = self
+        readServicesAgain()
         FocusState.changed = { [weak self] in self?.follow($0) }
         Task { await FocusState.atStart() }
+    }
+
+    // macOS keeps what it read of an app's Services entry when another version takes its place, so the first start of a version has
+    // it read again. Not in a build for tests (mac/build.sh gives it another scheme): its entry would stand next to the real one.
+    func readServicesAgain() {
+        let info = Bundle.main.infoDictionary ?? [:]
+        let schemes = (info["CFBundleURLTypes"] as? [[String: Any]])?.first?["CFBundleURLSchemes"] as? [String]
+        let version = [info["CFBundleShortVersionString"], info["CFBundleVersion"]].compactMap { $0 as? String }.joined(separator: " ")
+        guard schemes == ["tro"], UserDefaults.standard.string(forKey: "servicesRead") != version else { return }
+        NSUpdateDynamicServices()
+        UserDefaults.standard.set(version, forKey: "servicesRead")
     }
 
     // A Focus of the Mac began or ended.
