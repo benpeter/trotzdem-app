@@ -28,7 +28,15 @@ async function setup(t, { notes = '', change = (m) => m } = {}) {
   const repo = { commit: 'a'.repeat(40), files: { 'trotzdem.json': local(JSON.stringify(change(structuredClone(example)))), 'plugin.js': local(CODE) } };
   const secrets = new Map();
   const keychain = { get: async (k) => secrets.get(k) ?? null, set: async (k, v) => { secrets.set(k, v); }, remove: async (k) => { secrets.delete(k); } };
-  const github = async (path) => (!path.startsWith('/repos/acme/desk-plugin/') ? null : path.includes('/commits/') ? repo.commit : repo.files[path.match(/contents\/([^?]+)/)[1]] ?? null);
+  // asked: what of the repository was asked for; down: what GitHub says instead of an answer.
+  const gh = { asked: [], down: null, wait: null };
+  const answerOf = (path) => (!path.startsWith('/repos/acme/desk-plugin/') ? null : path.includes('/commits/') ? repo.commit : repo.files[path.match(/contents\/([^?]+)/)[1]] ?? null);
+  const github = async (path) => {
+    gh.asked.push(path);
+    await gh.wait;
+    if (gh.down) throw new RangeError(gh.down);
+    return answerOf(path);
+  };
   const settings = await openSettings(join(root, '.s/settings.json'));
   const sources = createSources({ notes: () => api.notes, tasks: () => vault.tasks(), state: await openOffers(join(root, '.s/sources.json')), today: () => '2026-12-15', now: () => clock.now });
   const dir = join(root, '.s/plugins');
@@ -40,10 +48,15 @@ async function setup(t, { notes = '', change = (m) => m } = {}) {
   wire();
   const post = async (path, body = {}) => api.handle({ method: 'POST', path, body, query: {} });
   const s = {
-    desk, root, vault, clock, repo, secrets, dir, post,
+    desk, gh, root, vault, clock, repo, secrets, dir, post,
     step: async (step, body = {}) => { const r = await post('/api/plugins', { step, ...body }); await plugins.idle(); return r; },
     mine: async (step = 'set', body = {}) => s.step(step, { id: 'acme-desk', ...body }),
     info: async () => (await plugins.info()).list[0],
+    line: async () => (await api.handle({ method: 'GET', path: '/api/view', query: {} })).body.update,
+    release: (version, more = {}) => {
+      repo.files['trotzdem.json'] = JSON.stringify({ ...JSON.parse(repo.files['trotzdem.json']), version, ...more });
+      repo.commit = version.replace(/\D/g, '').padEnd(40, 'e');
+    },
     file: (f = 'Inbox.md') => readFile(join(root, f), 'utf8'),
     tick: () => plugins.tick(),
     away: (is) => plugins.presence(is),
@@ -298,4 +311,99 @@ test('a manifest with anything unknown, a private address or a missing name is r
   const m = readManifest(MANIFEST);
   assert.equal(rightsOf(m).length, 6);
   assert.deepEqual(newRights(m, m), []);
+});
+
+const HOUR = 60 * 60_000;
+
+test('only a finished look for a new version counts for the day; after a failed one it looks again in an hour, also after a restart', mac, async (t) => {
+  const s = await setup(t);
+  await s.add();
+  const first = (await s.info()).looked;
+  assert.equal(first, '2026-12-15T09:00:00.000Z');
+  s.release('1.1.0');
+  s.gh.down = 'GitHub can’t be reached';
+  s.gh.asked.length = 0;
+  s.clock.now += 24 * HOUR;
+  await s.tick();
+  assert.deepEqual([s.gh.asked.length, (await s.info()).looked, (await s.info()).lookError], [1, first, 'GitHub can’t be reached']);
+  s.gh.down = null;
+  s.clock.now += 30 * 60_000;
+  await s.tick();
+  await s.restart();
+  await s.tick();
+  assert.equal(s.gh.asked.length, 1);
+  s.clock.now += 31 * 60_000;
+  await s.tick();
+  const now = await s.info();
+  assert.deepEqual([now.update.version, now.looked, now.lookError], ['1.1.0', new Date(s.clock.now).toISOString(), null]);
+  s.gh.asked.length = 0;
+  s.clock.now += 2 * HOUR;
+  await s.tick();
+  assert.equal(s.gh.asked.length, 0);
+});
+
+test('a look by hand that fails is no error of the page: the row says it, and that it is checking', mac, async (t) => {
+  const s = await setup(t);
+  await s.add();
+  let go;
+  s.gh.wait = new Promise((ok) => { go = ok; });
+  const looks = s.mine('lookForUpdate');
+  await new Promise((ok) => { setTimeout(ok, 20); });
+  assert.equal((await s.info()).looking, true);
+  s.gh.down = 'GitHub asks to wait. Try again in a few minutes.';
+  go();
+  assert.equal((await looks).status, 200);
+  assert.deepEqual([(await s.info()).looking, (await s.info()).lookError], [false, s.gh.down]);
+});
+
+test('nothing new costs one question; the page looks when it opens, but not again within minutes', mac, async (t) => {
+  const s = await setup(t);
+  await s.add();
+  s.gh.asked.length = 0;
+  await s.step('opened');
+  assert.equal(s.gh.asked.length, 0);
+  s.clock.now += 6 * 60_000;
+  await s.step('opened');
+  await s.step('opened');
+  assert.deepEqual(s.gh.asked, ['/repos/acme/desk-plugin/commits/HEAD']);
+  s.gh.down = 'GitHub can’t be reached';
+  s.clock.now += 6 * 60_000;
+  await s.step('opened');
+  await s.step('opened');
+  assert.equal(s.gh.asked.length, 2);
+  // Another commit with the same files is no new version, and is read once.
+  s.gh.down = null;
+  s.repo.commit = 'b'.repeat(40);
+  s.clock.now += 6 * 60_000;
+  await s.step('opened');
+  assert.equal((await s.info()).update, null);
+  s.gh.asked.length = 0;
+  s.clock.now += 6 * 60_000;
+  await s.step('opened');
+  assert.equal(s.gh.asked.length, 1);
+});
+
+test('a new version is one line over the list until it is put off, which holds for that version', mac, async (t) => {
+  const s = await setup(t);
+  await s.add();
+  assert.equal(await s.line(), null);
+  s.release('1.1.0');
+  await s.mine('lookForUpdate');
+  const line = { state: 'plugin', id: 'acme-desk', name: 'Acme Desk', next: '1.1.0' };
+  assert.deepEqual(await s.line(), line);
+  assert.equal((await s.info()).version, '1.0.0');
+  await s.mine('later', { commit: s.repo.commit });
+  assert.equal(await s.line(), null);
+  await s.restart();
+  assert.equal(await s.line(), null);
+  assert.equal((await s.info()).update.version, '1.1.0', 'still offered in the settings');
+  s.release('1.2.0');
+  await s.mine('lookForUpdate');
+  assert.deepEqual(await s.line(), { ...line, next: '1.2.0' });
+  // One that is off says nothing.
+  await s.mine('set', { enabled: false });
+  assert.equal(await s.line(), null);
+  await s.mine('set', { enabled: true });
+  await s.mine('update', { commit: s.repo.commit });
+  assert.deepEqual([(await s.info()).version, await s.line()], ['1.2.0', null]);
 });

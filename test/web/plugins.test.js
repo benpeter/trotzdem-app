@@ -77,3 +77,17 @@ test('a choice that needs a right that is off says so on its row', () => {
   assert.equal(at('top', { top3: true }).warn, null);
   assert.ok(at('pin', { top3: true }).warn);
 });
+
+test('the row for a new version says how the last look went, on the page itself', async () => {
+  const at = '2026-12-15T10:00:00Z';
+  const of = (x) => rows([plugin({ looked: at, looking: false, lookError: null, ...x })]).find((r) => r.key === 'update');
+  assert.deepEqual(of().shows, { time: at, first: 'up to date' });
+  assert.equal(of({ looking: true }).shows, 'checking…');
+  assert.deepEqual([of({ lookError: 'GitHub can’t be reached' }).warn, of({ lookError: 'GitHub can’t be reached' }).shows], ['GitHub can’t be reached', { time: at }]);
+  const said = [];
+  const ui = { step: async (b) => said.push(b), ask: (x) => said.push(x), toast: () => assert.fail('nothing behind the settings') };
+  await of().does(ui);
+  const update = of({ update: { commit: 'b'.repeat(40), version: '1.1.0', changes: [] } });
+  await update.question.Escape[1](ui);
+  assert.deepEqual(said, [{ id: 'acme-desk', step: 'lookForUpdate' }, { id: 'acme-desk', step: 'later', commit: 'b'.repeat(40) }]);
+});
