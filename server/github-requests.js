@@ -7,23 +7,38 @@ export const MAKES = ['review', 'changes', 'assigned', 'mention', 'team', 'check
 const LEAD = { review: 'Review', team: 'Review', changes: 'Address the changes', assigned: null, mention: 'Reply', checks: 'Fix the checks' };
 
 const WHO = '__typename login';
-const REVIEWER = 'requestedReviewer { __typename ... on User { login } ... on Team { name: combinedSlug } }';
+// A team needs no name here: a token that may not see teams gets null for it.
+const REVIEWER = 'requestedReviewer { __typename ... on User { login } }';
 const REVIEWS = `latestOpinionatedReviews(last: 10, writersOnly: true) { nodes { id state submittedAt author { ${WHO} } } }`;
 const BASE = `number title url repository { nameWithOwner } author { ${WHO} }`;
 const FAILED = ['FAILURE', 'ERROR'];
 
-// One search per kind that is on; a team's reviews come with one's own.
+// One search per kind that is on, by name; a team's reviews come with one's own.
 export function searches(on, since) {
-  const find = (name, words, fields) => `${name}: search(type: ISSUE, first: 50, query: ${JSON.stringify(`is:open archived:false ${words} sort:updated-desc`)}) { nodes { ${fields} } }`;
+  const find = (name, words, fields) => [name, `${name}: search(type: ISSUE, first: 50, query: ${JSON.stringify(`is:open archived:false ${words} sort:updated-desc`)}) { nodes { ${fields} } }`];
   const mention = `${BASE} id createdAt body comments(last: 50) { nodes { id createdAt body author { ${WHO} } } }`;
-  return [
+  return Object.fromEntries([
     (on.review || on.team) && find('review', 'is:pr review-requested:@me', `... on PullRequest { ${BASE} reviewRequests(first: 50) { nodes { ${REVIEWER} } } asked: timelineItems(last: 50, itemTypes: [REVIEW_REQUESTED_EVENT]) { nodes { ... on ReviewRequestedEvent { id createdAt actor { ${WHO} } ${REVIEWER} } } } }`),
     on.changes && find('changes', 'is:pr author:@me review:changes_requested', `... on PullRequest { ${BASE} reviewDecision ${REVIEWS} }`),
     on.assigned && find('assigned', 'is:issue assignee:@me', `... on Issue { ${BASE} asked: timelineItems(last: 50, itemTypes: [ASSIGNED_EVENT]) { nodes { ... on AssignedEvent { id createdAt actor { ${WHO} } assignee { ... on User { login } } } } } }`),
     on.mention && find('mention', `mentions:@me updated:>=${since.slice(0, 10)}`, `... on PullRequest { ${mention} } ... on Issue { ${mention} }`),
     on.checks && find('checks', 'is:pr author:@me status:failure', `... on PullRequest { ${BASE} headRefOid statusCheckRollup { state } }`),
-  ].filter(Boolean).join(' ');
+  ].filter(Boolean));
 }
+
+const NOT_ALLOWED = (e) => e.type === 'FORBIDDEN' || e.type === 'INSUFFICIENT_SCOPES' || /not accessible by/i.test(e.message ?? '');
+// Why a kind can't be asked for: sso, a right the token lacks, or an error of GitHub's.
+export const lackOf = (errors) => (errors.some((e) => e.extensions?.saml_failure || /\bSAML\b/.test(e.message ?? '')) ? 'sso' : errors.some(NOT_ALLOWED) ? 'right' : 'failed');
+
+// What stands beside the answers to searches(): { <search>: why } for what the token may not see and Trotzdem needs. A
+// reviewer it may not see is a team, which is all there is to know.
+export function lacksIn(errors) {
+  const mine = errors.filter((e) => NOT_ALLOWED(e) && e.path?.length && !e.path.includes('requestedReviewer'));
+  return Object.fromEntries(mine.map((e) => [e.path[0], lackOf(mine.filter((x) => x.path[0] === e.path[0]))]));
+}
+
+// The kinds a search is for.
+export const kindsOf = (search) => (search === 'review' ? ['review', 'team'] : [search]);
 
 const same = (a, b) => a?.toLowerCase() === b?.toLowerCase();
 const byTime = (a, b) => Date.parse(a.at) - Date.parse(b.at);
@@ -41,7 +56,7 @@ export function requestsIn(data, on, { login, mine }) {
   const last = (list) => list.sort(byTime).at(-1);
 
   for (const node of of('review')) {
-    const direct = node.reviewRequests.nodes.some((r) => same(r.requestedReviewer?.login, login));
+    const direct = node.reviewRequests?.nodes.some((r) => same(r?.requestedReviewer?.login, login));
     const asked = node.asked.nodes.filter((e) => e?.id && (direct ? same(e.requestedReviewer?.login, login) : e.requestedReviewer?.__typename !== 'User'));
     const e = last(asked.map((x) => ({ id: x.id, by: x.actor, at: x.createdAt })));
     const kind = direct ? 'review' : 'team';

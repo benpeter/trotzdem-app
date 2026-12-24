@@ -531,6 +531,11 @@ When the request is over, because you reviewed it, it was merged or it went to s
 message says so, and `⌘Z` brings it back. A task you gave a tier, a date or another text stays and says why the
 request is over. Trotzdem asks as often as it does for your links, and only reads on GitHub.
 
+If GitHub doesn't let an account ask for one of these, the others go on, and the settings say so under that kind and
+what to do. A token that only reads needs Pull requests for reviews and changes, Issues for what is assigned to you,
+and both for mentions. GitHub doesn't show such tokens all checks, whatever rights they have; for those take a classic
+token or GitHub CLI.
+
 Every task with a link to GitHub has GitHub's logo on the right; a click opens the link.
 
 A link no account can read has a crossed-out eye in front of it; the settings name its repository.

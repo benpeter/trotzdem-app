@@ -10,6 +10,9 @@ export const merged = (closedAt = '2026-12-14T10:00:00Z') => pr({ state: 'MERGED
 
 // nodes: { 'acme/web#1': node }; tokens: { <token>: { login, repos: ['acme/web'], saml: ['corp'], refuses: ['strict'], fail: <what> } }.
 // asks: what searches find for a token, by name: { review: [node], changes: [], assigned: [], mention: [], checks: [] }.
+// breaks: searches that fail, by name, with GitHub's error: { checks: { type, message } }, { checks: { status: 502 } } or { checks: 'slow' };
+// `over` is asking whether requests still stand. A search may not be null, so one that fails takes the whole answer with it.
+// beside: errors that come with the data: [{ type, path, message }].
 // requests: per request the token and the references it asked for. now: the time on GitHub's clock;
 // most: how many references it can answer at once.
 export async function fakeGithub(t, { nodes, tokens, now = Date.now }) {
@@ -52,6 +55,8 @@ export async function fakeGithub(t, { nodes, tokens, now = Date.now }) {
       searched.push(name);
       data[name] = { nodes: who?.asks?.[name] ?? [] };
     }
+    const broken = [...searched, ...(/\bo0: /.test(query) ? ['over'] : [])].filter((name) => who?.breaks?.[name]).map((name) => [name, who.breaks[name]]);
+    errors.push(...(who?.beside ?? []).filter((e) => searched.includes(e.path[0])));
     for (const [, r, owner, name, fields] of query.matchAll(/(o\d+): repository\(owner: "([^"]+)", name: "([^"]+)"\)(.*?)(?=o\d+: repository|fragment|$)/gs)) {
       const repo = `${owner}/${name}`.toLowerCase();
       data[r] = who?.repos?.includes(repo) ? {} : null;
@@ -64,6 +69,9 @@ export async function fakeGithub(t, { nodes, tokens, now = Date.now }) {
     if (who?.fail === 'slow down') return answer(403, { message: 'You have exceeded a secondary rate limit' }, { 'retry-after': '120' });
     if (who?.fail === 'redirect') return answer(307, {}, { location: '/elsewhere' });
     if (!who || who.fail === 'expired') return answer(401, { message: 'Bad credentials' });
+    if (broken.some(([, x]) => x === 'slow')) return undefined;
+    if (broken.some(([, x]) => x.status)) return answer(502, {});
+    if (broken.length) return answer(200, { data: null, errors: broken.map(([name, x]) => ({ ...x, path: [name] })) });
     return answer(200, { data, ...(errors.length ? { errors } : {}) }, who.expires ? { 'github-authentication-token-expiration': who.expires } : {});
   });
   const github = { requests, nodes, tokens, now, most: Infinity };
