@@ -43,7 +43,8 @@ before it. A branch without a pull request gets one by hand: `gh workflow run ci
    them releases something, it tags the commit and starts `release.yml` on the tag. That workflow has no secrets. Nothing is
    committed to `main`.
 2. `release.yml` tests the tag, builds the full edition, signs it with the Developer ID, has Apple notarise it, staples the
-   ticket and publishes `Trotzdem.zip` as a GitHub release. The website reads it from there.
+   ticket and publishes `Trotzdem.zip` as a GitHub release, with a `Trotzdem.json` by which the app finds it. The website
+   reads the zip from there.
 
 When several changes are merged close together, the run of the newest one releases them all. An older run finds
 that `main` has moved on and does nothing.
