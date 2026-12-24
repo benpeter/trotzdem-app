@@ -96,6 +96,9 @@
         <string>public.utf8-plain-text</string>
         <string>NSStringPboardType</string>
       </array>
+      <!-- In any app. Without this key macOS leaves the entry out of the menus until someone ticks it in System Settings. -->
+      <key>NSRequiredContext</key>
+      <dict/>
     </dict>
   </array>
   <key>NSHighResolutionCapable</key>
