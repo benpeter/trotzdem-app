@@ -9,7 +9,7 @@ import { ON_DONE, PERIOD_KEYS, PERIOD_LABELS, doneText, nothingIn } from '/done.
 import { createIdle } from '/idle.js';
 import { linkStep, linkStops, linkWords } from '/links.js';
 import { browse, modelNote, questionOf, shown as shownChoice, shownModel } from '/choice.js';
-import { LINKS, OPTIONS, PAGES, noteOf, pageName, pageRows, search as findSettings, settingRows, delayLabel, nextDelay } from '/settings.js';
+import { LINKS, OPTIONS, PAGES, lacksOf, noteOf, pageName, pageRows, search as findSettings, settingRows, delayLabel, nextDelay } from '/settings.js';
 import { asking, headline, inShort, notice, withThings } from '/meetings.js';
 import { obsidianUrl, parseTaskUrl, slackLink, taskUrl } from '/core/links.js';
 import { quick, signsAt, tokenAt, valuesAt } from '/core/quick.js';
@@ -2222,6 +2222,7 @@ function accountHtml(a) {
   const parts = [
     a.state === 'works' ? (a.owners.length ? esc(`works, reads ${a.owners.join(', ')}`) : state.settings.gateway.github.links ? warn('GitHub accepts it, but it reads none of your links') : 'works') : ACCOUNT_STATES[a.state] ? warn(ACCOUNT_STATES[a.state]) : 'not needed so far',
     a.sso.length && warn(`${a.sso.join(', ')} needs SSO approval`), a.refusedBy.length && warn(`${a.refusedBy.join(', ')} refuses this token`),
+    a.state === 'works' && Object.keys(a.lacks).length && warn('can’t check some new-task types below'),
   ].filter(Boolean).join(', ');
   const more = [a.source === 'cli' && 'GitHub CLI', a.kind === 'classic' && 'classic token', a.kind === 'fine-grained' && 'only reads', a.expires && `until ${dateTitle(a.expires).replace(/^\w+,? /, '')} ${a.expires.slice(0, 4)}`].filter(Boolean).join(', ');
   return `${parts}${more ? ` <span class="size">${esc(more)}</span>` : ''}`;
@@ -2332,10 +2333,11 @@ function renderSettings() {
       const lines = [unreadable.length && `No account can read ${few(unreadable)}.`, absent.length && `${few(absent)} ${absent.length === 1 ? 'isn’t' : 'aren’t'} there.`].filter(Boolean);
       return lines.length ? warn(lines.join(' ')) : '';
     }
-    if (row.note && row.note === next?.note) return '';
+    const lacks = row.key === 'make' ? lacksOf(row.news, g.github.accounts).map(warn).join('') : '';
+    if (row.note && row.note === next?.note) return lacks;
     if (row.note === 'harvest' && g.reminders.error) return warn(g.reminders.error);
     const note = noteOf(row, said());
-    return note ? plain(note) : '';
+    return lacks + (note ? plain(note) : '');
   };
   // Of what was found, the page it is on, and what is said about it where that is what fits.
   const draw = (row, i, list) => {

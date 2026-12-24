@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { PAGES, noteOf, pageRows, search, settingRows, delayLabel, nextDelay } from '../../web/settings.js';
+import { PAGES, lacksOf, noteOf, pageRows, search, settingRows, delayLabel, nextDelay } from '../../web/settings.js';
 import { COMMANDS } from '../../web/commands.js';
 
 const account = { id: 'k1', login: 'priya-example', source: 'token' };
@@ -165,4 +165,17 @@ test('updates: only in the download; a copy that can not take them says why', ()
   assert.deepEqual(labels(rows(none)), ['Version']);
   assert.equal(noteOf(rows(none)[0], on({}, { updates: none })), 'Not signed for the public.');
   assert.deepEqual(settingRows(store(on())).filter((r) => r.section === 'Updates'), []);
+});
+
+test('what an account can’t ask for stands at the kind, with what to do about it', () => {
+  const a = (kind, lacks, source = 'token') => ({ login: 'priya-example', source, kind, lacks });
+  const only = a('fine-grained', { review: 'right', assigned: 'right', mention: 'right', checks: 'right' });
+  assert.deepEqual(lacksOf('review', [only]), ['GitHub won’t let the token for priya-example check for this. On GitHub, give it read access to Pull requests.']);
+  assert.match(lacksOf('assigned', [only])[0], /read access to Issues\.$/);
+  assert.match(lacksOf('mention', [only])[0], /read access to Pull requests and Issues\.$/);
+  assert.match(lacksOf('checks', [only])[0], /read-only tokens.*classic token/);
+  assert.deepEqual(lacksOf('changes', [only]), []);
+  assert.match(lacksOf('checks', [a('classic', { checks: 'right' }), a(undefined, { checks: 'sso' }, 'cli')]).join('|'), /^GitHub won’t let priya-example.*\|An organisation requires single sign-on/);
+  assert.match(lacksOf('team', [a('classic', { team: 'failed' })])[0], /^GitHub gave an error/);
+  assert.deepEqual(lacksOf('team', [a('classic', undefined)]), []);
 });

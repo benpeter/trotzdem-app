@@ -77,6 +77,19 @@ const NOTES = {
     + 'When nobody waits for it any more, a task you haven’t changed goes again; ⌘Z brings it back.',
   back: 'It then shows under Today and says why. w sends it back to waiting, until something new. Your own comments and commits don’t count, nor do those of bots.',
 };
+// What GitHub lets a token look for, in its own words, by kind; and why it doesn't (server/github-requests.js).
+const RIGHTS = { assigned: 'Issues', mention: 'Pull requests and Issues' };
+const LACKS = {
+  right: (login, rights) => `GitHub won’t let the token for ${login} check for this. On GitHub, give it read access to ${rights}.`,
+  other: (login) => `GitHub won’t let ${login} check for this with its current token. Add another token for it above.`,
+  checks: (login) => `GitHub doesn’t show all checks to read-only tokens (no setting changes this), so Trotzdem can miss failures for ${login}. If you need them, use a classic token, which can also write.`,
+  sso: (login) => `An organisation requires single sign-on approval for ${login} before Trotzdem can check for this. Press ⏎ on that account above to open GitHub and approve its token.`,
+  failed: (login) => `GitHub gave an error when checking this for ${login}. Trotzdem will try again automatically, so you don’t need to do anything; the reason is in Trotzdem’s log.`,
+};
+export const lacksOf = (kind, accounts) => accounts.filter((a) => a.lacks?.[kind]).map((a) => {
+  const why = a.lacks[kind] !== 'right' ? a.lacks[kind] : a.kind !== 'fine-grained' ? 'other' : kind === 'checks' ? 'checks' : 'right';
+  return LACKS[why](a.login, RIGHTS[kind] ?? 'Pull requests');
+});
 export function noteOf(row, s) {
   const note = NOTES[row.note];
   return typeof note === 'function' ? note(s.gateway.github, s.gateway.updates) : note ?? null;

@@ -10,7 +10,7 @@ import { finished } from '../core/github.js';
 import { githubRefs } from '../core/mentions.js';
 import { KINDS, STANDING, learn, reasons } from '../core/news.js';
 import { WF_TAG } from '../core/views.js';
-import { MAKES, lookup, overWord, requestsIn, searches } from './github-requests.js';
+import { MAKES, kindsOf, lackOf, lacksIn, lookup, overWord, requestsIn, searches } from './github-requests.js';
 
 export const GITHUB = 'https://api.github.com/graphql';
 const SECOND = 1000;
@@ -88,10 +88,11 @@ const lineOf = (t) => t.raw.replace(/ \^[a-zA-Z0-9-]+\s*$/, '');
 // tasks: () => the open tasks; settings: () => { enabled, every, away, cli, accounts: [{ id, login }] }; save: (patch) => kept.
 // keychain: { get(id), set(id, token), remove(id) }, or null without the Mac app; cli: the accounts of GitHub CLI
 // (server/gh.js), or null. sources: where what someone wants becomes a task (server/sources.js). onChange: after a round.
-export function createGithub({ api = GITHUB, tasks, repos, settings, save, state, keychain = null, cli = null, sources = null, now = Date.now, log = () => {}, onChange = () => {} }) {
+export function createGithub({ api = GITHUB, tasks, repos, settings, save, state, keychain = null, cli = null, sources = null, patience = 20_000, now = Date.now, log = () => {}, onChange = () => {} }) {
   const refsOf = (t) => githubRefs(t, repos());
   sources?.add('github', (t) => refsOf(t).map((r) => r.key));
-  // What is known of each account since the start: { state, sso, refusedBy, expires, fails, until, limited }.
+  // What is known of each account since the start: { state, sso, refusedBy, expires, fails, until, limited }; of its
+  // searches for requests: { apart: one by one, fails, until }; lacks: which kinds it can't ask for, and why.
   const known = new Map();
   // Why a reference could not be read the last time it was asked for: unreachable, unreadable (by any account), or absent
   // from a repository that can be read.
@@ -110,7 +111,7 @@ export function createGithub({ api = GITHUB, tasks, repos, settings, save, state
   const own = [];
 
   const about = (id) => {
-    if (!known.has(id)) known.set(id, { state: null, sso: [], refusedBy: [], expires: null, fails: 0, until: 0, limited: false });
+    if (!known.has(id)) known.set(id, { state: null, sso: [], refusedBy: [], expires: null, fails: 0, until: 0, limited: false, search: { apart: false, fails: 0, until: 0 }, lacks: {} });
     return known.get(id);
   };
 
@@ -140,9 +141,9 @@ export function createGithub({ api = GITHUB, tasks, repos, settings, save, state
     try {
       token = await tokenOf(a);
     } catch {
-      throw { state: a.source === 'cli' ? 'refused' : 'locked' };
+      throw { state: a.source === 'cli' ? 'refused' : 'locked', reason: 'its token can’t be read' };
     }
-    if (!token) throw { state: 'refused' };
+    if (!token) throw { state: 'refused', reason: 'it has no token' };
     return token;
   }
   // What went wrong with an account, and until when it waits.
@@ -154,7 +155,37 @@ export function createGithub({ api = GITHUB, tasks, repos, settings, save, state
     k.until = e.until ?? now() + Math.min(2 ** (k.fails - 1), 60) * MINUTE;
   }
 
-  // One query. Resolves with { data, errors, expires, until }, or throws { state } and when to come back.
+  // The searches for requests failed: the account waits with those only, but for a rate limit, which is one for all it
+  // asks. read: its links were read just now, so that is how it is.
+  function searchFailed(k, e, read) {
+    if (!e.state) throw e;
+    if (e.state === 'limited') return failed(k, e);
+    if (!read) k.state = e.state;
+    k.search.fails += 1;
+    k.search.until = now() + Math.min(2 ** (k.search.fails - 1), 60) * MINUTE;
+    return undefined;
+  }
+
+  // GitHub's reason for the log, without what is quoted in it, addresses, tokens, or a name from the notes and accounts.
+  function reasonOf(status, body) {
+    const e = body?.errors?.[0] ?? body ?? {};
+    const names = [...own, ...settings().accounts.map((a) => a.login), ...logins.list, ...tasks().flatMap((t) => refsOf(t).flatMap((r) => repoOf(r.key).split('/')))];
+    const text = names.filter(Boolean).reduce((s, name) => s.replace(new RegExp(`(?<![\\w-])${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`, 'gi'), '…'), String(e.message ?? 'no reason given')
+      .replace(/`[^`]*`|"[^"]*"|“[^”]*”|(?<!\w)'[^']*'(?!\w)|https?:\S+|\b(gh[a-z]_|github_pat_)\w+|[\w.-]+\/[\w./-]+|\b\d+(\.\d+){3}\b|\b[0-9a-f]*:[0-9a-f:]+\b/gi, '…'));
+    return `${status} ${e.type ?? 'no type'}, ${text.replace(/\s+/g, ' ').slice(0, 160)}`;
+  }
+  // Why something could not be asked, once until it works again or the reason is another one.
+  const told = new Map();
+  function tell(list, a, what, reason) {
+    const key = `${a.id} ${what}`;
+    if (!reason) return void told.delete(key);
+    if (told.get(key) === reason) return undefined;
+    told.set(key, reason);
+    return log(`github: account ${list.indexOf(a) + 1} (${a.source === 'cli' ? 'GitHub CLI' : 'token'}), ${what}: ${reason}`);
+  }
+
+  // One query. Resolves with { data, errors, expires, until }, or throws { state, reason } and when to come back; big when
+  // GitHub is there and less may work, slow when it took too long.
   async function ask(token, query) {
     let res;
     let body;
@@ -165,23 +196,25 @@ export function createGithub({ api = GITHUB, tasks, repos, settings, save, state
         headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', 'user-agent': 'Trotzdem' },
         body: JSON.stringify({ query }),
         redirect: 'error',
-        signal: AbortSignal.timeout(20_000),
+        signal: AbortSignal.timeout(patience),
       });
-      body = await res.json().catch(() => null);
-    } catch {
-      throw { state: 'unreachable' };
+      body = await res.json().catch((e) => { if (e.name === 'TimeoutError') throw e; return null; });
+    } catch (e) {
+      const slow = e.name === 'TimeoutError';
+      throw { state: 'unreachable', slow, reason: slow ? `no answer in ${patience / 1000} seconds` : `no connection${e.cause?.code ? `, ${e.cause.code}` : ''}` };
     }
+    const reason = res.ok && body?.data ? null : reasonOf(res.status, body);
     const header = (name) => res.headers.get(name);
     const left = Number(header('x-ratelimit-remaining') ?? Infinity);
     const reset = Number(header('x-ratelimit-reset') ?? 0) * 1000;
-    if (res.status === 401) throw { state: 'refused' };
+    if (res.status === 401) throw { state: 'refused', reason };
     const limited = body?.errors?.some((e) => /^RATE_LIMIT/.test(e.type ?? '')) || res.status === 429 || (res.status === 403 && /rate limit/i.test(body?.message ?? ''));
     if (limited) {
       const wait = Number(header('retry-after') ?? 0) * 1000;
-      throw { state: 'limited', until: wait ? now() + wait : left === 0 && reset > now() ? reset : now() + MINUTE };
+      throw { state: 'limited', reason, until: wait ? now() + wait : left === 0 && reset > now() ? reset : now() + MINUTE };
     }
-    if (res.status === 403) throw { state: 'refused' };
-    if (!res.ok || !body?.data) throw { state: 'unreachable', big: res.ok || res.status >= 500 };
+    if (res.status === 403) throw { state: 'refused', reason };
+    if (!res.ok || !body?.data) throw { state: 'unreachable', reason, big: res.ok || res.status >= 500, errors: body?.errors ?? [] };
     // The time on GitHub's clock when it was asked.
     const server = new Date((Date.parse(header('date')) || now()) - (performance.now() - start) - 1000).toISOString();
     return { data: body.data, server, errors: body.errors ?? [], expires: header('github-authentication-token-expiration'), until: left < SPARE_POINTS ? reset : 0 };
@@ -232,6 +265,7 @@ export function createGithub({ api = GITHUB, tasks, repos, settings, save, state
     const why = new Map();
     const notes = new Map();
     let answered = false;
+    const works = new Set();
     for (const a of list.filter((x) => !paused(x))) {
       const keys = [...left].filter((key) => {
         const by = state.repos[repoOf(key)];
@@ -262,9 +296,12 @@ export function createGithub({ api = GITHUB, tasks, repos, settings, save, state
           Object.assign(k, { state: 'works', fails: 0, until: r.until, limited: r.until > 0, expires: r.expires?.slice(0, 10) ?? null, sso: [], refusedBy: [] });
         }
         answered = true;
+        works.add(a.id);
+        tell(list, a, 'links');
         for (const key of keys) if (found.has(key)) left.delete(key);
       } catch (e) {
         failed(k, e);
+        tell(list, a, 'links', e.reason);
         down.add(a.id);
         for (const key of keys) if (found.has(key)) left.delete(key);
       }
@@ -295,7 +332,7 @@ export function createGithub({ api = GITHUB, tasks, repos, settings, save, state
       }
     }
     switched();
-    if (await requests(list.filter((a) => !paused(a)), mine)) answered = true;
+    if (await requests(list, list.filter((a) => !paused(a) && (force || about(a.id).search.until - SLACK <= now())), { mine, works })) answered = true;
     if (answered) state.checked = time;
     forget(new Set(wanted));
     await state.save();
@@ -313,21 +350,64 @@ export function createGithub({ api = GITHUB, tasks, repos, settings, save, state
     return Object.fromEntries(kinds.map((k) => [k, true]));
   }
 
-  // What people want from the person, by all accounts, to the sources. True when an account answered.
-  async function requests(list, mine) {
+  // The searches of one account. A search GitHub gives an error for takes the whole answer with it, so after that they are
+  // asked for one by one. Resolves with { data, server, expires, until, lacks }.
+  async function search(list, a, token, kinds) {
+    const { search: s } = about(a.id);
+    const all = searches(kinds, state.make.mention?.since ?? '');
+    let r = null;
+    if (!s.apart) {
+      try {
+        r = await ask(token, `query { viewer { login } ${Object.values(all).join(' ')} }`);
+      } catch (e) {
+        if (!e.big && !e.slow) throw e;
+        s.apart = true;
+      }
+    }
+    const lacks = {};
+    if (!r) {
+      // Without this one nothing is there to ask.
+      r = await ask(token, 'query { viewer { login } }');
+      for (const [name, query] of Object.entries(all)) {
+        try {
+          const one = await ask(token, `query { ${query} }`);
+          Object.assign(r.data, one.data);
+          r.errors.push(...one.errors);
+          r.until = Math.max(r.until, one.until);
+        } catch (e) {
+          if (!e.big && !e.slow) throw e;
+          lacks[name] = lackOf(e.errors ?? []);
+          tell(list, a, name, e.reason);
+        }
+      }
+    }
+    Object.assign(lacks, lacksIn(r.errors));
+    for (const name of Object.keys(all)) {
+      const beside = r.errors.find((e) => e.path?.[0] === name);
+      if (r.data[name]) tell(list, a, name, beside && reasonOf(200, { errors: [beside] }));
+    }
+    return { ...r, lacks: Object.fromEntries(Object.entries(lacks).flatMap(([name, why]) => kindsOf(name).filter((k) => kinds[k]).map((k) => [k, why]))) };
+  }
+
+  // What people want from the person, by the accounts `from` of the list, to the sources. works: whose links were read just
+  // now. True when an account answered.
+  async function requests(list, from, { mine, works }) {
     const kinds = making();
     if (!Object.keys(kinds).length) return false;
     const items = [];
     const standing = new Set();
     const asked = [];
-    for (const a of list) {
+    for (const a of from) {
       const k = about(a.id);
       try {
         const token = await mustToken(a);
-        const r = await ask(token, `query { viewer { login } ${searches(kinds, state.make.mention?.since ?? '')} }`);
+        const r = await search(list, a, token, kinds);
         const { login } = r.data.viewer;
         if (!mine.includes(login)) mine.push(login);
-        asked.push({ k, token });
+        asked.push({ a, k, token });
+        tell(list, a, 'requests');
+        k.lacks = r.lacks;
+        Object.assign(k.search, { fails: 0, until: 0 });
         Object.assign(k, { state: 'works', fails: 0, until: r.until, limited: r.until > 0, expires: r.expires?.slice(0, 10) ?? null });
         // GitHub's clock against this one, by which the switches were set.
         const skew = now() - Date.parse(r.server);
@@ -339,14 +419,15 @@ export function createGithub({ api = GITHUB, tasks, repos, settings, save, state
           const old = x.at === null ? !before?.[a.id] || before[a.id].includes(x.id) : Date.parse(x.at) + skew < Date.parse(since) - SECOND;
           if (!old) items.push(x);
         }
-        // Checks have no time: the ones that failed at the first look were before.
-        if (state.make.checks && !state.make.checks.before?.[a.id]) (state.make.checks.before ??= {})[a.id] = failing;
+        // Checks have no time: the ones that failed at the first look were before. One without them is no look.
+        if (state.make.checks && !r.lacks.checks && !state.make.checks.before?.[a.id]) (state.make.checks.before ??= {})[a.id] = failing;
       } catch (e) {
-        failed(k, e);
+        searchFailed(k, e, works.has(a.id));
+        tell(list, a, 'requests', e.reason);
       }
     }
     if (!asked.length) return false;
-    const gone = await over(sources.live('github').filter((x) => !standing.has(x.id)), asked, mine);
+    const gone = await over(sources.live('github').filter((x) => !standing.has(x.id)), asked, { list, mine });
     const { met } = await sources.take('github', { items, gone });
     // One that waits already is back for it.
     const time = new Date(now()).toISOString();
@@ -359,15 +440,16 @@ export function createGithub({ api = GITHUB, tasks, repos, settings, save, state
   }
 
   // Which of the open requests are over: only when GitHub says so of the pull request or issue itself.
-  async function over(live, asked, mine) {
+  async function over(live, asked, { list, mine }) {
     const gone = [];
     let left = live;
-    for (const { k, token } of asked) {
+    for (const { a, k, token } of asked) {
       for (let i = 0; i < left.length; i += BATCH) {
         const batch = left.slice(i, i + BATCH);
         const { query, node } = lookup([...new Set(batch.map((x) => x.key))]);
         try {
           const { data } = await ask(token, `query { ${query} }`);
+          tell(list, a, 'whether requests still stand');
           for (const x of batch) {
             const is = node(data, x.key);
             if (!is) continue;
@@ -376,7 +458,8 @@ export function createGithub({ api = GITHUB, tasks, repos, settings, save, state
             if (word) gone.push({ id: x.id, word });
           }
         } catch (e) {
-          failed(k, e);
+          searchFailed(k, e, true);
+          tell(list, a, 'whether requests still stand', e.reason);
           break;
         }
       }
@@ -622,9 +705,10 @@ export function createGithub({ api = GITHUB, tasks, repos, settings, save, state
         offer: list.length || settings().cli ? [] : logins.list,
         cliError: settings().cli ? logins.error : null,
         accounts: list.map((a) => {
-          const { state: is, sso, refusedBy, expires } = about(a.id);
+          const { state: is, sso, refusedBy, expires, lacks } = about(a.id);
           const owners = [...new Set([...wanted].filter((key) => state.repos[repoOf(key)] === a.id).map(ownerOf))].sort();
-          return { ...a, state: is, sso, refusedBy, expires, owners };
+          const { make } = settings();
+          return { ...a, state: is, sso, refusedBy, expires, owners, lacks: Object.fromEntries(Object.entries(lacks).filter(([kind]) => make.enabled && make[kind])) };
         }),
         links: wanted.size,
         read: [...wanted].filter((key) => state.refs[key] && !missed.has(key)).length,
