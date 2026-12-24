@@ -12,7 +12,7 @@ test('no text goes by CSS units of the window or a container', () => {
 test('the App Store edition and the page say nothing of GitHub CLI unless the gateway has it', () => {
   assert.doesNotMatch(page, /GitHub CLI/);
   const js = readFileSync(new URL('../../web/settings.js', import.meta.url), 'utf8');
-  assert.match(js, /if \(cli\) github\('cli', 'Use the accounts from GitHub CLI', more\)/);
+  assert.match(js, /if \(cli\) github\('cli', 'Use the accounts from GitHub CLI', \{/);
 });
 
 test('a green check is an approval: passed checks have no symbol in the row and no green word', () => {
@@ -89,7 +89,7 @@ test('a token is made for the owner that needs it, and the page says what GitHub
   assert.match(js, /const readOnlyToken = \(owner\) => .*personal-access-tokens\/new\?name=Trotzdem/);
   assert.match(js, /&target_name=\$\{encodeURIComponent\(owner\)\}/);
   const settings = readFileSync(new URL('../../web/settings.js', import.meta.url), 'utf8');
-  assert.match(settings, /`Make a token for \$\{owner\}`/);
-  assert.match(settings, /choose “All repositories” or the ones you need under Repository access/);
-  assert.match(js, /No account can read \$\{repo\}\. Check the token’s access under GitHub in the settings\./);
+  assert.match(settings, /`Create an access key for \$\{owner\}`/);
+  assert.match(settings, /pick the repositories under “Repository access”/);
+  assert.match(js, /No account can read \$\{repo\}\. Create an access key for it under GitHub in the settings\./);
 });

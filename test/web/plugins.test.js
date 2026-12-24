@@ -2,13 +2,14 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { offersFor, parseSet, setText, pluginRows } from '../../web/plugins.js';
+import { search } from '../../web/settings.js';
 import { readManifest } from '../../server/plugins/manifest.js';
 
 const manifest = readManifest(await readFile(new URL('../../examples/plugin/trotzdem.json', import.meta.url), 'utf8'));
 const settings = Object.fromEntries(manifest.settings.flatMap((p) => p.fields).map((f) => [f.key, f.default]));
 const plugin = (x) => ({
   id: 'acme-desk', name: 'Acme Desk', version: '1.0.0', about: 'Tickets.', repo: 'acme/desk-plugin', enabled: true, signIn: { type: 'oauth', ready: true, waiting: false, error: null }, touches: ['top3', 'pins'], allowed: { top3: false, pins: false },
-  pages: manifest.settings, settings, options: { teams: [{ value: 'web', label: 'Web team' }], customers: [{ value: 'bakery', label: 'Bakery & Sons' }] }, error: null, checked: '2026-12-15T10:00:00Z', skipped: 0, untouched: 0, update: null, ...x,
+  pages: manifest.settings, settings, options: { teams: [{ value: 'web', label: 'Web team' }], customers: [{ value: 'bakery', label: 'Bakery & Sons' }] }, error: null, checked: '2026-12-15T10:00:00Z', skipped: 0, untouched: 0, update: null, looked: '2026-12-15T10:00:00Z', looking: false, lookError: null, ...x,
 });
 const rows = (list = [], pending = null) => pluginRows({ native: true, facets: { areas: [['home', 1]] }, gateway: { plugins: { list, pending } } });
 const row = (list, label) => list.find((r) => r.label === label);
@@ -27,11 +28,11 @@ test('what a row of a table sets, as it is typed and read back', () => {
 test('its settings are rows like the others, with what only the service knows', () => {
   const list = rows([plugin()]);
   assert.equal(row(list, 'Questions, too').check, true);
-  assert.deepEqual([row(list, 'Web team').check, row(list, 'Web team').section], [false, 'Acme Desk: Only from these teams']);
+  assert.deepEqual([row(list, 'Web team').check, row(list, 'Web team').section], [false, 'Only from these teams']);
   assert.deepEqual([row(list, 'Bakery & Sons').shows, row(list, 'High').shows, row(list, 'Low').shows], ['nothing set', '!2', 'nothing set']);
   assert.equal(new Set(list.map((r) => r.id)).size, list.length);
   // Before the first check, and once a customer that is set has gone.
-  assert.equal(row(rows([plugin({ options: {} })]), 'Customers').shows, 'appears after first check');
+  assert.equal(rows([plugin({ options: {} })]).some((r) => /teams|Customers/.test(`${r.label} ${r.section}`)), false, 'an empty list is hidden');
   assert.equal(row(rows([plugin({ settings: { ...settings, customers: { old: { project: 'x' } } } })]), 'old').shows, '+x');
   assert.equal(rows([plugin({ enabled: false })]).some((r) => r.label === 'Questions, too'), false);
 });
@@ -39,18 +40,18 @@ test('its settings are rows like the others, with what only the service knows', 
 test('nothing is added, updated or removed without a question', async () => {
   const pending = { repo: 'acme/desk-plugin', commit: 'a'.repeat(40), id: 'acme-desk', name: 'Acme Desk', version: '1.0.0', about: null, rights: ['Asks desk.acme.example'] };
   const said = [];
-  const ui = { step: async (b) => said.push(b), ask: (id) => said.push(id), on() {} };
+  const ui = { step: async (b) => said.push(b), ask: (id) => said.push(id), on() {}, plugin: () => null };
   const add = rows([], pending)[0];
   assert.equal(add.asking, true);
-  assert.deepEqual(add.question.lines, ['Asks desk.acme.example']);
+  assert.deepEqual(add.question.lines, ['Asks desk.acme.example', 'Only add plugins from people you trust.']);
   await add.question.Enter[1](ui);
   const list = rows([plugin({ untouched: 2, update: { commit: 'b'.repeat(40), version: '1.1.0', changes: ['Wants to pin tasks'] } })]);
   const remove = row(list, 'Remove Acme Desk');
   await remove.does(ui);
   await remove.question.t[1](ui);
-  const update = row(list, 'Update to version 1.1.0');
+  const update = row(list, 'Install Acme Desk 1.1.0');
   await update.does(ui);
-  assert.deepEqual(update.question.lines, ['New things it can do:', 'Wants to pin tasks']);
+  assert.deepEqual(update.question.lines, ['New in what it may do:', 'Wants to pin tasks']);
   assert.deepEqual(said, [{ step: 'install', commit: pending.commit }, remove.id, { id: 'acme-desk', step: 'remove', tasks: 'take' }, update.id]);
 });
 
@@ -72,8 +73,8 @@ test('a choice that needs a right that is off says so on its row', () => {
   const pages = [{ title: 'Tasks', fields: [{ key: 'urgent', type: 'choice', label: 'Urgent ones', note: 'A note', options: [{ value: 'no', label: 'nothing' }, { value: 'top', label: 'top 3', needs: 'top3' }, { value: 'pin', label: 'pinned', needs: 'pins' }] }] }];
   const at = (value, allowed) => row(rows([plugin({ pages, settings: { urgent: value }, allowed: { top3: false, pins: false, ...allowed } })]), 'Urgent ones');
   assert.equal(at('no').warn, null);
-  assert.ok(at('top').warn.includes(row(rows([plugin()]), 'Allow tasks in your top 3').label));
-  assert.ok(at('pin').warn.includes('Allow pinning tasks'));
+  assert.ok(at('top').warn.includes(row(rows([plugin()]), 'Let Acme Desk put tasks in your top 3').label));
+  assert.ok(at('pin').warn.includes('“Let Acme Desk pin tasks” below'));
   assert.equal(at('top', { top3: true }).warn, null);
   assert.ok(at('pin', { top3: true }).warn);
 });
@@ -81,9 +82,9 @@ test('a choice that needs a right that is off says so on its row', () => {
 test('the row for a new version says how the last look went, on the page itself', async () => {
   const at = '2026-12-15T10:00:00Z';
   const of = (x) => rows([plugin({ looked: at, looking: false, lookError: null, ...x })]).find((r) => r.key === 'update');
-  assert.deepEqual(of().shows, { time: at, first: 'up to date' });
-  assert.equal(of({ looking: true }).shows, 'checking…');
-  assert.deepEqual([of({ lookError: 'GitHub can’t be reached' }).warn, of({ lookError: 'GitHub can’t be reached' }).shows], ['GitHub can’t be reached', { time: at }]);
+  assert.deepEqual(of().shows, { time: at, first: '1.0.0 is the newest' });
+  assert.equal(of({ looking: true }).shows, 'looking…');
+  assert.deepEqual([of({ lookError: 'GitHub can’t be reached' }).warn, of({ lookError: 'GitHub can’t be reached' }).shows], ['GitHub can’t be reached', { time: at, first: 'you have 1.0.0' }]);
   const said = [];
   const ui = { step: async (b) => said.push(b), ask: (x) => said.push(x), toast: () => assert.fail('nothing behind the settings') };
   await of().does(ui);
@@ -94,9 +95,78 @@ test('the row for a new version says how the last look went, on the page itself'
 
 test('the question before an update has the plugin’s own words first, marked as such, then the rights', () => {
   const lines = (says, changes) => rows([plugin({ update: { commit: 'b'.repeat(40), version: '1.1.0', changes, says } })]).find((r) => r.key === 'update').question.lines;
-  const none = 'What it can do hasn’t changed.';
-  assert.deepEqual(lines(['Urgent tickets can be pinned', 'Quicker'], ['Wants to pin tasks']), ['What’s new, in Acme Desk’s own words:', '“Urgent tickets can be pinned”', '“Quicker”', 'New things it can do:', 'Wants to pin tasks']);
+  const none = 'What it may do stays the same.';
+  assert.deepEqual(lines(['Urgent tickets can be pinned', 'Quicker'], ['Wants to pin tasks']), ['Acme Desk says what’s new:', '“Urgent tickets can be pinned”', '“Quicker”', 'New in what it may do:', 'Wants to pin tasks']);
   assert.deepEqual(lines(['Quicker'], []).slice(-2), ['“Quicker”', none]);
   // Kept by a version of Trotzdem that didn't know them.
   for (const says of [[], undefined]) assert.deepEqual(lines(says, []), [none]);
+});
+
+const keys = (list) => list.map((r) => r.key).filter((k) => k !== 'field');
+
+test('the version is first, the two checks don’t stand side by side, and what can’t work yet isn’t there', () => {
+  const all = { enabled: true, skipped: 7 };
+  assert.deepEqual(keys(rows([plugin(all)])), ['add', 'update', 'on', 'all', 'check', 'top3', 'pins', 'out', 'remove']);
+  const out = { type: 'oauth', ready: false, waiting: false, error: null };
+  assert.deepEqual(rows([plugin({ ...all, signIn: out })]).map((r) => r.key), ['add', 'sign', 'update', 'remove']);
+  assert.deepEqual(keys(rows([plugin({ enabled: false })])), ['add', 'update', 'on', 'remove']);
+  // The new version is in the place of the look for one.
+  const update = { commit: 'b'.repeat(40), version: '1.1.0', changes: [], says: [] };
+  const install = rows([plugin({ update })])[1];
+  assert.deepEqual([install.id, install.label, install.shows], [rows([plugin()])[1].id, 'Install Acme Desk 1.1.0', 'you have 1.0.0']);
+  const same = rows([plugin({ update: { ...update, version: '1.0.0' } })])[1];
+  assert.deepEqual([same.label, same.question.title, same.question.Escape[0]], ['Install the latest Acme Desk 1.0.0', 'Install the latest Acme Desk 1.0.0?', 'Not now']);
+  // One headed by its name only where there are several.
+  const heads = (list) => new Set(rows(list).map((r) => r.section).filter(Boolean));
+  assert.ok(heads([plugin()]).has('Customers'));
+  assert.ok(heads([plugin(), plugin({ id: 'other', name: 'Other' })]).has('Other: Customers'));
+});
+
+test('a key for a service: created first, then added, and replaced only when something is wrong', () => {
+  const signIn = { type: 'token', ready: false, waiting: false, error: null, page: 'https://desk.acme.example/keys', note: null };
+  const list = rows([plugin({ signIn })]);
+  assert.deepEqual(list.slice(1, 3).map((r) => r.label), ['Create an access key', 'Add the key you copied']);
+  assert.match(list[1].says, /“token”/);
+  // Without a page for keys the explanation is where the key is added.
+  assert.match(rows([plugin({ signIn: { ...signIn, page: null } })])[1].says, /“token”/);
+  const ready = (error) => rows([plugin({ signIn: { ...signIn, ready: true }, error })]).some((r) => r.label === 'Replace the access key');
+  assert.deepEqual([ready(null), ready('It failed.')], [false, true]);
+});
+
+test('to pick what isn’t allowed yet asks right there, and a no leaves the choice and says what is missing', async () => {
+  const pages = [{ title: 'Tasks', fields: [{ key: 'urgent', type: 'choice', label: 'Urgent ones', options: [{ value: 'no', label: 'like all others' }, { value: 'top', label: 'also go into your top 3', needs: 'top3' }] }] }];
+  const at = (value, top3 = false) => row(rows([plugin({ pages, settings: { urgent: value }, allowed: { top3, pins: false } })]), 'Urgent ones');
+  const said = [];
+  const ui = { step: async (b) => said.push(b), ask: (id) => said.push(id) };
+  await at('no').does(ui, 1);
+  assert.deepEqual(said.splice(0), [{ id: 'acme-desk', step: 'set', settings: { urgent: 'top' } }, at('no').id]);
+  const { question } = at('top');
+  assert.equal(question.title, 'Let Acme Desk put tasks in your top 3?');
+  await question.Enter[1](ui);
+  assert.deepEqual(said.splice(0), [{ id: 'acme-desk', step: 'set', allowed: { top3: true } }]);
+  assert.deepEqual(question.Escape, ['Not now', null]);
+  // Allowed, there is nothing to ask.
+  await at('no', true).does(ui, 1);
+  assert.deepEqual([said.length, Boolean(at('top', true).question), at('top', true).warn], [1, false, null]);
+});
+
+test('what the rows promise is what happens', () => {
+  const remove = (x) => rows([plugin(x)]).at(-1).question;
+  assert.deepEqual(remove().lines, ['Its settings are deleted, and you are signed out.', 'Its tasks stay.']);
+  // Nobody is signed out who wasn't signed in.
+  assert.equal(remove({ enabled: false, signIn: { type: 'oauth', ready: false } }).lines[0], 'Its settings are deleted.');
+  assert.equal(remove({ signIn: { type: 'none', ready: true } }).lines[0], 'Its settings are deleted.');
+  assert.deepEqual([remove({ untouched: 3 }).lines[1], remove({ untouched: 1 }).lines[1]], [
+    'You haven’t changed 3 of its open tasks. Keep them, or remove them too? The ones you changed stay.', 'You haven’t changed 1 of its open tasks. Keep it, or remove it too? The ones you changed stay.']);
+  // One that is turned off isn't looked at once a day (server/plugins/index.js).
+  const look = (enabled) => row(rows([plugin({ enabled })]), 'Look for a new version').says;
+  assert.deepEqual([look(true), look(false)], ['Trotzdem also looks once a day, and when you open this page.', 'Trotzdem also looks when you open this page.']);
+});
+
+test('in the search each row says which plugin it is of, and is found by its name', () => {
+  const s = { native: true, facets: { areas: [] }, collapseDelay: null, vault: null, hotkeys: null, gateway: { settings: { areas: {} }, plugins: { list: [plugin(), plugin({ id: 'other', name: 'Bakery Post' })], pending: null } } };
+  const found = search('look for a new version', s).filter((r) => r.key === 'update');
+  assert.deepEqual(found.map((r) => r.place), ['Acme Desk', 'Bakery Post']);
+  assert.ok(search('bakery post', s).some((r) => r.label === 'Check for new tasks now'));
+  assert.ok(search('update', s).some((r) => r.key === 'update'), 'by the word it had before');
 });

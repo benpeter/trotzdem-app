@@ -26,7 +26,7 @@ const off = (x = {}) => {
 };
 const store = (s) => { s.huddles = null; s.slack = false; s.gateway.github.cli = false; s.gateway.updates = null; return s; };
 const MADE = ['someone asks you for a review', 'changes are requested on your pull request', 'an issue is assigned to you', 'someone mentions you', 'your team is asked for a review', 'checks fail on your pull request'].map((x) => `New task when ${x}`);
-const NEW = ['While you’re away', 'Create new tasks when someone on GitHub needs you', ...MADE, 'Look for a new version once a day', 'Check now for a new version'];
+const NEW = ['While you’re away', 'Create new tasks when someone on GitHub needs you', ...MADE, 'Look for a new version of Trotzdem once a day', 'Look for a new version of Trotzdem now'];
 const labels = (list) => list.map((r) => r.label);
 
 // Every row the settings had as one long page, up to 35dc903.
@@ -36,7 +36,7 @@ const BEFORE = [
   'Model', 'Area', 'Project', 'Tags', 'Waiting for',
   'Show today’s top 3 in Reminders, on iPhone and Watch too', 'Move a Reminders list into the inbox', 'List', 'In Reminders',
   'Show what I have for the people in a meeting', 'Show it before the meeting', 'Send a notification then', 'Also for Slack huddles', 'Work (Example)', 'Home', 'Who is who',
-  'Show the state of GitHub pull requests and issues', 'Use the accounts from GitHub CLI', 'priya-example', 'Add an account', 'Make a token for acme', 'Make a classic token', 'Check GitHub', 'Check now',
+  'Connect to GitHub', 'Use the accounts from GitHub CLI', 'priya-example', 'Create an access key for acme', 'Create one key for everything', 'Add the key you copied', 'Check GitHub', 'Check GitHub now',
   ...['all linked items are merged or closed', 'a pull request is approved', 'changes are requested', 'someone comments', 'someone pushes commits', 'checks finish', 'there are conflicts'].map((x) => `Waiting task comes back when ${x}`),
 ];
 
@@ -47,13 +47,13 @@ test('nothing is lost: every setting of the long page is on one of the pages, on
   assert.equal(all.length, settingRows(on()).length);
   assert.equal(new Set(all.map((r) => r.id)).size, all.length, 'each has an id of its own');
   const none = on({}, { github: { cli: false, tokens: true, accounts: [], missing: [] } });
-  assert.ok(labels(settingRows(none)).includes('Make a token that only reads'));
+  assert.ok(labels(settingRows(none)).includes('Create an access key'));
 });
 
 test('the pages, in their order, and what is on them', () => {
   assert.deepEqual(PAGES.map((p) => p.name), ['General', 'Tasks', 'Meetings', 'Reminders', 'GitHub', 'Shortcuts', 'Plugins']);
   const page = (id) => labels(pageRows(on(), id));
-  assert.deepEqual(page('general'), ['Folder', 'Areas by folder', 'Look for a new version once a day', 'Check now for a new version', 'Shrink to the floater', 'Say where I stopped when I’m back at my desk', 'Privacy policy', 'Source code', 'Licences']);
+  assert.deepEqual(page('general'), ['Folder', 'Areas by folder', 'Look for a new version of Trotzdem once a day', 'Look for a new version of Trotzdem now', 'Shrink to the floater', 'Say where I stopped when I’m back at my desk', 'Privacy policy', 'Source code', 'Licences']);
   assert.deepEqual(page('shortcuts'), ['Show or hide Trotzdem', 'New task from the clipboard', 'Task from Mail, Slack or the browser', 'Privacy']);
   assert.deepEqual(page('meetings').slice(0, 5), ['Show what I have for the people in a meeting', 'Show it before the meeting', 'Send a notification then', 'Also for Slack huddles', 'Who is who']);
   // Off, a page has the switch.
@@ -69,7 +69,7 @@ test('the search finds a setting by its name, its page, its section and what is 
   assert.ok(found('github').length >= 10, 'the page');
   assert.equal(found('github')[0].includes('GitHub'), true, 'the name first');
   assert.ok(found('waiting task').includes('Waiting task comes back when checks finish'), 'the section');
-  assert.ok(found('keychain').includes('Make a classic token'), 'the description');
+  assert.ok(found('keychain').includes('Add the key you copied'), 'the description');
   assert.ok(found('mail address').includes('Who is who'));
   assert.ok(found('KEYCHAIN').length);
   assert.deepEqual(found('zzz'), []);
@@ -93,7 +93,7 @@ test('what shows only once a feature is on is found too, with what to turn on fi
   const one = (typed, label, s = off()) => search(typed, s).find((r) => r.label === label);
   const r = one('before the meeting', 'Show it before the meeting');
   assert.deepEqual([r.page, r.needs, r.first], ['meetings', 'Turn on “Show what I have for the people in a meeting” first', 'meetings:meetings']);
-  assert.equal(one('classic', 'Make a classic token').needs, 'Turn on “Show the state of GitHub pull requests and issues” first');
+  assert.equal(one('token', 'Add the key you copied').needs, 'Turn on “Connect to GitHub” first');
   assert.equal(one('conflicts', 'Waiting task comes back when there are conflicts').first, 'github:github');
   assert.equal(one('in reminders', 'In Reminders').needs, 'Turn on “Move a Reminders list into the inbox” first');
   assert.ok(one('huddle', 'Also for Slack huddles').needs);
@@ -160,7 +160,7 @@ test('tasks from GitHub: one switch, and what counts once it is on', () => {
 
 test('updates: only in the download; a copy that can not take them says why', () => {
   const rows = (updates) => settingRows(on({}, { updates })).filter((r) => r.section === 'Updates');
-  assert.deepEqual(labels(rows({ available: true, version: '1.3.0', latest: { version: '1.3.1' } })), ['Look for a new version once a day', 'Install 1.3.1']);
+  assert.deepEqual(labels(rows({ available: true, version: '1.3.0', latest: { version: '1.3.1' } })), ['Look for a new version of Trotzdem once a day', 'Install Trotzdem 1.3.1']);
   const none = { available: false, why: 'Not signed for the public.', version: '1.3.0', latest: null };
   assert.deepEqual(labels(rows(none)), ['Version']);
   assert.equal(noteOf(rows(none)[0], on({}, { updates: none })), 'Not signed for the public.');
@@ -180,12 +180,31 @@ test('new tasks from GitHub and tasks that come back can’t be mixed up: each r
 test('what an account can’t ask for stands at the kind, with what to do about it', () => {
   const a = (kind, lacks, source = 'token') => ({ login: 'priya-example', source, kind, lacks });
   const only = a('fine-grained', { review: 'right', assigned: 'right', mention: 'right', checks: 'right' });
-  assert.deepEqual(lacksOf('review', [only]), ['GitHub won’t let the token for priya-example check for this. On GitHub, give it read access to Pull requests.']);
-  assert.match(lacksOf('assigned', [only])[0], /read access to Issues\.$/);
-  assert.match(lacksOf('mention', [only])[0], /read access to Pull requests and Issues\.$/);
-  assert.match(lacksOf('checks', [only])[0], /read-only tokens.*classic token/);
+  assert.deepEqual(lacksOf('review', [only]), ['The access key of priya-example doesn’t cover this. Press ⏎ on priya-example above, and give the key read access to Pull requests on GitHub.']);
+  assert.match(lacksOf('assigned', [only])[0], /read access to Issues on GitHub\.$/);
+  assert.match(lacksOf('mention', [only])[0], /read access to Pull requests and Issues on GitHub\.$/);
+  assert.match(lacksOf('checks', [only])[0], /doesn’t show all checks.*“Create one key for everything” above/);
   assert.deepEqual(lacksOf('changes', [only]), []);
-  assert.match(lacksOf('checks', [a('classic', { checks: 'right' }), a(undefined, { checks: 'sso' }, 'cli')]).join('|'), /^GitHub won’t let priya-example.*\|An organisation requires single sign-on/);
-  assert.match(lacksOf('team', [a('classic', { team: 'failed' })])[0], /^GitHub gave an error/);
+  assert.match(lacksOf('checks', [a('classic', { checks: 'right' }), a(undefined, { checks: 'sso' }, 'cli')]).join('|'), /^The access key of priya-example doesn’t cover this\. Create another.*\|An organisation wants you to approve/);
+  assert.match(lacksOf('team', [a('classic', { team: 'failed' })])[0], /^GitHub had a problem/);
   assert.deepEqual(lacksOf('team', [a('classic', undefined)]), []);
+});
+
+test('GitHub without an account shows only how to get one, creating a key before adding it; the rest is found and says what it needs', () => {
+  const none = (missing, x = {}) => on(x, { github: { cli: true, tokens: true, accounts: [], missing } });
+  assert.deepEqual(labels(pageRows(none(['acme', 'mira', 'oskar']), 'github')), ['Connect to GitHub', 'Use the accounts from GitHub CLI', 'Create an access key for acme', 'Create an access key for mira', 'Create an access key for oskar', 'Create one key for everything', 'Add the key you copied']);
+  assert.equal(search('mentions', none([])).find((r) => r.label === 'New task when someone mentions you').needs, 'Add a GitHub account first');
+  // One key for everything only where the others don't do.
+  const with_ = (missing, lacks) => labels(pageRows(on({}, { github: { cli: false, tokens: true, accounts: [{ ...account, lacks }], missing } }), 'github'));
+  assert.equal(with_([], {}).includes('Create one key for everything'), false);
+  for (const list of [with_(['acme'], {}), with_([], { checks: 'right' })]) assert.ok(list.includes('Create one key for everything'));
+  assert.ok(with_([], {}).includes('Create another access key'));
+});
+
+test('no text says what the App Store edition can’t do, and each “above” it speaks of is there', () => {
+  const s = store(on({}, { github: { cli: false, tokens: true, accounts: [{ ...account, kind: 'fine-grained', lacks: { checks: 'right' } }], missing: [] } }));
+  const list = settingRows(s);
+  const text = list.map((r) => `${r.label} ${r.lead ?? ''} ${noteOf(r, s) ?? ''}`).join('\n');
+  assert.doesNotMatch(text, /GitHub CLI|plugin|Slack|new version/i);
+  assert.ok(lacksOf('checks', s.gateway.github.accounts)[0].includes(`“${list.find((r) => r.key === 'classic').label}”`));
 });

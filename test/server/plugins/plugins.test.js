@@ -81,7 +81,13 @@ test('what it says it may do is what is asked about, and nothing of it is kept b
   assert.equal(status, 200);
   const { pending } = body.plugins;
   assert.equal(pending.name, 'Acme Desk');
-  assert.match(pending.rights.join('\n'), /Exchanges data with 127\.0\.0\.1:\d+ as you, so it can do anything your account can do there\n.*\nAdds tasks to your inbox.*\nFills in project, area, tags, person, priority and due date on its tasks\nAsks to add tasks to your top 3.*\nAsks to pin tasks/);
+  const at = new URL(s.desk.origin).host;
+  assert.deepEqual(pending.rights, [
+    `It uses your account at ${at} and can do there whatever you can. You sign in with your browser; the plugin never sees your password.`,
+    `It runs apart from your notes and files. It does get what you choose in its settings, and could send that to ${at}.`,
+    'It creates tasks in your inbox and can fill in their project, area, tags, person, priority and due date. Once a task no longer needs you, it is removed, unless you have changed it.',
+    'It asks to put tasks in your top 3 and to pin tasks. Both are off until you allow them.',
+  ]);
   assert.deepEqual(await readdir(s.dir).catch(() => []), []);
   // Yes only to what was shown.
   assert.equal((await s.step('install', { commit: 'b'.repeat(40) })).status, 400);
@@ -207,7 +213,10 @@ test('an update needs a yes, and says which rights are new', mac, async (t) => {
   await s.mine('lookForUpdate');
   const { version, update } = await s.info();
   assert.equal(version, '1.0.0');
-  assert.deepEqual([update.version, update.changes], ['1.1.0', ['Exchanges data with files.acme.example', 'You sign in using your browser, and the plugin never sees your password or sign-in key', 'Asks to add tasks to your top 3 (off unless you turn on its switch)']]);
+  assert.deepEqual([update.version, update.changes], ['1.1.0', [
+    `It uses your account at ${new URL(s.desk.origin).host} and can do there whatever you can. You sign in with your browser; the plugin never sees your password.`,
+    'It also exchanges data with files.acme.example.', 'It asks to put tasks in your top 3. That is off until you allow it.',
+  ]]);
   await s.mine('update', { commit: update.commit });
   const after = await s.info();
   assert.deepEqual([after.version, after.update, after.allowed], ['1.1.0', null, { top3: false, pins: true }]);
@@ -310,8 +319,30 @@ test('a manifest with anything unknown, a private address or a missing name is r
   for (const changes of ['New', [], [''], [1], [{ text: 'New' }], ['x'.repeat(161)], Array(6).fill('New')]) bad({ changes });
   assert.throws(() => readManifest('{'), RangeError);
   const m = readManifest(MANIFEST);
-  assert.equal(rightsOf(m).length, 6);
+  assert.equal(rightsOf(m).length, 4);
   assert.deepEqual(newRights(m, m), []);
+});
+
+test('a right that is new shows, and only that, also where the sentence was there before', () => {
+  const read = (change) => readManifest(JSON.stringify({ ...structuredClone(example), sets: ['project'], touches: ['top3'], ...change }));
+  const more = (change, before = {}) => newRights(read(before), read(change));
+  assert.deepEqual(more({ sets: ['project', 'due'] }), ['It can also fill in the due date of its tasks.']);
+  assert.deepEqual(more({ touches: ['top3', 'pins'] }), ['It asks to pin tasks. That is off until you allow it.']);
+  const [a, b] = ['files.acme.example', 'mail.acme.example'];
+  assert.deepEqual(more({ hosts: [...example.hosts, a, b] }, { hosts: [...example.hosts, a] }), [`It also exchanges data with ${b}.`]);
+  // The same way to sign in, at another of its servers.
+  const at = (host) => ({ hosts: [a, b], signIn: { type: 'token', host } });
+  assert.match(more(at(b), at(a)).join(), /^It uses your account at mail\.acme\.example/);
+  assert.match(more({ signIn: { ...example.signIn, scope: 'tickets:write' } }).join(), /^It uses your account/);
+  // Less than before is nothing new.
+  assert.deepEqual(more({ sets: [], touches: [] }), []);
+  assert.deepEqual(rightsOf(read({ signIn: undefined, hosts: [a] }))[0], `It exchanges data with ${a}, without an account.`);
+});
+
+test('a plugin made for a newer Trotzdem says so; one with a mistake says that', () => {
+  const read = (change) => () => readManifest(JSON.stringify({ ...structuredClone(example), ...change }));
+  for (const change of [{ later: true }, { trotzdem: 2 }]) assert.throws(read(change), /needs a newer Trotzdem.*For its maker/, JSON.stringify(change));
+  for (const change of [{ trotzdem: 0 }, { name: '' }]) assert.throws(read(change), /has a mistake.*For its maker/, JSON.stringify(change));
 });
 
 const HOUR = 60 * 60_000;
