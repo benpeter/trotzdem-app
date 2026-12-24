@@ -9,7 +9,7 @@ import { focusLabel } from '/focus.js';
 import { createIdle } from '/idle.js';
 import { linkStep, linkStops, linkWords } from '/links.js';
 import { browse, modelNote, questionOf, shown as shownChoice, shownModel } from '/choice.js';
-import { LINKS, OPTIONS, PAGES, lacksOf, noteOf, pageName, pageRows, search as findSettings, settingRows, delayLabel, nextDelay } from '/settings.js';
+import { LINKS, OPTIONS, PAGES, above, firstOf, lacksOf, noteOf, pageName, pageRows, search as findSettings, settingRows, tabOf, delayLabel, nextDelay } from '/settings.js';
 import { asking, headline, inShort, notice, withThings } from '/meetings.js';
 import { obsidianUrl, parseTaskUrl, slackLink, taskUrl } from '/core/links.js';
 import { quick, signsAt, tokenAt, valuesAt } from '/core/quick.js';
@@ -51,6 +51,8 @@ const PRIORITY_MARK = { 0: '‼', 1: '!', 2: '·', 4: '↓', 5: '⇣' };
 const DATE_HINT = 'fri, 3, 2w, 24.12., 2027-01-05';
 // Reopened within this time, the full view is where you left it; later, the focus list from the top.
 const RETAIN_MS = 30_000;
+// So long the settings wait for someone who went to the browser from them, as long as a sign-in there may take.
+const BROWSER_MS = 10 * 60_000;
 // An update takes this long at most until the page is there again.
 const BACK_WITHIN = 5 * 60_000;
 // Screens besides the focus list: the inbox and the TRO reviews.
@@ -388,7 +390,7 @@ const octicon = (icon, small) => (icon ? `<svg class="${icon[1]}${small ? ' smal
 const UNREAD_ICON = ['eye-closed', 'grey'];
 function unreadHtml(r) {
   const repo = r.name.slice(0, r.name.indexOf('#'));
-  const words = r.missed === 'absent' ? `${r.name} isn’t there.` : `No account can read ${repo}. Check the token’s access under GitHub in the settings.`;
+  const words = r.missed === 'absent' ? `${r.name} isn’t there.` : `No account can read ${repo}. Create an access key for it under GitHub in the settings.`;
   return `<a class="gh state unread" href="${esc(r.url)}" title="${esc(words)}" aria-label="${esc(words)}">${octicon(UNREAD_ICON)}</a>`;
 }
 
@@ -572,17 +574,27 @@ const updateBusy = (u) => ['getting', 'checking', 'ready', 'installing'].include
 function updateHtml() {
   const u = updateLine();
   if (!u) return '';
+  if (u.state === 'plugin') return pluginLine(u); // download only
   const on = onUpdate();
   const button = (does, key, text) => `<button data-update="${does}">${key ? `<b>${key}</b> ` : ''}${text}</button>`;
   const yes = on ? '⏎' : '↑ ⏎';
   const no = on ? 'esc' : '';
-  const words = u.ask ? 'Look for a new version once a day? Trotzdem asks GitHub, without an account.'
+  const words = u.ask ? 'Look for a new version of Trotzdem once a day? It asks GitHub, without an account.'
     : u.state === 'getting' ? `Getting ${u.version}: ${u.progress} %` : u.state === 'checking' ? `Checking ${u.version}…` : updateBusy(u) ? `${u.version} is here. Trotzdem restarts…`
-      : `${u.version} is out${u.error ? `. ${u.error}` : ''}`;
+      : `Trotzdem ${u.version} is out${u.error ? `. ${u.error}` : ''}`;
   const buttons = u.ask ? button('yes', yes, 'yes') + button('no', no, 'no')
     : updateBusy(u) ? '' : button('yes', yes, u.state === 'link' ? 'opens its page' : u.error ? 'tries again' : 'installs it') + button('news', '', 'what’s new') + button('no', no, 'not now');
   return `<p class="update${on ? ' sel' : ''}"><span>${esc(words)}</span>${buttons}</p>`;
 }
+// Download only, from here
+// A new version of a plugin (server/plugins/), in the same place: it leads to the question on its page.
+function pluginLine(u) {
+  const on = onUpdate();
+  return `<p class="update${on ? ' sel' : ''}"><span>${esc(`${u.name} ${u.next} is out`)}</span><button data-update="yes"><b>${on ? '⏎' : '↑ ⏎'}</b> shows it</button><button data-update="no">${on ? '<b>esc</b> ' : ''}not now</button></p>`;
+}
+const pluginNews = ({ id }) => openSettings(`plugins:${id}`, `plugin:update:${id}`, true);
+const pluginLater = ({ id, commit }) => request('/api/plugins', { step: 'later', id, commit }).then(() => load(), handleError);
+// to here.
 async function update(body) {
   try {
     const g = await request('/api/update', body);
@@ -597,10 +609,15 @@ async function update(body) {
 function updateYes() {
   const u = updateLine() ?? state.view?.update;
   if (!u || updateBusy(u)) return null;
+  if (u.state === 'plugin') return pluginNews(u); // download only
   if (u.ask) return update({ step: 'answer', yes: true });
   return u.state === 'link' ? openUrl(u.url) : update({ step: 'get' });
 }
-const updateNo = () => (updateLine()?.ask ? update({ step: 'answer', yes: false }) : updateBusy(updateLine()) ? null : update({ step: 'hide' }));
+function updateNo() {
+  const u = updateLine();
+  if (u.state === 'plugin') return pluginLater(u); // download only
+  return u.ask ? update({ step: 'answer', yes: false }) : updateBusy(u) ? null : update({ step: 'hide' });
+}
 // The new version is there and checked: the app quits, and the new one opens where this one was. Not while something is typed.
 let restarting = false;
 async function restart() {
@@ -727,7 +744,7 @@ function hints() {
   if (COMPLETING.includes(p?.kind)) {
     return hintLine(...choose, k('⏎', open && p.pick >= 0 ? 'takes it' : PROMPT_ENTER[p.kind] ?? 'save'), ...(NEW_KEY[p.kind] ? [k('⌘N', NEW_KEY[p.kind])] : []), k('esc', 'cancel'));
   }
-  if (p) return hintLine(k('⏎', 'save'), k('esc', 'cancel'));
+  if (p) return hintLine(...choose, k('⏎', 'save'), k('esc', 'cancel'));
   if (deleting.asked()) return hintLine(k('⌫', targets().length > 1 ? `delete ${targets().length} tasks` : 'delete'), k('esc', 'keep'));
   const where = state.marked ? [lead(`${targets().length} tasks`)] : onScreen() ? [lead(SCREENS[state.screen])] : [];
   return hintLine(...where, ...hintBar(commandContext()).map(({ key, label }) => k(key, label)));
@@ -1098,7 +1115,7 @@ const SIGNS_AFTER = 400;
 
 function openPrompt(kind, { label, value = '', placeholder = '', item = null, items = item ? [item] : [] }) {
   state.prompt = { kind, item, items, given: value.trim(), pick: -1, closed: false, plain: [], taken: [], fresh: [] };
-  if (QUICK.includes(kind) || kind === 'line') loadFacets();
+  if (NAMING.includes(kind)) loadFacets();
   state.chord = null;
   el.label.textContent = label;
   el.input.value = value;
@@ -1159,7 +1176,7 @@ async function loadFacets() {
   } catch {
     // keep the last ones
   }
-  if (state.prompt || state.chord) render();
+  if (state.prompt || state.chord || state.settings) render();
 }
 
 const areaKeys = () => letterKeys(state.facets.areas.map(([a]) => a));
@@ -1177,6 +1194,8 @@ const NEW_KEY = { project: 'new project', tags: 'save with new tags' };
 
 // Fields that understand @person, +project and #tag in the text, and in a new task the day at its end (core/quick.js).
 const QUICK = ['capture', 'title'];
+// These offer them too.
+const NAMING = [...QUICK, 'line'];
 
 // What the field offers now, and which part of its text that replaces: { from, to, list: [{ name, at, label? }] }.
 function offers(p) {
@@ -1194,7 +1213,7 @@ function offers(p) {
       const have = new Set(words.slice(0, -1).map(tagOf));
       return { from: value.length - typed.length, to: value.length, list: typed ? ranked(names(tags).filter((x) => !have.has(x)), tagOf(typed)) : [] };
     }
-    if (!QUICK.includes(p.kind) && p.kind !== 'line') return { list: [] };
+    if (!NAMING.includes(p.kind)) return { list: [] };
     const token = tokenAt(value, el.input.selectionStart);
     if (token && (token.sign === '#' || p.kind !== 'line')) {
       const list = { '@': () => people().map((x) => `@${x}`), '+': () => names(projects).map((x) => `+${x}`), '#': () => ['#now', '#next', '#later', ...names(areas).map((x) => `#a/${x}`), ...names(tags)] }[token.sign]();
@@ -1249,7 +1268,7 @@ async function take(p, o, x) {
   if (x.day) p.taken.push(x.name);
   const text = x.day ? el.input.value.trimEnd() : el.input.value.slice(0, o.from) + x.name;
   const rest = x.day ? '' : el.input.value.slice(o.to).trimStart();
-  const one = !QUICK.includes(p.kind) && p.kind !== 'line' && p.kind !== 'tags';
+  const one = !NAMING.includes(p.kind) && p.kind !== 'tags';
   el.input.value = one ? x.name : `${text} ${rest}`;
   if (!one) el.input.setSelectionRange(text.length + 1, text.length + 1);
   p.pick = -1;
@@ -1344,17 +1363,6 @@ async function submitPrompt(p, value, withMeta, withNew = false) {
   if (p.kind === 'find') {
     if (withMeta) await capture(value, false);
     else toList();
-    return;
-  }
-  if (p.kind === 'folders') {
-    const areas = parseFolders(value);
-    if (!areas) {
-      toast('Write it as folder = area, with a comma between two');
-      return;
-    }
-    closePrompt();
-    await saveSettings({ areas });
-    await load();
     return;
   }
   if (p.kind === 'capture') {
@@ -1577,7 +1585,7 @@ el.input.addEventListener('keydown', async (e) => {
   if (!p) return;
   if (e.isComposing) return;
   const o = offers(p);
-  const free = QUICK.includes(p.kind) || p.kind === 'line';
+  const free = NAMING.includes(p.kind);
   if (p.kind === 'step' && e.key === '-' && !el.input.value && !e.metaKey && !e.ctrlKey && !e.altKey) {
     e.preventDefault();
     if (!e.repeat) await giveUp(p);
@@ -1836,7 +1844,8 @@ function emptyHome({ now, next, later, wf, inbox }) {
 // ↑ ↓ go to the rows, where space or ⏎ switches and ← → change a value. ⌘1 to ⌘6 and tab change the page, esc closes. on:
 // the id of the row one is on, null in the field; sel: where that row is.
 let lastPage = PAGES[0].id;
-function openSettings(page = state.view?.noAccount ? 'github' : lastPage) {
+// on: the row to be on; asks: with its question open.
+function openSettings(page = state.view?.noAccount ? 'github' : lastPage, on = null, asks = false) {
   lastPage = page;
   el.find.value = '';
   state.settings = { page, on: null, sel: -1, gateway: null, hotkeys: null, huddles: null, recording: null, collapseDelay: null, vault: null };
@@ -1846,11 +1855,15 @@ function openSettings(page = state.view?.noAccount ? 'github' : lastPage) {
   native?.postMessage({ type: 'huddles' });
   native?.postMessage({ type: 'vault' });
   render();
-  loadSettings();
+  loadSettings().then(() => {
+    if (on && state.settings) Object.assign(state.settings, { on, sel: 0, ask: asks ? on : null });
+    render();
+    if (tabOf(page) === 'plugins') pluginsShown(); // download only
+  });
 }
 
 // The rows that show: those of the page, or what was found.
-const said = () => ({ ...state.settings, slack: state.slack, native: Boolean(native) });
+const said = () => ({ ...state.settings, facets: { ...state.facets, people: people() }, slack: state.slack, native: Boolean(native) });
 const shownSettings = () => (el.find.value.trim() ? findSettings(el.find.value, said()) : pageRows(said(), state.settings.page));
 // A row can be gone, or have moved, since one was on it.
 function currentSetting() {
@@ -1869,12 +1882,11 @@ function toSetting(i) {
   const was = s.on;
   s.sel = Math.min(i, shownSettings().length - 1);
   s.on = s.sel < 0 ? null : shownSettings()[s.sel].id;
-  if (s.on !== was) s.choice = null;
+  if (s.on !== was) Object.assign(s, { choice: null, ask: null });
 }
 function settingsPage(page, on = null) {
   const s = state.settings;
-  s.removing = null;
-  s.choice = null;
+  Object.assign(s, { removing: null, choice: null, ask: null });
   stopRecording();
   lastPage = page;
   s.page = page;
@@ -1882,17 +1894,25 @@ function settingsPage(page, on = null) {
   el.find.value = '';
   el.options.scrollTop = 0;
   if (on) Object.assign(s, { on, sel: 0 });
-  else toSetting(stay ? 0 : -1);
+  else toSetting(stay ? firstOf(shownSettings()) : -1);
+  if (tabOf(page) === 'plugins') pluginsShown(); // download only
+}
+// From a page inside another back to that one.
+function settingsUp() {
+  const { page, on } = above(state.settings.page, said());
+  settingsPage(page, on);
 }
 // To a setting that was found, on its page; one that waits for a switch leads to that switch.
 const showSetting = (row) => settingsPage(row.page, row.first ?? row.id);
 
 function loadSettings() {
-  request('/api/settings').then(showSettings, () => {});
+  return request('/api/settings').then(showSettings, () => {});
 }
 function showSettings(g) {
   if (!state.settings) return;
   state.settings.gateway = g;
+  // What the page was about is gone.
+  if (above(state.settings.page, said()) && !pageRows(said(), state.settings.page).length) settingsUp();
   render();
 }
 
@@ -1940,11 +1960,144 @@ function stopRecording() {
   native?.postMessage({ type: 'recordHotkey', on: false });
 }
 
+// A row that brings what it does itself (settings.js) gets this to do it with.
+const hasQuestion = (row) => Boolean(row.question) && (row.asking || state.settings.ask === row.id);
+const settingsUi = {
+  // Download only, from here
+  step: (body) => request('/api/plugins', body).then((g) => { showSettings(g); if (g.open) settingsUi.open(g.open); }),
+  plugin: (id) => state.settings?.gateway?.plugins.list.find((p) => p.id === id),
+  token: (id) => native.postMessage({ type: 'pluginToken', id }),
+  // to here.
+  // To the browser, to come back from (setMode).
+  open(url) {
+    if (state.settings) state.settings.left = Date.now();
+    openUrl(url);
+  },
+  ask(id) { state.settings.ask = id; },
+  go(page, on) { if (state.settings) settingsPage(page, on); },
+  // A line to type, right under the row one is on: what it is called, what it starts with, and done(value), which may throw what is
+  // wrong with it. offers(value, cursor): what it can complete. waits: what it says while done is on its way.
+  type(line) {
+    state.settings.typing = { value: '', placeholder: '', offers: () => ({ list: [] }), ...line, on: state.settings.on, pick: -1, closed: false, busy: false, error: null };
+  },
+};
+// What it does shows in its row, and so does what went wrong, until something else is done.
+const does = (fn, step = 1) => {
+  const s = state.settings;
+  const { on } = s;
+  Object.assign(s, { busy: on, failed: null });
+  return Promise.resolve().then(() => fn(settingsUi, step)).catch((e) => {
+    if (state.settings === s) s.failed = { on, text: e.message };
+    else handleError(e);
+  }).then(() => {
+    if (s.busy === on) s.busy = null;
+    render();
+  });
+};
+
+// The line that is typed in the settings. It is one element that stays while everything around it is drawn once, so nothing takes
+// the cursor away from it.
+const line = document.createElement('div');
+line.className = 'line';
+line.innerHTML = '<input type="text" role="combobox" aria-autocomplete="list" aria-controls="line-offers" autocomplete="off" spellcheck="false"><p class="note" role="status"></p><div class="line-offers" id="line-offers" role="listbox" aria-label="Suggestions"></div>';
+const [lineInput, lineSays, lineOffers] = line.children;
+const lineOffer = (t) => (t.closed || t.busy ? { list: [] } : t.offers(lineInput.value, lineInput.selectionStart));
+function drawLine() {
+  const t = state.settings.typing;
+  if (!t.drawn) {
+    Object.assign(lineInput, { value: t.value, placeholder: t.placeholder });
+    lineInput.setAttribute('aria-label', t.label);
+  }
+  const { list } = lineOffer(t);
+  t.pick = Math.min(t.pick, list.length - 1);
+  lineInput.readOnly = t.busy;
+  lineInput.setAttribute('aria-expanded', list.length > 0);
+  lineInput.setAttribute('aria-invalid', Boolean(t.error));
+  if (t.pick >= 0) lineInput.setAttribute('aria-activedescendant', `line-offer-${t.pick}`);
+  else lineInput.removeAttribute('aria-activedescendant');
+  lineSays.hidden = !t.error && !(t.busy && t.waits);
+  lineSays.classList.toggle('warn', Boolean(t.error));
+  lineSays.textContent = t.error ?? (t.busy ? t.waits ?? '' : '');
+  lineOffers.hidden = !list.length;
+  lineOffers.innerHTML = list.map((x, i) => `<div role="option" id="line-offer-${i}" data-n="${i}" aria-selected="${i === t.pick}"${i === t.pick ? ' class="sel"' : ''}><span class="name">${lit(x.name, x.at)}</span>${x.label ? `<span class="is">${esc(x.label)}</span>` : ''}${i === Math.max(t.pick, 0) ? '<kbd>tab</kbd>' : ''}</div>`).join('');
+  el.settingsKeys.innerHTML = [k('⏎', 'done'), ...(list.length ? [k('tab', 'use first suggestion')] : []), k('esc', list.length ? 'close suggestions' : 'cancel')].map((x) => `<span>${x}</span>`).join('');
+  if (!state.commands && document.activeElement !== lineInput) lineInput.focus({ preventScroll: true });
+  if (!t.drawn) {
+    lineInput.setSelectionRange(t.value.length, t.value.length);
+    t.drawn = true;
+  }
+  line.scrollIntoView({ block: 'nearest' });
+}
+function takeOffer(x) {
+  const { from, to } = lineOffer(state.settings.typing);
+  const head = `${lineInput.value.slice(0, from)}${x.name} `;
+  lineInput.value = head + lineInput.value.slice(to).trimStart();
+  lineInput.setSelectionRange(head.length, head.length);
+  state.settings.typing.pick = -1;
+  drawLine();
+}
+async function lineDone() {
+  const s = state.settings;
+  const t = s.typing;
+  if (t.busy) return;
+  Object.assign(t, { busy: true, error: null });
+  drawLine();
+  try {
+    await t.done(lineInput.value);
+    if (s.typing === t) s.typing = null;
+  } catch (e) {
+    // The line stays, to be put right.
+    Object.assign(t, { busy: false, error: e.message });
+  }
+  render();
+}
+function onLineKey(e) {
+  const s = state.settings;
+  const t = s.typing;
+  if (e.isComposing || (e.key === 'z' && (e.metaKey || e.ctrlKey))) return;
+  const { list } = lineOffer(t);
+  const move = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+  const does = {
+    Escape() {
+      if (list.length) t.closed = true;
+      else s.typing = null;
+      render();
+    },
+    Tab() { if (list.length && !e.shiftKey) takeOffer(list[Math.max(t.pick, 0)]); },
+    Enter() {
+      if (e.repeat) return;
+      if (t.pick >= 0) takeOffer(list[t.pick]);
+      else lineDone();
+    },
+    ...(move && { [e.key]() {
+      if (list.length) t.pick = move > 0 ? (t.pick + 1) % list.length : (Math.max(t.pick, 0) + list.length - 1) % list.length;
+      drawLine();
+    } }),
+  }[e.key];
+  if (!does) return;
+  e.preventDefault();
+  does();
+}
+lineInput.addEventListener('input', () => {
+  Object.assign(state.settings.typing, { pick: -1, closed: false, error: null });
+  drawLine();
+});
+for (const type of ['click', 'keyup']) lineInput.addEventListener(type, (e) => (type === 'click' || ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) && state.settings?.typing && drawLine());
+lineOffers.addEventListener('mousedown', (e) => e.preventDefault());
+lineOffers.addEventListener('click', (e) => {
+  const option = e.target.closest('[data-n]');
+  if (option) takeOffer(lineOffer(state.settings.typing).list[Number(option.dataset.n)]);
+});
+
 function settingsKey(key) {
   const s = state.settings;
   const row = currentSetting();
   if (key !== 'Backspace') s.removing = null;
-  if (s.choice && key === 'Escape') s.choice = null;
+  const answer = row && hasQuestion(row) ? row.question[key] : null;
+  if (answer) {
+    s.ask = null;
+    if (answer[1]) does(answer[1]);
+  } else if (s.choice && key === 'Escape') s.choice = null;
   else if (key === 'Enter' && isChoice(row)) {
     if (s.choice) confirmChoice();
     return;
@@ -1952,9 +2105,10 @@ function settingsKey(key) {
     if (el.find.value) {
       el.find.value = '';
       toSetting(-1);
-    } else state.settings = null;
+    } else if (above(s.page, said())) settingsUp();
+    else state.settings = null;
     deleting.closed();
-  } else if (key === 'ArrowDown' || (row && key === 'j')) toSetting(s.sel + 1);
+  } else if (key === 'ArrowDown' || (row && key === 'j')) toSetting(row || el.find.value.trim() ? s.sel + 1 : firstOf(shownSettings()));
   // From the first row up into the field.
   else if (key === 'ArrowUp' || (row && key === 'k')) toSetting(Math.max(s.sel - 1, -1));
   else if (key === '/') toSetting(-1);
@@ -1977,10 +2131,14 @@ function settingsKey(key) {
 }
 // While the settings are open every key is theirs. In the field they type, but for those that lead out of it.
 function onSettingsKey(e) {
+  if (state.settings.typing) {
+    onLineKey(e);
+    return;
+  }
   const inField = e.target === el.find;
-  const page = e.metaKey && !e.shiftKey && !e.altKey && !e.ctrlKey ? /^[1-6]$/.exec(e.key)?.[0] : null;
+  const page = e.metaKey && !e.shiftKey && !e.altKey && !e.ctrlKey ? PAGES[e.key - 1] && e.key : null;
   if (page || e.key === 'Tab') {
-    const at = PAGES.findIndex((p) => p.id === state.settings.page);
+    const at = PAGES.findIndex((p) => p.id === tabOf(state.settings.page));
     e.preventDefault();
     settingsPage(PAGES[page ? page - 1 : (at + (e.shiftKey ? PAGES.length - 1 : 1)) % PAGES.length].id);
     render();
@@ -2047,6 +2205,10 @@ async function confirmChoice() {
 }
 
 function changeSetting(row, step) {
+  if (row.does) {
+    does(row.does, step);
+    return;
+  }
   if (row.kind === 'hotkey') return;
   if (row.kind === 'link') {
     if (row.key === 'licences') RUN.licences();
@@ -2058,9 +2220,15 @@ function changeSetting(row, step) {
     return;
   }
   if (row.kind === 'areas') {
-    const value = foldersText(state.settings.gateway.settings.areas);
-    state.settings = null;
-    openPrompt('folders', { label: 'Areas', value, placeholder: 'Areas/Home = home, Areas/Work = work' });
+    settingsUi.type({
+      label: row.label, value: foldersText(state.settings.gateway.settings.areas), placeholder: 'Areas/Home = home, Areas/Work = work',
+      done: async (value) => {
+        const areas = parseFolders(value);
+        if (!areas) throw new Error('Write it as folder = area, with a comma between two');
+        showSettings(await request('/api/settings', { areas }));
+        load();
+      },
+    });
     return;
   }
   if (row.kind === 'toggle') {
@@ -2175,19 +2343,30 @@ function githubAdded(text, ok) {
   render();
 }
 
+// Download only, from here
+// Their page is there: time to look for new versions (server/plugins/).
+const pluginsShown = () => request('/api/plugins', { step: 'opened' }).then(showSettings, () => {});
+// The Mac app is back with the token for a plugin, or with what is wrong.
+function pluginToken(text, ok) {
+  if (ok || !state.settings) toast(ok ? 'Your access key is saved in this Mac’s keychain.' : text);
+  else state.settings.failed = { on: state.settings.on, text };
+  if (state.settings) loadSettings();
+}
+// to here.
+
 // What the token just added can see, right under "Add an account".
 function addedHtml({ added }) {
   if (!added) return '';
   const { login, replaced, links, read, unreadable } = added;
-  const start = replaced ? `This token takes the place of the one ${esc(login)} had here.` : '';
+  const start = replaced ? `It replaces the earlier key of ${esc(login)}.` : '';
   if (!links) return start ? `<p class="note">${start}</p>` : '';
   if (read === null) return `<p class="note">${start} What it can read shows after the next check.</p>`;
   const theirs = madeFor && unreadable.filter((repo) => repo.toLowerCase().startsWith(`${madeFor.toLowerCase()}/`));
   if (theirs?.length) {
-    return `<p class="note warn">${start} GitHub accepts it, but it can’t read ${esc(few(theirs))}. Either ${esc(madeFor)} has yet to approve it, or the repository isn’t chosen under Repository access on its page.</p>`;
+    return `<p class="note warn">${start} This key can’t read ${esc(few(theirs))} yet. Either ${esc(madeFor)} still has to approve it, or the repositories aren’t picked under “Repository access” on GitHub.</p>`;
   }
   const all = `${start} It reads ${read} of your ${links} ${links === 1 ? 'link' : 'links'}`;
-  return unreadable.length ? `<p class="note">${all}, not those to ${esc(few(unreadable))}. A token that only reads needs their owner chosen as its own, and perhaps the owner’s approval.</p>` : `<p class="note">${all}.</p>`;
+  return unreadable.length ? `<p class="note">${all}. For ${esc(few(unreadable))}, create another key above.</p>` : `<p class="note">${all}.</p>`;
 }
 
 // ⌫ twice, because the token is gone with it.
@@ -2200,32 +2379,31 @@ function removeAccount({ id }) {
   s.removing = null;
   request('/api/github/remove', { id }).then((g) => {
     showSettings(g);
-    toast('Removed, and its token is out of the keychain');
+    toast('The account and its access key are removed');
   }, handleError);
 }
 
 const ACCOUNT_STATES = {
-  refused: 'token expired or refused', limited: 'waits, GitHub’s rate limit is used up', unreachable: 'GitHub can’t be reached', locked: 'the keychain is locked',
+  refused: 'GitHub no longer accepts its key, create a new one', limited: 'GitHub asks to wait', unreachable: 'GitHub can’t be reached', locked: 'the keychain is locked',
 };
 function accountHtml(a) {
-  if (state.settings.removing === a.id) return '<span class="warn">⌫ again removes it and its token</span>';
+  if (state.settings.removing === a.id) return '<span class="warn">⌫ again removes it and its access key</span>';
   const warn = (text) => `<span class="warn">${esc(text)}</span>`;
   const parts = [
-    a.state === 'works' ? (a.owners.length ? esc(`works, reads ${a.owners.join(', ')}`) : state.settings.gateway.github.links ? warn('GitHub accepts it, but it reads none of your links') : 'works') : ACCOUNT_STATES[a.state] ? warn(ACCOUNT_STATES[a.state]) : 'not needed so far',
-    a.sso.length && warn(`${a.sso.join(', ')} needs SSO approval`), a.refusedBy.length && warn(`${a.refusedBy.join(', ')} refuses this token`),
-    a.state === 'works' && Object.keys(a.lacks).length && warn('can’t check some new-task types below'),
+    a.state === 'works' ? (a.owners.length ? esc(`works, reads ${a.owners.join(', ')}`) : state.settings.gateway.github.links ? warn('works, but can’t read any of your links') : 'works') : ACCOUNT_STATES[a.state] ? warn(a.state === 'refused' && a.source === 'cli' ? 'GitHub no longer accepts it, sign in again in GitHub CLI' : ACCOUNT_STATES[a.state]) : 'not needed so far',
+    a.sso.length && warn(`approve it for ${a.sso.join(', ')}: ⏎ opens GitHub`), a.refusedBy.length && warn(`${a.refusedBy.join(', ')} doesn’t allow it`),
   ].filter(Boolean).join(', ');
-  const more = [a.source === 'cli' && 'GitHub CLI', a.kind === 'classic' && 'classic token', a.kind === 'fine-grained' && 'only reads', a.expires && `until ${dateTitle(a.expires).replace(/^\w+,? /, '')} ${a.expires.slice(0, 4)}`].filter(Boolean).join(', ');
+  const more = [a.source === 'cli' && 'from GitHub CLI', a.expires && `until ${dateTitle(a.expires).replace(/^\w+,? /, '')} ${a.expires.slice(0, 4)}`].filter(Boolean).join(', ');
   return `${parts}${more ? ` <span class="size">${esc(more)}</span>` : ''}`;
 }
 
 // Without an account nothing can be asked, so the first switch says what to do next.
 function noAccountHtml({ offer, cli, tokens, running }, useCli) {
   if (running && !offer.length) return '<p class="note">Looking for accounts…</p>';
-  const add = tokens && native ? 'make a token on GitHub, copy it, then press ⏎ on “Add an account”' : 'add one in the Mac app';
-  const next = offer.length ? `GitHub CLI has ${esc(inWords(offer))} on this Mac: turn on “Use the accounts from GitHub CLI” below. Or ${add}.`
-    : cli && useCli ? `GitHub CLI is not logged in to any. Run <b>gh auth login</b> in Terminal, or ${add}.` : `Next: ${add}.`;
-  return `<p class="note warn">Trotzdem has no GitHub account yet, so it can’t ask for anything. ${next}</p>`;
+  const add = tokens && native ? 'create an access key below and add it' : 'add one in the Mac app';
+  const next = offer.length ? `GitHub CLI on this Mac has ${esc(inWords(offer))}: turn on “Use the accounts from GitHub CLI” below. Or ${add}.`
+    : cli && useCli ? `GitHub CLI isn’t signed in. Run <b>gh auth login</b> in Terminal, or ${add}.` : `Next, ${add}.`;
+  return `<p class="note warn">Trotzdem needs an account to read GitHub. ${next}</p>`;
 }
 
 async function saveSettings(patch) {
@@ -2242,6 +2420,12 @@ async function saveSettings(patch) {
 }
 
 const TICK = '<svg viewBox="0 0 12 12"><path d="M2.5 6.3 5 8.8 9.6 3.6"/></svg>';
+
+// What a row asks before it does it: { title, lines, <key>: [label, what then] }.
+const KEY_LABEL = { Enter: '⏎', Escape: 'esc' };
+function questionHtml({ title, lines, ...keys }) {
+  return `<div class="note ask"><p><b>${esc(title)}</b></p>${lines.map((x) => `<p>${esc(x)}</p>`).join('')}${Object.entries(keys).filter(([, x]) => x).map(([key, [label]]) => `<button type="button" data-choice="${key}"><kbd>${KEY_LABEL[key] ?? key}</kbd> ${esc(label)}</button>`).join('')}</div>`;
+}
 
 // Under the row: what is still to be confirmed, or the question.
 function choiceHtml({ key, list, after, asked, model }, g) {
@@ -2261,10 +2445,18 @@ function choiceHtml({ key, list, after, asked, model }, g) {
 function renderSettings() {
   el.settings.hidden = !state.settings;
   if (!state.settings) return;
+  // While a line is typed the rest stays as it is.
+  if (state.settings.typing?.drawn) {
+    drawLine();
+    return;
+  }
   const g = state.settings.gateway;
   const typed = el.find.value.trim();
   const value = (row) => {
     if (row.needs) return `<span class="size">${esc(row.needs)}</span>`;
+    if (row.busy && state.settings.busy === row.id) return esc(row.busy);
+    if (row.alert) return `<span class="warn">${esc(row.shows)}</span>`;
+    if (row.shows) return esc(row.shows.time ? [row.shows.first, `last checked ${timeLabel(row.shows.time)}`].filter(Boolean).join(', ') : row.shows);
     if (row.kind === 'link') return row.key === 'licences' && native ? 'opens the list' : 'opens the browser';
     if (row.kind === 'hotkey') {
       const h = state.settings.hotkeys[row.key];
@@ -2286,7 +2478,7 @@ function renderSettings() {
       if (row.key === 'away') return `‹ ${AWAY_LABELS[g.settings.github.away]} ›`;
       if (row.key === 'check') return running ? 'checking…' : at ? `last checked ${timeLabel(at)} <span class="size">${read} of ${links} links read</span>` : 'not checked yet';
       if (row.key === 'account') return accountHtml(row.account);
-      return row.key === 'add' ? esc(state.settings.adding ?? '⏎ takes the token you copied') : 'opens GitHub';
+      return row.key === 'add' ? esc(state.settings.adding ?? 'from the clipboard') : 'opens GitHub';
     }
     if (row.key === 'before') return `‹ ${g.settings.meetings.before ? `${g.settings.meetings.before} minutes` : 'at the start'} ›`;
     if (row.key === 'who') return 'opens the note';
@@ -2299,12 +2491,17 @@ function renderSettings() {
   };
   const { reminders, github, meetings } = g?.settings ?? {};
   const switches = ['look', 'enabled', 'top3', 'github', 'cli', 'back', 'make', 'meetings', 'meetingNotice', 'huddles', 'calendar'];
-  const checked = (row) => (row.kind === 'toggle' ? state.prefs[row.key] : row.key === 'look' ? Boolean(g.settings.updates.check) : row.key === 'meetings' ? meetings.enabled : row.key === 'meetingNotice' ? meetings.notify : row.key === 'huddles' ? meetings.slack : row.key === 'calendar' ? !meetings.skip.includes(row.of) : row.key === 'github' ? github.enabled : row.key === 'cli' ? github.cli : row.key === 'back' ? github.back[row.news] : row.key === 'make' ? github.make[row.news] : row.key === 'top3' ? reminders.top3.enabled : reminders.enabled);
-  const isSwitch = (row) => row.kind === 'toggle' || switches.includes(row.key);
+  const checked = (row) => (row.check !== undefined ? row.check : row.kind === 'toggle' ? state.prefs[row.key] : row.key === 'look' ? Boolean(g.settings.updates.check) : row.key === 'meetings' ? meetings.enabled : row.key === 'meetingNotice' ? meetings.notify : row.key === 'huddles' ? meetings.slack : row.key === 'calendar' ? !meetings.skip.includes(row.of) : row.key === 'github' ? github.enabled : row.key === 'cli' ? github.cli : row.key === 'back' ? github.back[row.news] : row.key === 'make' ? github.make[row.news] : row.key === 'top3' ? reminders.top3.enabled : reminders.enabled);
+  const isSwitch = (row) => (row.does ? row.check !== undefined : row.kind === 'toggle' || switches.includes(row.key));
   const plain = (text) => `<p class="note">${esc(text)}</p>`;
   const warn = (text) => `<p class="note warn">${esc(text)}</p>`;
   // What there is to say after a row: what is wrong, else what it is about (settings.js), once for rows that share it.
   const about = (row, next) => {
+    if (hasQuestion(row)) return questionHtml(row.question);
+    if (state.settings.failed?.on === row.id) return warn(state.settings.failed.text);
+    if (row.warn) return warn(row.warn);
+    // What the others say goes by their keys, which are not this one's.
+    if (row.does) return row.says ? plain(row.says) : '';
     if (state.settings.choice?.key === row.key && isChoice(row)) return choiceHtml(state.settings.choice, g);
     if (row.kind === 'hotkey' && state.settings.recording) return next?.kind === 'hotkey' ? '' : plain('esc keeps the old one, ⌫ puts the default back.');
     if (row.key === 'meetings' && g.meetings.error) return warn(g.meetings.error);
@@ -2319,11 +2516,10 @@ function renderSettings() {
     if (row.key === 'cli' && g.github.cliError) return warn(g.github.cliError);
     if (row.key === 'add' && state.settings.addError) return warn(state.settings.addError);
     if (row.key === 'add' && state.settings.added) return addedHtml(g.github);
-    if (row.key === 'check') {
-      const { unreadable, absent } = g.github;
-      const lines = [unreadable.length && `No account can read ${few(unreadable)}.`, absent.length && `${few(absent)} ${absent.length === 1 ? 'isn’t' : 'aren’t'} there.`].filter(Boolean);
-      return lines.length ? warn(lines.join(' ')) : '';
-    }
+    // Where a key can be created, else where GitHub is asked.
+    const unread = g?.github?.accounts.length && g.github.unreadable.length ? warn(`No account can read ${few(g.github.unreadable)} yet.`) : '';
+    if (row.key === 'check') return (g.github.tokens && native ? '' : unread) + (g.github.absent.length ? warn(`GitHub has no ${few(g.github.absent)}. Check the address in your task.`) : '');
+    if (row.key === 'readOnly' && next?.key !== 'readOnly' && unread) return unread + plain(noteOf(row, said()));
     const lacks = row.key === 'make' ? lacksOf(row.news, g.github.accounts).map(warn).join('') : '';
     if (row.note && row.note === next?.note) return lacks;
     if (row.note === 'harvest' && g.reminders.error) return warn(g.reminders.error);
@@ -2332,29 +2528,38 @@ function renderSettings() {
   };
   // Of what was found, the page it is on, and what is said about it where that is what fits.
   const draw = (row, i, list) => {
-    const head = !typed && row.section && row.section !== list[i - 1]?.section ? `<h3>${esc(row.section)}</h3>` : '';
+    const head = !typed && row.section && row.section !== list[i - 1]?.section ? `<h3>${esc(row.section)}</h3>${row.lead ? `<p class="note lead">${esc(row.lead)}</p>` : ''}` : '';
     const label = typed ? lit(row.label, row.at) : esc(row.label);
     const tick = isSwitch(row) && !row.needs;
     return `${head}<div class="option${i === at ? ' sel' : ''}" data-row="${i}" tabindex="-1" ${tick ? `role="checkbox" aria-checked="${checked(row)}"` : 'role="button"'}>`
-      + (tick ? `<span class="box" aria-hidden="true">${TICK}</span><span class="is">${label}</span>` : `<span class="name${typed || ['hotkey', 'delay', 'github', 'meetings', 'link'].includes(row.kind) ? ' wide' : ''}">${label}</span><span class="value">${value(row)}</span>`)
-      + (typed ? `<span class="on-page">${pageName(row.page)}</span>` : '') + '</div>'
-      + (typed ? (state.settings.choice?.key === row.key && isChoice(row) ? about(row) : row.by === 'note' && noteOf(row, said()) !== noteOf(list[i + 1] ?? {}, said()) ? plain(noteOf(row, said())) : '') : about(row, list[i + 1]));
+      + (tick ? `<span class="box" aria-hidden="true">${TICK}</span><span class="is">${label}</span>` : `<span class="name${typed || row.does || ['hotkey', 'delay', 'github', 'meetings', 'link'].includes(row.kind) ? ' wide' : ''}">${label}</span><span class="value">${value(row)}</span>`)
+      + (typed ? `<span class="on-page">${esc(row.place ?? pageName(row.page))}</span>` : '') + '</div>'
+      + (typed ? (hasQuestion(row) || state.settings.failed?.on === row.id || (row.does && row.warn && i === at) ? about(row) : state.settings.choice?.key === row.key && isChoice(row) ? about(row) : row.by === 'note' && noteOf(row, said()) !== noteOf(list[i + 1] ?? {}, said()) ? plain(noteOf(row, said())) : '') : about(row, list[i + 1]));
   };
   const selected = currentSetting();
   const at = selected ? state.settings.sel : -1;
+  if (state.settings.typing?.on !== selected?.id) state.settings.typing = null;
   const all = shownSettings();
-  el.pages.innerHTML = PAGES.map((p, i) => `<div role="tab" aria-selected="${!typed && p.id === state.settings.page}" aria-controls="setting-rows" aria-keyshortcuts="Meta+${i + 1}" data-page="${p.id}" tabindex="-1">${p.name}<kbd aria-hidden="true">⌘${i + 1}</kbd></div>`).join('');
-  el.options.setAttribute('aria-label', typed ? 'Found' : pageName(state.settings.page));
-  el.options.innerHTML = (typed ? '' : `<h2>${pageName(state.settings.page)}</h2>`) + all.map(draw).join('')
+  el.pages.innerHTML = PAGES.map((p, i) => `<div role="tab" aria-selected="${!typed && p.id === tabOf(state.settings.page)}" aria-controls="setting-rows" aria-keyshortcuts="Meta+${i + 1}" data-page="${p.id}" tabindex="-1">${p.name}<kbd aria-hidden="true">⌘${i + 1}</kbd></div>`).join('');
+  const { page } = state.settings;
+  const up = !typed && tabOf(page) !== page ? pageName(page) : null;
+  const title = up ? all[0]?.place ?? '' : pageName(page);
+  el.options.setAttribute('aria-label', typed ? 'Found' : title);
+  el.options.innerHTML = (typed ? '' : up ? `<div class="inside"><button type="button" data-up tabindex="-1" aria-label="Back to ${up}">‹ ${up}</button><h2>${esc(title)}</h2></div>` : `<h2>${title}</h2>`) + all.map(draw).join('')
     + (all.length ? '' : `<p class="note">${typed ? 'No setting fits that' : 'This page has settings in the Mac app only'}</p>`);
   el.settingsKeys.innerHTML = [
-    ...(selected?.needs ? [k('⏎', 'shows what to turn on')] : selected ? [isSwitch(selected) ? k('space', 'switches') : selected.act || selected.kind === 'vault' || selected.kind === 'areas' ? k('⏎', 'does it') : selected.kind === 'hotkey' ? k('⏎', 'records') : k('← →', isChoice(selected) ? 'look' : 'change'),
+    ...(selected?.needs ? [k('⏎', 'shows what to turn on')] : selected ? [hasQuestion(selected) ? k('⏎', 'confirm') : isSwitch(selected) ? k('space', 'switches') : selected.account ? k('⏎', 'opens its page on GitHub') : selected.opens ? k('⏎', 'opens its page') : selected.act || selected.kind === 'vault' || selected.kind === 'areas' ? k('⏎', 'does it') : selected.kind === 'hotkey' ? k('⏎', 'records') : k('← →', isChoice(selected) ? 'look' : 'change'),
       ...(isChoice(selected) && state.settings.choice ? [k('⏎', state.settings.choice.asked ? 'yes' : 'chooses')] : []),
       ...(selected.account?.source === 'token' ? [k('⌫ ⌫', 'removes')] : [])] : typed && all.length ? [k('⏎', 'shows the first')] : []),
-    k('↑ ↓', 'move'), k('tab', 'next page'), k('esc', state.settings.choice ? 'keeps the old one' : typed ? 'clears' : 'closes'),
+    k('↑ ↓', 'move'), k('tab', 'next page'), k('esc', selected && hasQuestion(selected) ? 'cancel' : state.settings.choice ? 'keeps the old one' : typed ? 'clears' : up ? `back to ${up}` : 'closes'),
   ].map((x) => `<span>${x}</span>`).join('');
   // The row one is on has the focus, so VoiceOver reads it and its state; else the field has it.
   const sel = el.options.querySelector('.sel');
+  if (state.settings.typing) {
+    sel.after(line);
+    drawLine();
+    return;
+  }
   if (!state.commands && !state.prompt) {
     if (sel) sel.focus({ preventScroll: true });
     else if (document.activeElement !== el.find) el.find.focus({ preventScroll: true });
@@ -2447,6 +2652,7 @@ const RUN = {
   settingsMeetings: () => openSettings('meetings'),
   settingsReminders: () => openSettings('reminders'),
   settingsGitHub: () => openSettings('github'),
+  settingsPlugins: () => openSettings('plugins'), // download only
   settingsShortcuts: () => openSettings('shortcuts'),
   github: () => request('/api/github/check', {}).then(() => toast('Checked GitHub'), handleError),
   commands: toggleCommands,
@@ -2586,8 +2792,8 @@ function commandContext() {
     items, item: selected(), marked: Boolean(state.marked), screen: state.screen, filter: state.filter, group: state.group, active: state.view.active,
     link: linkOf(selected()), links: selected() ? stopsOf(selected()).length : 0, at: linkAt(), undo: state.view.undo, github: state.view.github, slack: state.slack, obsidian: state.obsidian, native: Boolean(native),
     floaterTop3: state.floaterTop3, today: state.view.today, areas: areaKeys(), suggestions: state.marked ? [] : suggested, hotkeys: state.hotkeys, reviewsDue: state.view.reviewsDue ?? [], tour: state.view.tour,
-    update: state.view.update, updates: state.view.updates, onUpdate: onUpdate(), updateBusy: onUpdate() && updateBusy(state.view.update),
-    back: linkAt() ? 'back to the task' : onUpdate() ? updateBusy(state.view.update) ? null : state.view.update.ask ? 'no' : 'not now' : onQuestion() ? 'put away' : state.query.trim() ? 'clear search' : state.filter ? 'clear filter' : state.group ? 'ungroup' : onScreen() ? 'home' : !state.picked && meetingOf(selected()) ? 'put away' : inFocus() && !offered() ? 'all areas' : null, focus: state.view.focus,
+    update: state.view.update, updates: state.view.updates, onUpdate: onUpdate(), updateBusy: onUpdate() && updateBusy(updateLine()),
+    back: linkAt() ? 'back to the task' : onUpdate() ? updateBusy(updateLine()) ? null : updateLine().ask ? 'no' : 'not now' : onQuestion() ? 'put away' : state.query.trim() ? 'clear search' : state.filter ? 'clear filter' : state.group ? 'ungroup' : onScreen() ? 'home' : !state.picked && meetingOf(selected()) ? 'put away' : inFocus() && !offered() ? 'all areas' : null, focus: state.view.focus,
     old: inOld(), doneToday: showsDone(), meeting: (meetingOf(selected()) ?? meetingsHere()[0])?.id ?? null, question: asked(),
   };
 }
@@ -2815,7 +3021,13 @@ document.addEventListener('click', (e) => {
   openUrl(a.href);
 }, true);
 
+// Text selected in the line with the mouse may end beside it.
+let fromLine = false;
+el.settings.addEventListener('mousedown', (e) => { fromLine = line.contains(e.target); });
 el.settings.addEventListener('click', (e) => {
+  if (fromLine || line.contains(e.target)) return undefined;
+  // A click beside the line leaves it as esc does.
+  state.settings.typing = null;
   const option = e.target.closest('[data-row]');
   const choice = e.target.closest('[data-choice]');
   if (choice) return settingsKey(choice.dataset.choice);
@@ -2824,7 +3036,8 @@ el.settings.addEventListener('click', (e) => {
     const row = currentSetting();
     if (row?.needs) showSetting(row);
     else if (row) changeSetting(row, 1);
-  } else if (e.target.closest('[data-page]')) settingsPage(e.target.closest('[data-page]').dataset.page);
+  } else if (e.target.closest('[data-up]')) settingsUp();
+  else if (e.target.closest('[data-page]')) settingsPage(e.target.closest('[data-page]').dataset.page);
   else if (e.target === el.find) toSetting(-1);
   else if (!e.target.closest('.help-card')) state.settings = null;
   render();
@@ -2848,6 +3061,10 @@ function setMode(mode) {
   if (mode === 'floater') {
     state.chord = null;
     stopRecording();
+    if (state.settings) {
+      const { left, page, on } = state.settings;
+      state.leftFor = left ? { at: left, page, on } : null;
+    }
     state.settings = null;
     if (state.commands) closeCommands();
     if (state.prompt) closePrompt();
@@ -2871,6 +3088,12 @@ function setMode(mode) {
   state.mode = mode;
   document.documentElement.dataset.mode = mode;
   load();
+  // Back from the browser, the settings are where they were.
+  if (mode === 'full' && state.leftFor) {
+    const { at, page, on } = state.leftFor;
+    state.leftFor = null;
+    if (Date.now() - at < BROWSER_MS) openSettings(page, on);
+  }
 }
 
 // The native shell's new-task hotkey: the capture prompt, filled with the clipboard text, selected.
@@ -2914,6 +3137,7 @@ window.tro = {
   voiceOver: (on) => whereClock.hold(on),
   setMode, capture: captureFrom, settings: () => openSettings(), open: openLink, copy: copyText, hotkeys: showHotkeys,
   collapseDelay: showCollapseDelay, vault: showVault, textSize: showTextSize, githubAdded, commands: toggleCommands, meeting: showMeeting, huddles: showHuddles,
+  pluginToken, // download only
 };
 
 const events = new EventSource('/api/events');

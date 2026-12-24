@@ -1,4 +1,4 @@
-// tro-keychain: keeps the tokens of GitHub accounts in the Mac's keychain for the gateway (server/keychain.js), built
+// tro-keychain: keeps the tokens of GitHub accounts, and other sign-ins, in the Mac's keychain for the gateway (server/keychain.js), built
 // into Trotzdem.app by build.sh.
 //   tro-keychain set <id>      keeps what it reads on its input
 //   tro-keychain get <id>      prints it; exits with 44 when there is none
@@ -32,7 +32,7 @@ case "set":
     let token = FileHandle.standardInput.readDataToEndOfFile()
     let status = SecItemUpdate(item as CFDictionary, [kSecValueData: token] as CFDictionary)
     if status == errSecItemNotFound {
-        let new: [CFString: Any] = [kSecValueData: token, kSecAttrLabel: "Trotzdem: GitHub token"]
+        let new: [CFString: Any] = [kSecValueData: token, kSecAttrLabel: args[1].contains(":") ? "Trotzdem: sign-in" : "Trotzdem: GitHub token"]
         check(SecItemAdd(item.merging(new) { $1 } as CFDictionary, nil))
     } else { check(status) }
 case "get":

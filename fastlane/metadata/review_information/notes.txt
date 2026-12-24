@@ -13,7 +13,7 @@ ENTITLEMENTS
 - temporary exception mach-lookup com.apple.remindd: EventKit reads reminders through it. With the calendars entitlement alone, access is granted but EventKit returns no lists (macOS 27.2.1). Public EventKit calls only.
 
 CLIPBOARD
-Read only on Option-Command-[ (new task from the clipboard), on paste, and on "Add an account" (GitHub token).
+Read only on Option-Command-[ (new task from the clipboard), on paste, and on "Add the key you copied" (GitHub token).
 
 SETTINGS > MEETINGS (off by default)
 "Show what I have for the people in a meeting" asks for full calendar access, which reading events needs. The app never writes to the calendar. To try it: press n, type "Ask Mira about the oven #agenda/mira" and press Return. In Calendar, make an event 5 minutes from now and invite "Mira Example" with any address. Trotzdem asks "Is Mira Example @mira?"; y shows the task under the meeting. A notification can come before a meeting; macOS asks for permission the first time.
@@ -23,7 +23,7 @@ SETTINGS > REMINDERS (both off by default)
 2. "Show today's top 3 in Reminders": the app keeps the titles of the top 3 tasks (key t) in its own list, "Trotzdem Top 3". Completing one there completes the task within a minute.
 
 SETTINGS > GITHUB (off by default)
-Shows the state of pull requests and issues linked in tasks. It only reads. The user pastes a token of their own account; it is kept in the keychain. Without an account the app asks GitHub nothing and says "Trotzdem has no GitHub account yet"; links still open in the browser. To try it: make a classic token without scopes on github.com, copy it, press Return on "Add an account", add the task https://github.com/cli/cli/pull/1.
+Shows the state of pull requests and issues linked in tasks. It only reads. The user pastes a token of their own account; it is kept in the keychain. Without an account the app asks GitHub nothing and says "Trotzdem needs an account to read GitHub"; links still open in the browser. To try it: make a classic token without scopes on github.com, copy it, press Return on "Connect to GitHub", then on "Add the key you copied", add the task https://github.com/cli/cli/pull/1.
 While GitHub is on, the app asks macOS how many seconds ago the last input was and whether the screen is locked, to ask GitHub less often when nobody is there. It never sees keys or clicks and stores nothing about it.
 
 SHORTCUTS

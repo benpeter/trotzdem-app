@@ -94,8 +94,8 @@ export const COMMANDS = [
 
   { id: 'settings', group: 'app', keys: ['⌘,'], key: '⌘,', name: 'Settings', hint: 'settings', words: 'preferences options', when: () => true },
   { id: 'github', group: 'app', name: 'Check GitHub now', words: 'PR pull request issue refresh sync', when: (c) => c.github },
-  { id: 'update', group: 'app', name: (c) => (c.update?.state === 'link' ? `Get ${c.update.version}` : `Install ${c.update?.version}`), words: 'update upgrade new version', when: (c) => ['out', 'link'].includes(c.update?.state) },
-  { id: 'updateCheck', group: 'app', name: 'Check for a new version', words: 'update upgrade', when: (c) => Boolean(c.updates) },
+  { id: 'update', group: 'app', name: (c) => (c.update?.state === 'link' ? `Get Trotzdem ${c.update.version}` : `Install Trotzdem ${c.update?.version}`), words: 'update upgrade new version', when: (c) => ['out', 'link'].includes(c.update?.state) },
+  { id: 'updateCheck', group: 'app', name: 'Look for a new version of Trotzdem', words: 'update upgrade', when: (c) => Boolean(c.updates) },
   { id: 'larger', group: 'app', key: '⌘+', name: 'Larger text', words: 'font size zoom in bigger', native: true },
   { id: 'smaller', group: 'app', key: '⌘−', name: 'Smaller text', words: 'font size zoom out', native: true },
   { id: 'normal', group: 'app', key: '⌘0', name: 'Normal text size', words: 'font zoom reset', native: true },
@@ -109,6 +109,7 @@ export const COMMANDS = [
   { id: 'settingsMeetings', group: 'app', after: true, name: 'Settings: Meetings', words: 'calendar people who', when: () => true },
   { id: 'settingsReminders', group: 'app', after: true, name: 'Settings: Reminders', words: 'iphone list', when: () => true },
   { id: 'settingsGitHub', group: 'app', after: true, name: 'Settings: GitHub', words: 'accounts tokens pull requests', when: () => true },
+  { id: 'settingsPlugins', group: 'app', after: true, name: 'Settings: Plugins', words: 'sources services repository', when: () => true }, // download only
   { id: 'settingsShortcuts', group: 'app', after: true, name: 'Settings: Shortcuts', words: 'hotkeys keys', when: () => true },
   { id: 'licences', group: 'app', name: 'Licences', words: 'open source notices license', when: () => true },
   { id: 'reload', group: 'app', key: '⌘R', name: 'Reload', words: 'refresh', native: true },
@@ -305,7 +306,7 @@ export const HELP = [
   { group: 'views', keys: 'Focus: work', text: 'a Focus of your Mac shows only some areas (System Settings › Focus › Focus Filters). esc shows all until the Focus changes' },
   { group: 'views', id: 'floaterTop3', text: 'show pins and top 3 in the floater' },
   { group: 'views', id: 'back', text: 'back one step: clear the search, the filter, the grouping, then home, then all areas instead of those of the Mac’s Focus, then the floater' },
-  { group: 'app', id: 'settings', text: 'settings: type to find one; ⌘1 to ⌘6 and tab change the page' },
+  { group: 'app', id: 'settings', text: 'settings: type to find one; ⌘1, ⌘2 … and tab change the page' },
   { group: 'app', id: 'keys', text: 'this list' },
   { group: 'app', id: 'larger', text: 'larger text' },
   { group: 'app', id: 'smaller', text: 'smaller text' },
@@ -368,6 +369,7 @@ export function hintBar(c) {
     return [{ key: 'y', label: 'yes' }, { key: '⇧Y', label: 'another tag' }, { key: '⇧N', label: c.question.meeting ? 'no' : 'nobody' }, ...(t ? [h('activate'), h('done')] : []), ...last];
   }
   if (c.onUpdate) {
+    if (c.update.state === 'plugin') return [{ key: '⏎', label: 'show it' }, { key: '↓', label: 'to the tasks' }, ...last]; // download only
     const yes = c.updateBusy ? [] : [{ key: '⏎', label: c.update.ask ? 'yes' : c.update.state === 'link' ? 'open its page' : 'install' }];
     return [...yes, { key: '↓', label: 'to the tasks' }, ...last];
   }

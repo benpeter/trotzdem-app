@@ -33,7 +33,7 @@ test('GitHub CLI: every account of github.com and its token, without changing wh
 
 test('GitHub CLI without an account has none; one too old to list them says so', async () => {
   assert.deepEqual(await ghCli((await fakeGh('{"hosts":{}}')).gh).logins(), []);
-  await assert.rejects(ghCli((await fakeGh('unknown flag: --json', 1)).gh).logins(), /Update GitHub CLI/);
+  await assert.rejects(ghCli((await fakeGh('unknown flag: --json', 1)).gh).logins(), /GitHub CLI is too old/);
 });
 
 test('GitHub CLI is found on the path, or where Homebrew puts it, or not at all', async () => {

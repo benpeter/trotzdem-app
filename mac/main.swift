@@ -386,7 +386,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScr
     var pendingLink: String?
     // Whether privacy mode came with a Focus of the Mac (focus.swift), kept for a Focus that ends while Trotzdem is closed.
     lazy var focusPrivacy = FocusPrivacy(on: privacy, byFocus: UserDefaults.standard.bool(forKey: "privacyByFocus"))
-    // Whether someone is at the computer (presence.swift); looks while GitHub is on.
+    // Whether someone is at the computer (presence.swift); looks while GitHub or a plugin is on.
     lazy var presence = Presence.ofThisMac { [weak self] away, done in self?.tellPresence(away, done) }
     #if !STORE
     // The Slack link whose workspace is being learned (learnSlackWorkspace); a newer one ends the watch.
@@ -1466,10 +1466,17 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScr
             post("api/github/accounts", ["token": NSPasteboard.general.string(forType: .string) ?? ""]) { ok, message, answer in
                 self.js("tro.githubAdded(\(self.quoted(ok ? answer?["added"] as? String ?? "" : message) ?? "''"), \(ok))")
             }
+        #if !STORE
+        // The same for a plugin that needs a token.
+        case "pluginToken":
+            post("api/plugins", ["step": "token", "id": body["id"] as? String ?? "", "token": NSPasteboard.general.string(forType: .string) ?? ""]) { ok, message, _ in
+                self.js("tro.pluginToken(\(self.quoted(ok ? "" : message) ?? "''"), \(ok))")
+            }
+        #endif
         // Whom you are about to meet and how much there is for them; with privacy on, only how much.
         case "meeting":
             send(MeetingNotice.content(body, privacy: privacy))
-        // GitHub is on or off: only then it matters whether someone is here.
+        // GitHub or a plugin is on or off: only then it matters whether someone is here.
         case "presence": body["on"] as? Bool ?? false ? presence.start() : presence.stop()
         case "status": setStatus(body["text"] as? String ?? "")
         #if !STORE

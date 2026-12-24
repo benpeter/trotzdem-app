@@ -12,7 +12,7 @@ test('no text goes by CSS units of the window or a container', () => {
 test('the App Store edition and the page say nothing of GitHub CLI unless the gateway has it', () => {
   assert.doesNotMatch(page, /GitHub CLI/);
   const js = readFileSync(new URL('../../web/settings.js', import.meta.url), 'utf8');
-  assert.match(js, /if \(cli\) github\('cli', 'Use the accounts from GitHub CLI', more\)/);
+  assert.match(js, /if \(cli\) github\('cli', 'Use the accounts from GitHub CLI', \{/);
 });
 
 test('a green check is an approval: passed checks have no symbol in the row and no green word', () => {
@@ -33,7 +33,9 @@ test('every switch in the settings shows a box, ticked or empty, and says so to 
   const js = readFileSync(new URL('../../web/app.js', import.meta.url), 'utf8');
   const [, render] = js.match(/^function renderSettings\(\) \{(.*?)^\}/ms);
   // One place draws them, for the rows that are switches and no others.
-  assert.match(render, /const isSwitch = \(row\) => row\.kind === 'toggle' \|\| switches\.includes\(row\.key\);/);
+  assert.match(render, /const isSwitch = \(row\) => \(row\.does \? row\.check !== undefined : row\.kind === 'toggle' \|\| switches\.includes\(row\.key\)\);/);
+  // A row that brings its own words comes before what is said by key: a plugin's “top3” is not that of Reminders.
+  assert.ok(render.indexOf('if (row.does) return') > 0 && render.indexOf('if (row.does) return') < render.indexOf("if (row.key === 'top3')"));
   assert.match(render, /role="checkbox" aria-checked="\$\{checked\(row\)\}"/);
   assert.match(render, /<span class="box" aria-hidden="true">/);
   assert.doesNotMatch(render, /'✓' : ''/);
@@ -87,7 +89,7 @@ test('a token is made for the owner that needs it, and the page says what GitHub
   assert.match(js, /const readOnlyToken = \(owner\) => .*personal-access-tokens\/new\?name=Trotzdem/);
   assert.match(js, /&target_name=\$\{encodeURIComponent\(owner\)\}/);
   const settings = readFileSync(new URL('../../web/settings.js', import.meta.url), 'utf8');
-  assert.match(settings, /`Make a token for \$\{owner\}`/);
-  assert.match(settings, /choose “All repositories” or the ones you need under Repository access/);
-  assert.match(js, /No account can read \$\{repo\}\. Check the token’s access under GitHub in the settings\./);
+  assert.match(settings, /`Create an access key for \$\{owner\}`/);
+  assert.match(settings, /pick the repositories under “Repository access”/);
+  assert.match(js, /No account can read \$\{repo\}\. Create an access key for it under GitHub in the settings\./);
 });

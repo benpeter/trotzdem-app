@@ -410,7 +410,7 @@ test('tokens are in the keychain only: not in a file, an answer, an error or the
   const bad = 'ghp_notgood00000000000000000000000000000';
   const refused = await s.post('/api/github/accounts', { token: bad });
   assert.equal(refused.status, 400);
-  assert.match(refused.body.error, /does not accept/);
+  assert.match(refused.body.error, /doesn’t accept this key/);
   s.keychain.fail = 'the keychain is locked';
   s.tokens[OSKAR] = { login: 'oskar', repos: [] };
   const locked = await s.post('/api/github/accounts', { token: OSKAR });
@@ -429,7 +429,7 @@ test('adding: what is no token is refused unsent', async (t) => {
   for (const token of ['', 'my password', 'https://github.com', 'ghp_a b', null]) {
     const r = await s.post('/api/github/accounts', { token });
     assert.equal(r.status, 400);
-    assert.match(r.body.error, /no GitHub token/);
+    assert.match(r.body.error, /no access key for GitHub/);
   }
   assert.equal(s.requests.length, 0);
   await s.post('/api/github/accounts', { token: PRIYA });

@@ -1,0 +1,33 @@
+{
+  "trotzdem": 1,
+  "id": "acme-desk",
+  "name": "Acme Desk",
+  "version": "1.0.0",
+  "about": "Tickets of Acme Desk that wait for you become tasks.",
+  "main": "plugin.js",
+  "hosts": ["desk.acme.example"],
+  "signIn": { "type": "oauth", "resource": "https://desk.acme.example/api", "scope": "tickets:read" },
+  "sets": ["project", "area", "tags", "person", "priority", "due"],
+  "touches": ["top3", "pins"],
+  "settings": [
+    {
+      "title": "Which tickets",
+      "fields": [
+        { "key": "teams", "type": "list", "label": "Only from these teams", "note": "None ticked means all.", "options": { "from": "plugin", "name": "teams" } },
+        { "key": "questions", "type": "switch", "label": "Questions, too", "default": true }
+      ]
+    },
+    {
+      "title": "What the tasks get",
+      "fields": [
+        { "key": "customers", "type": "table", "label": "Customers", "options": { "from": "plugin", "name": "customers" }, "columns": ["project", "area", "tags"] },
+        {
+          "key": "urgency", "type": "table", "label": "Urgency", "columns": ["priority"],
+          "options": [{ "value": "high", "label": "High" }, { "value": "normal", "label": "Normal" }, { "value": "low", "label": "Low" }],
+          "default": { "high": { "priority": "2" } }
+        },
+        { "key": "top3", "type": "switch", "label": "Urgent ones into the top 3", "note": "Needs your leave for the top 3 as well." }
+      ]
+    }
+  ]
+}

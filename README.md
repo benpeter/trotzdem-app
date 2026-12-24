@@ -46,10 +46,10 @@ log is `~/Library/Logs/TRO/gateway.log`, in the App Store edition
 ### New versions
 
 The download asks once, in a line over the list, whether it may look for a new version once a day. `↑` `⏎` says yes, or
-switch on "Look for a new version once a day" in the settings later. It then asks GitHub for the latest release, without an account.
-"Check now" asks at once, and says so when GitHub can't answer.
+switch on "Look for a new version of Trotzdem once a day" in the settings later. It then asks GitHub for the latest release, without an account.
+"Look for a new version of Trotzdem now" asks at once, and says so when GitHub can't answer.
 
-When there is one, the line says "1.4.1 is out · `⏎` installs it"; with a task selected `↑` goes there first, and `esc` puts the line away
+When there is one, the line says "Trotzdem 1.4.1 is out · `⏎` installs it"; with a task selected `↑` goes there first, and `esc` puts the line away
 until the next version. Trotzdem gets the new version, checks it, restarts and is back where you were in the list. While you type
 something it waits with the restart. It installs only an app with a higher version that is signed by the same developer and checked
 by Apple; anything else is refused, and the log says why. The old version stays until the new one runs, and comes back if that doesn't start.
@@ -170,7 +170,7 @@ and `?` for every key (both below). After a key that asks for a second one, it s
 | `⇧⌘C` | copy a link to the task (below) |
 | `⌘Z` | undo |
 | `⌘K` | all commands (below) |
-| `⌘,` | settings: type to find one; `⌘1` to `⌘6` and `tab` change the page |
+| `⌘,` | settings: type to find one; `⌘1`, `⌘2` … and `tab` change the page |
 | `⌘+` `⌘−` `⌘0` | larger text, smaller, back to normal (below) |
 | `⌘M` `⌘W` | minimize to the floater |
 | `⌘H` | hide Trotzdem |
@@ -474,7 +474,7 @@ reads no messages in a huddle and hears nothing.
 ## GitHub
 
 Trotzdem can show the state of the pull requests and issues your open tasks link to, and bring a waiting task
-back when something happens to them. It is off until you turn on "Show the state of GitHub pull requests and issues"
+back when something happens to them. It is off until you turn on "Connect to GitHub"
 in the settings (`⌘,`).
 
 GitHub's own symbols then stand in front of each link: open, draft, merged or closed, and for an open pull
@@ -509,7 +509,7 @@ reopened. A waiting task with a start date to come (`🛫`) comes back early onl
 date; the rest brings it back on the day. Trotzdem never finishes it for you and writes nothing about it into your notes.
 
 Trotzdem asks GitHub every minute, 5 minutes (the default), 15 minutes or hour, or only when it opens, and
-when you open the full window, at most once a minute. "Check now" asks at once. When GitHub can't be
+when you open the full window, at most once a minute. "Check GitHub now" asks at once. When GitHub can't be
 reached, the last known state stays, and the tooltip says from when it is. Merged and closed ones are asked for once
 an hour.
 
@@ -522,7 +522,7 @@ click, needs no permission for it, and keeps no record of when you were there.
 
 ### Tasks from GitHub
 
-"Make a task when someone on GitHub needs me" in the settings, off at first, puts a task into the inbox when something is asked of you:
+"Create new tasks when someone on GitHub needs you" in the settings, off at first, puts a task into the inbox when something is asked of you:
 
 | what happened | at first | the task |
 |---|---|---|
@@ -542,9 +542,9 @@ message says so, and `⌘Z` brings it back. A task you gave a tier, a date or an
 request is over. Trotzdem asks as often as it does for your links, and only reads on GitHub.
 
 If GitHub doesn't let an account ask for one of these, the others go on, and the settings say so under that kind and
-what to do. A token that only reads needs Pull requests for reviews and changes, Issues for what is assigned to you,
-and both for mentions. GitHub doesn't show such tokens all checks, whatever rights they have; for those take a classic
-token or GitHub CLI.
+what to do. A key that only reads needs Pull requests for reviews and changes, Issues for what is assigned to you,
+and both for mentions. GitHub doesn't show such keys all checks, whatever rights they have; for those take one key for
+everything or GitHub CLI.
 
 Every task with a link to GitHub has GitHub's logo on the right; a click opens the link.
 
@@ -554,22 +554,38 @@ It needs an account: without one it can't ask, and the settings and the top of t
 you have; for each repository it finds the one that can read it:
 
 - **Accounts from GitHub CLI** (in the download): if you use `gh`, all its `github.com` accounts work at the
-  flip of a switch. Their tokens stay with `gh`, and its active account stays as it is.
-- **A token you make on GitHub**: copy it, then `⏎` on "Add an account". Two kinds work:
+  flip of a switch. Their keys stay with `gh`, and its active account stays as it is.
+- **An access key you create on GitHub**, which calls it a token: copy it, then `⏎` on "Add the key you copied". Two kinds work:
 
-| token | rights | reads |
+| in the settings | GitHub's name and its rights | reads |
 |---|---|---|
-| fine-grained | read-only for Pull requests, Issues and Commit statuses | the repositories you choose of one owner, and public ones; GitHub may leave out the checks, and how many approvals a branch asks for |
-| classic | `repo` | all your repositories, in every organisation that allows such tokens; it could also write |
+| Create an access key | fine-grained token, read-only for Pull requests, Issues and Commit statuses | the repositories you choose of one owner, and public ones; GitHub may leave out the checks, and how many approvals a branch asks for |
+| Create one key for everything | classic token, `repo` | all your repositories, in every organisation that allows such keys; it could also write |
 
-The settings open GitHub's page for either, filled in. For a token that only reads they offer one for each owner in
-your tasks that no account can read yet, with that owner chosen. Two things GitHub leaves to you: under "Repository
-access" choose "All repositories" or the ones you need, and the organisation may have to approve the token; until then
-it reads only public repositories. An organisation that doesn't allow such tokens isn't offered as the owner on
-GitHub's page; a classic token or GitHub CLI may still work there. Right after you add a token, the settings say how
-many of your links it reads and which repositories it can't. A new token takes the place of an older one of the same
-login that reads nothing more; tokens for different owners stay side by side. An organisation with single sign-on has to approve a classic
-token first; the settings say when. Tokens are kept in this Mac's keychain, and `⌫` on an account removes its token.
+The settings open GitHub's page for either, filled in. For a key that only reads they offer one for each owner in
+your tasks that no account can read yet, with that owner chosen; the one for everything shows while there is such an owner, or when
+your key can't see all checks. Two things GitHub leaves to you: under "Repository
+access" pick "All repositories" or the ones you need, and the organisation may have to approve the key; until then
+it reads only public repositories. An organisation that doesn't allow such keys isn't offered as the owner on
+GitHub's page; one key for everything or GitHub CLI may still work there. Right after you add a key, the settings say how
+many of your links it reads and which repositories it can't. A new key takes the place of an older one of the same
+login that reads nothing more; keys for different owners stay side by side. With single sign-on you may have to approve a key for everything
+for the organisation first; the settings say when, and `⏎` on the account opens the page. Keys are kept in this Mac's keychain, and `⌫` on an account removes its key.
+
+## Plugins
+
+A plugin makes tasks from another service, the way Trotzdem does it with GitHub. This is in the download only.
+
+- Add one in the settings (`⌘,`) under Plugins: `⏎` on "Add a plugin", then type its address on GitHub right there, such as `acme/desk-plugin`. Before you say yes you see which servers it asks, how you sign in and what it may do to your tasks.
+- Under Plugins, each one has a row that says how it stands: a new version, a sign-in it needs, a problem, on or off. `⏎` opens its page, and `esc` goes back to the list. After a sign-in in the browser the settings are back at that page when you open Trotzdem again within ten minutes.
+- Its page has its own settings, such as which customer means which project and area. In such a table, `⏎` on a row lets you type what the tasks get: `+bakery #a/work !2`. The names in use are offered.
+- It can put tasks in your top 3 or pin them only if you allow that. Pick a setting that needs it, and the question is right there.
+- Trotzdem checks for new tasks every 5 minutes, and once an hour while you're away. "Check for new tasks now" does it at once.
+- A new version is one line over the list: `↑` `⏎` shows what is new in what it may do and asks, `esc` puts it off until the next version. Trotzdem looks once a day and when you open Plugins in the settings, and "Look for a new version" does it at once; nothing is installed without your yes.
+- When you remove it, you choose whether the tasks you haven't changed stay.
+
+A plugin runs apart from everything else. It can't read your notes, your files or your sign-in, and reaches only the servers it named. It does get what you choose in its own settings, including names of projects, areas, tags and people, and could send that to those servers. It also acts there as you, so add only plugins you trust.
+[docs/plugins.md](docs/plugins.md) has the details, and how to write one.
 
 ## Shortcuts and Spotlight
 
@@ -633,7 +649,7 @@ from Hugging Face into `~/Library/Caches/TRO/models` when you choose it with `�
 the task says how far the download is.
 
 `⌘,` opens the settings, on the page you were on last. There are six pages: General, Tasks, Meetings, Reminders, GitHub and Shortcuts,
-with `⌘1` to `⌘6`, `tab` for the next one, or "Settings: GitHub" and the others in `⌘K`. The field on top finds a setting by its
+with `⌘1`, `⌘2` and so on, `tab` for the next one, or "Settings: GitHub" and the others in `⌘K`. The field on top finds a setting by its
 name, its page or what is said about it, also one that waits for a switch; `⏎` then shows it on its page. `↑` `↓` go to the settings
 and back up into the field.
 
@@ -709,7 +725,7 @@ emoji fields.
 
 ## Build it
 
-It needs Node 22 or later and Xcode.
+It needs Node 22 or later and Xcode. Plugins and their tests need the Node from nodejs.org: Homebrew's is in several files, and a plugin's sandbox lets it read only one.
 
 ```sh
 npm ci

@@ -321,5 +321,7 @@ test('on the line about a new version the hint bar says what ⏎ does, and nothi
   assert.deepEqual(line({ ask: true }), ['⏎ yes', '↓ to the tasks']);
   assert.deepEqual(line({ state: 'new' }), ['⏎ install', '↓ to the tasks']);
   assert.deepEqual(line({ state: 'link' }), ['⏎ open its page', '↓ to the tasks']);
+  assert.deepEqual(line({ state: 'plugin', says: true }), ['⏎ show it', '↓ to the tasks']);
+  assert.deepEqual(line({ state: 'plugin', says: false }), ['⏎ show it', '↓ to the tasks']);
   assert.ok(!bar({ onUpdate: true, updateBusy: true, update: { state: 'getting' }, back: null }).some((x) => /install|not now/.test(x)));
 });

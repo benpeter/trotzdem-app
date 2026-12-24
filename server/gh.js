@@ -34,7 +34,7 @@ export function ghCli(gh) {
         ({ hosts } = JSON.parse(out));
       } catch {
         if (ok || !out) return [];
-        throw new Error('Update GitHub CLI: this version cannot list its accounts.');
+        throw new Error('GitHub CLI is too old to list its accounts. Update it, then check GitHub again.');
       }
       return (hosts[HOST] ?? []).map((a) => a.login).filter(Boolean);
     },

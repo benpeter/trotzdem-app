@@ -53,7 +53,7 @@ note), so it is two patches that undo together.
 | `POST /api/reminders/confirm` | `{ list, after, open }`: the list to harvest from now on, and `complete` or `delete`; `open` is the number the question said, with more by now it fails with 409. Harvests at once; answers like `GET /api/settings`, with `harvested` |
 | `POST /api/reminders/harvest` | moves the open reminders of the confirmed list to the inbox now, and syncs the top 3; `{ added, skipped, error? }` |
 | `POST /api/github/check` | asks GitHub now; with `{ opened }` at most once a minute. Answers like `GET /api/settings`, whose `github` has the accounts and their states |
-| `POST /api/presence` | `{ away }` from the Mac app: whether someone is at the computer, for how often GitHub is asked |
+| `POST /api/presence` | `{ away }` from the Mac app: whether someone is at the computer, for how often GitHub and plugins are asked |
 | `GET /api/focus` | what the Focus of the Mac shows, and the areas to choose from |
 | `POST /api/focus` | `{ areas, except }` from the Mac app, no areas for no Focus; `{ lift }` shows all areas until it changes, or its own again. Kept in memory only |
 | `POST /api/capture/text` | `{ text, title, url }`: a task from text selected in another app (`selectionTaskText` in `core/links.js`) |
@@ -69,6 +69,7 @@ note), so it is two patches that undo together.
 | `POST /api/meetings` | `{ step, id, view, filter }` for a meeting of the view's `meetings`: `notified` (its notification was shown), `away` (put it away for this time), `answer` with `question` (one of its `questions`) and `tag`, null for nobody, which goes into `_org/tro-people.md` |
 | `POST /api/meetings/huddle` | `{ people: [{ name, slack }] }` from the Mac app every 5 seconds during a Slack huddle, `people: null` once it is over |
 | `POST /api/update` | `{ step }`, only in the download: `answer` with `yes` (look once a day or not), `check`, `get` (fetch and check the version on offer), `install` (hand over to `swap.js`; the app then quits) or `hide` (put this version away). Answers like `GET /api/settings`; the view's `update` is the line over the list |
+| `POST /api/plugins` | `{ step, … }`, only in the download: `look` (`repo`), `install` (`commit`), `no` or `opened` (the page is there: looks for new versions), then with `id` `set` (`enabled`, `allowed`, `settings`, `row`), `check`, `all`, `signIn` (the answer's `open` is for the browser), `token`, `signOut`, `lookForUpdate`, `later` (`commit`: no line over the list for that version), `update` (`commit`) and `remove` (`tasks`: `keep` or `take`). Answers like `GET /api/settings`, whose `plugins` has them all |
 | `POST /api/undo` | revert the last change |
 | `GET /api/health` | vault name, task count, today |
 
@@ -131,6 +132,11 @@ Which ids were offered and which lines were made is in `sources.json` next to th
 GitHub is the first source (`server/github-requests.js`): one search per kind that is on and account, with the requests' own times,
 of which only those after the switch was turned on count. A request that a search no longer finds isn't over for that; it is looked up, and only its state ends it.
 
+`server/plugins/`, in the download only, lets repositories on GitHub be sources ([plugins.md](plugins.md)). `manifest.js` checks what a plugin says of itself and puts its rights into words, `run.js` runs one call
+in a sandboxed process (`host.mjs` is what runs in there), `broker.js` makes its requests, `signin.js` does OAuth and tokens, and `index.js` installs, updates and removes, and hands what a plugin says is new to `server/sources.js`.
+A plugin's file, its commit and its settings are in `plugins/` next to the settings file; the file only runs while its SHA-256 is the one that was installed. The page's side is `web/plugins.js`: rows that bring what they show and do, in a list and a page for each plugin (`plugins:<id>`).
+`mac/build.sh` leaves these files out of the App Store edition, and every line that ends in `// download only` or stands between `// Download only, from here` and `// to here.` A test looks for what is left.
+
 `server/update.js`, in the download only, asks GitHub for the latest release, without an account and only after a yes. Each one has a `Trotzdem.json` with
 its version and the size and SHA-256 of `Trotzdem.zip`, written by `scripts/release/publish.js`. A release without it is looked up in GitHub's API, which
 answers only 60 times an hour for everyone behind one address. Without a usable answer it looks again after an hour. A higher version is offered. What was fetched has to have that
@@ -143,8 +149,8 @@ signature offers nothing. `mac/build.sh` leaves both files out of the App Store 
 app: `mac/presence.swift` asks macOS for the seconds since the last input (`CGEventSource.secondsSinceLastEventType`, no
 permission, also in the sandbox) when five minutes without input could be over, and every 3 seconds only while the Mac is
 idle with its screen on. Locked, dark, asleep or with another user in front it waits for macOS to say that this ended. It
-posts each change to `/api/presence`, one at a time and until it is heard, again to a new gateway, and only while GitHub is
-on (`presence` of the view). Without a word from it, as in a gateway of its own, someone is there. A return checks at once when a
+posts each change to `/api/presence`, one at a time and until it is heard, again to a new gateway, and only while GitHub or a
+plugin is on (`presence` of the view). Without a word from it, as in a gateway of its own, someone is there. A return checks at once when a
 round is due; when GitHub could not be reached, as right after waking up, it is tried once more after a minute. An account
 that has to wait still does. Nothing of this is stored or logged.
 
