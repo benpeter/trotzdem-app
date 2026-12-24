@@ -151,7 +151,7 @@ test('an answer that is none is no look of the day: again after an hour, and unt
     await s.updates.answer(true);
     const what = JSON.stringify(x);
     assert.equal(s.updates.info().checked, null, what);
-    assert.match(s.updates.info().trouble, /can’t say right now/, what);
+    assert.match(s.updates.info().trouble, /couldn’t confirm/, what);
     s.clock.now += 59 * 60_000;
     await s.updates.tick();
     assert.equal(s.h.asked.length, 2, what);
@@ -170,11 +170,11 @@ test('asked by hand, it says when GitHub can not answer, and keeps what it knew'
   Object.assign(s.h, { file: false, status: 403 });
   s.clock.now += 60_000;
   await s.updates.check();
-  assert.match(s.updates.info().trouble, /can’t say right now/);
+  assert.match(s.updates.info().trouble, /couldn’t confirm/);
   assert.deepEqual([s.updates.info().checked, s.updates.line().version], [checked, '1.3.1']);
   s.h.down = true;
   await s.updates.check();
-  assert.match(s.updates.info().trouble, /can’t be reached/);
+  assert.match(s.updates.info().trouble, /Can’t reach GitHub/);
   Object.assign(s.h, { down: false, file: undefined });
   await s.updates.check();
   assert.equal(s.updates.info().trouble, null);
@@ -223,20 +223,20 @@ test('installing: the file is checked, unpacked and handed to the swap, with the
 });
 
 const refusals = {
-  'another bundle id': { fresh: { id: 'com.evil.tro' }, says: /not Trotzdem/ },
+  'another bundle id': { fresh: { id: 'com.evil.tro' }, says: /can’t be trusted/ },
   'a version that is not higher': { fresh: { version: '1.3.0' }, says: /1\.3\.0/ },
   'another version than was offered': { fresh: { version: '9.9.9' }, says: /9\.9\.9/ },
-  'no valid signature': { fresh: { team: null }, says: /signature/ },
-  'the signature of someone else': { fresh: { team: 'OTHER' }, says: /signature/ },
-  'not notarised': { fresh: { notarised: false }, says: /Apple/ },
-  'something else in the file': { fresh: { folder: 'Other.app' }, says: /not Trotzdem/ },
+  'no valid signature': { fresh: { team: null }, says: /can’t be trusted/ },
+  'the signature of someone else': { fresh: { team: 'OTHER' }, says: /can’t be trusted/ },
+  'not notarised': { fresh: { notarised: false }, says: /can’t be trusted/ },
+  'something else in the file': { fresh: { folder: 'Other.app' }, says: /can’t be trusted/ },
   'a file with another checksum': { body: Buffer.from('the new app, zipbed'), says: /damaged/ },
   'a file of another size': { body: Buffer.from('short'), says: /damaged/ },
   'a file that is larger than announced': { body: Buffer.concat([ZIP, ZIP]), says: /damaged/ },
-  'a download that breaks off': { cut: true, says: /broke off/ },
+  'a download that breaks off': { cut: true, says: /stopped/ },
   'a file that can not be unpacked': { is: { unzip: new Error('bad zip') }, says: /damaged/ },
-  'no room on the disk': { is: { free: 10 }, says: /room/ },
-  'a disk that fills up meanwhile': { is: { write: async () => { throw Object.assign(new Error('full'), { code: 'ENOSPC' }); } }, says: /room/ },
+  'no room on the disk': { is: { free: 10 }, says: /disk space/ },
+  'a disk that fills up meanwhile': { is: { write: async () => { throw Object.assign(new Error('full'), { code: 'ENOSPC' }); } }, says: /disk space/ },
 };
 for (const [what, { says, ...x }] of Object.entries(refusals)) {
   test(`refused, logged and cleared away: ${what}`, async (t) => {
@@ -258,7 +258,7 @@ test('what changed between the check and the swap is refused too', async (t) => 
   await s.updates.answer(true);
   await s.updates.get();
   s.facts.team = 'OTHER';
-  await assert.rejects(s.updates.install(1), /signature/);
+  await assert.rejects(s.updates.install(1), /can’t be trusted/);
   assert.deepEqual(s.swaps, []);
 });
 
@@ -269,7 +269,7 @@ test('a copy that is not signed for the public never looks and never installs, a
   await s.updates.tick();
   assert.deepEqual(s.h.asked, []);
   assert.equal(s.updates.info().available, false);
-  assert.match(s.updates.info().why, /permissions/);
+  assert.match(s.updates.info().why, /updates are off/);
 });
 
 test('an app that can not be replaced gets the page of the download instead', async (t) => {
@@ -339,7 +339,7 @@ test('after a swap that was taken back the same version is not offered again by 
   await writeFile(join(s.root, 'update', 'failed'), JSON.stringify({ version: '1.3.1' }));
   const again = s.make();
   await again.ready;
-  assert.match(again.line().error, /did not start/);
+  assert.match(again.line().error, /didn’t start/);
   await again.hide();
   assert.equal(again.line(), null);
 });

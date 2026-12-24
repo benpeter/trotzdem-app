@@ -11,10 +11,10 @@ PAGES.push({ id: 'plugins', name: 'Plugins' }); // download only
 
 // Kept in the page: [key, label, default].
 export const OPTIONS = [
-  ['ghLinks', 'Link pull requests and issues on GitHub in the text of tasks', true],
-  ['suggest', 'Suggest an area, project, tags and waiting for from similar tasks', true],
-  ['where', 'Ask where you stopped when you pause or switch tasks', true],
-  ['steps', 'Ask for a first small step when you snooze a task for the third time', true],
+  ['ghLinks', 'Link GitHub pull requests and issues in tasks', true],
+  ['suggest', 'Suggest labels from similar tasks', true],
+  ['where', 'Ask where you stopped when pausing or switching', true],
+  ['steps', 'Ask for a first step on a third snooze', true],
 ];
 // How long the Mac app keeps the full view after another app came to the front, in seconds; -1 is never (mac/window.swift).
 const DELAYS = [0, 5, 10, 30, 60, 120, 300, -1];
@@ -47,6 +47,7 @@ const EVERYTHING = 'Create one key for everything';
 // So many owners that need a token get a row; the page of each lets one choose another.
 const OWNER_ROWS = 3;
 export const LINKS = {
+  changelog: ['What’s new', 'https://trotzdem.dev/changelog'],
   privacy: ['Privacy policy', 'https://trotzdem.dev/privacy'], source: ['Source code', 'https://github.com/benpeter/trotzdem-app'],
   licences: ['Licences', 'https://github.com/benpeter/trotzdem-app#licence'],
 };
@@ -59,34 +60,32 @@ const SWITCHES = {
 
 // What is said about a row, by its `note`; rows after each other with the same one share it.
 const NOTES = {
-  updates: (github, updates) => updates.why ?? `This is ${updates.version}. Trotzdem asks GitHub for the latest release, without an account. ⏎ installs it: only one that is signed by the same developer and checked by Apple, and the old one stays until the new one runs.`,
-  delay: 'After you go to another app. Coming back in time keeps the full view; esc shrinks it at once. With never it stays, behind the windows of other apps, until you shrink it.',
-  areas: 'The tasks of a folder belong to its area, without a tag of their own.',
-  bars: 'A label is offered when the similar tasks that have it carry this share of their weight. Lower offers more, and more wrong ones.',
-  hotkeys: '⏎ records a new one, ⌫ puts the default back.',
-  top3: 'In a list of its own, through your iCloud. Ticked there, a task is done here too.',
-  harvest: 'Every minute and when this window opens, the open reminders of the list you confirmed move to the inbox. Repeating ones stay in Reminders. ← → only look through the lists; ⏎ asks before anything moves.',
-  meetings: 'Your open tasks for the people in it, on top of the list and as “Mira: 3 things” in the small window and the menu bar. It only reads the calendar, on this Mac. '
-    + 'In privacy mode, only the notification says how much there is, without names.',
-  huddles: 'Reads who is in it from the huddle’s window in the Slack app, while Slack uses the microphone. It reads no messages and hears nothing.',
-  who: 'Which tag is which person, by mail address. Trotzdem asks once and writes it there.',
-  github: 'Shows how the pull requests and issues in your tasks stand, can create new tasks and brings waiting ones back. Trotzdem only reads on GitHub.',
-  readOnly: ({ missing }) => 'On GitHub’s page, pick the repositories under “Repository access”, press “Generate token” and copy the key. '
-    + `${missing.length === 1 ? missing[0] : 'An organisation'} may have to approve the key before it can read private ones.${missing.length ? ` If the page doesn’t offer ${missing.length === 1 ? missing[0] : 'the right owner'}, use “${EVERYTHING}”.` : ''}`,
-  everything: 'It covers everything your account can read, checks included; an organisation may have to allow it first. It could also make changes, but Trotzdem only reads.',
-  away: 'Away means the Mac has been idle for 5 minutes, or is locked or asleep. When you’re back, Trotzdem catches up.',
-  make: 'Only what comes in after you turn this on counts. Requests from yourself or from bots don’t. '
-    + 'Once a task no longer needs you, it is removed, unless you have changed it; ⌘Z brings it back.',
-  back: 'It comes back under Today and says why. Press w to let it wait again until something new happens. Comments and commits from you or from bots don’t count.',
+  updates: (github, updates) => updates.why ?? `You have ${updates.version}.`,
+  delay: 'After you switch apps. “never” keeps the full view open.',
+  areas: 'Tasks in a folder get that area.',
+  bars: 'Lower suggests more, with more misses.',
+  hotkeys: '⏎ records a shortcut, ⌫ resets.',
+  top3: 'In a list of its own via iCloud. Tick one there to finish it here.',
+  harvest: 'Moves open reminders from your chosen list to the inbox; repeating ones stay in Reminders. ⏎ asks first.',
+  meetings: 'Shows attendees’ tasks and only reads your calendar. In privacy mode, meeting notifications have no names.',
+  huddles: 'Reads names from the Slack window during a huddle. No messages or sound.',
+  who: 'Matches mail addresses to tags. Trotzdem saves answers here.',
+  github: 'Shows pull request and issue status, and brings waiting tasks back. Trotzdem only reads on GitHub.',
+  readOnly: ({ missing }) => 'On GitHub, pick repositories under “Repository access”, press “Generate token” and copy the key. '
+    + `An organisation may need to approve the key first.${missing.length ? ` If GitHub doesn’t offer ${missing.length === 1 ? missing[0] : 'the right organisation'}, use “${EVERYTHING}”.` : ''}`,
+  everything: 'Covers all repositories and checks. It could make changes, but Trotzdem only reads.',
+  away: 'Idle for 5 minutes, locked or asleep.',
+  make: 'Counts only new activity. Tasks go when they no longer need you, unless you changed them.',
+  back: 'Returns under Today. Press w to wait again.',
 };
 // What GitHub lets a token look for, in its own words, by kind; and why it doesn't (server/github-requests.js).
 const RIGHTS = { assigned: 'Issues', mention: 'Pull requests and Issues' };
 const LACKS = {
-  right: (login, rights) => `The access key of ${login} doesn’t cover this. Press ⏎ on ${login} above, and give the key read access to ${rights} on GitHub.`,
-  other: (login) => `The access key of ${login} doesn’t cover this. Create another one above.`,
-  checks: (login) => `GitHub doesn’t show all checks to the access key of ${login}, so some failures can be missed. “${EVERYTHING}” above covers them.`,
-  sso: (login) => `An organisation wants you to approve the access key of ${login} first. Press ⏎ on ${login} above.`,
-  failed: (login) => `GitHub had a problem when asked about this for ${login}. Trotzdem tries again by itself.`,
+  right: (login, rights) => `${login}’s key needs read access to ${rights}. Press ⏎ on ${login} above.`,
+  other: (login) => `${login}’s key doesn’t cover this. Create another key above.`,
+  checks: (login) => `${login}’s key misses some checks. Use “${EVERYTHING}” above.`,
+  sso: (login) => `${login}’s key needs organisation approval. Press ⏎ on ${login} above.`,
+  failed: (login) => `GitHub couldn’t answer for ${login}. Trotzdem will try again.`,
 };
 export const lacksOf = (kind, accounts) => accounts.filter((a) => a.lacks?.[kind]).map((a) => {
   const why = a.lacks[kind] !== 'right' ? a.lacks[kind] : a.kind !== 'fine-grained' ? 'other' : kind === 'checks' ? 'checks' : 'right';
@@ -141,7 +140,7 @@ export function settingRows(s, { all = false } = {}) {
       if (s.huddles) met('huddles', 'Also for Slack huddles', { note: 'huddles', ...more });
     });
     behind('meetings:meetings', isOn, people, 'Comes with the first answer to who someone is', (more) => met('who', 'Who is who', { act: true, note: 'who', ...more }));
-    behind('meetings:meetings', isOn, calendars?.length, 'macOS has to allow the calendar first', (more) => {
+    behind('meetings:meetings', isOn, calendars?.length, 'Allow Calendar access in macOS first', (more) => {
       if (more.needs) met('calendar', 'Calendars to look in', more);
       else for (const c of calendars) met('calendar', c.account && c.account !== c.title ? `${c.title} (${c.account})` : c.title, { of: c.id, section: 'Calendars to look in' });
     });
@@ -152,7 +151,7 @@ export function settingRows(s, { all = false } = {}) {
     const rem = (key, label, more) => add('reminders', 'reminders', key, label, more);
     rem('top3', 'Show today’s top 3 in Reminders, on iPhone and Watch too', { note: 'top3' });
     rem('enabled', SWITCHES['reminders:enabled'], { note: 'harvest' });
-    behind('reminders:enabled', g.settings.reminders.enabled, g.reminders.lists, 'macOS has to allow Reminders first', (more) => {
+    behind('reminders:enabled', g.settings.reminders.enabled, g.reminders.lists, 'Allow Reminders access in macOS first', (more) => {
       rem('list', 'List', { note: 'harvest', ...more });
       rem('after', 'In Reminders', { note: 'harvest', ...more });
     });
@@ -177,12 +176,12 @@ export function settingRows(s, { all = false } = {}) {
     });
     // Without an account nothing of this can work.
     behind('github:github', g.settings.github.enabled, accounts.length, 'Add a GitHub account first', (more) => {
-      const made = { section: 'Create new tasks from GitHub', lead: 'You get one task in your inbox for each pull request or issue.', note: 'make' };
+      const made = { section: 'Create new tasks from GitHub', lead: 'One inbox task per pull request or issue.', note: 'make' };
       github('make', SWITCHES['github:make:enabled'], { news: 'enabled', of: 'enabled', ...made, ...more });
       behind('github:make:enabled', !more.needs && g.settings.github.make.enabled, true, null, (also) => {
         for (const [key, label] of MAKE) github('make', label, { news: key, of: key, ...made, ...also, ...more });
       });
-      for (const [key, label] of BACK) github('back', label, { news: key, of: key, section: 'Bring back existing waiting tasks', lead: 'Only affects tasks you already marked as waiting (w) that link to GitHub. Never creates new tasks.', note: 'back', ...more });
+      for (const [key, label] of BACK) github('back', label, { news: key, of: key, section: 'Bring back existing waiting tasks', lead: 'Only affects tasks already marked waiting (w).', note: 'back', ...more });
       const section = 'How often to check';
       github('every', 'Check GitHub', { find: 'interval', section, ...(s.native && { note: 'away' }), ...more });
       if (s.native) github('away', 'While you’re away', { find: 'interval', section, note: 'away', ...more });
@@ -192,7 +191,8 @@ export function settingRows(s, { all = false } = {}) {
 
   if (g?.plugins) rows.push(...pluginRows(s)); // download only
   if (s.hotkeys) for (const [key, label] of HOTKEYS) add('shortcuts', 'hotkey', key, key === 'mail' && s.slack ? 'Task from Mail, Slack or the browser' : label, { section: 'From any app', note: 'hotkeys' });
-  for (const [key, [label]] of Object.entries(LINKS)) add('general', 'link', key, label, { section: 'About Trotzdem', act: true });
+  // What's new is of the download: the App Store shows its own.
+  for (const [key, [label]] of Object.entries(LINKS)) if (key !== 'changelog' || g?.updates) add('general', 'link', key, label, { section: 'About Trotzdem', act: true });
   return rows;
 }
 
@@ -218,4 +218,12 @@ export function search(typed, s) {
     if (!hit) return [];
     return [{ ...r, ...hit, by: hit.at.length ? 'label' : rate(typed, { name: '', words: place }) ? 'place' : 'note' }];
   }).sort((a, b) => b.score - a.score);
+}
+
+// The settings among the commands (⌘K), after them: those whose name fits, but for what is a command there already.
+const COMMANDS_TOO = ['link:', 'update:now', 'update:install', 'github:check'];
+export function asCommands(typed, s) {
+  const place = 'Settings: ';
+  return search(typed, s).filter((r) => r.by === 'label' && !COMMANDS_TOO.some((id) => r.id.startsWith(id))).slice(0, 5)
+    .map((r) => ({ id: `setting:${r.id}`, group: 'app', name: place + r.label, key: null, page: r.page, on: r.first ?? r.id, at: r.at.map((i) => i + place.length) }));
 }

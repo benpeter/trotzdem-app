@@ -90,6 +90,6 @@ test('a token is made for the owner that needs it, and the page says what GitHub
   assert.match(js, /&target_name=\$\{encodeURIComponent\(owner\)\}/);
   const settings = readFileSync(new URL('../../web/settings.js', import.meta.url), 'utf8');
   assert.match(settings, /`Create an access key for \$\{owner\}`/);
-  assert.match(settings, /pick the repositories under “Repository access”/);
+  assert.match(settings, /pick repositories under “Repository access”/);
   assert.match(js, /No account can read \$\{repo\}\. Create an access key for it under GitHub in the settings\./);
 });

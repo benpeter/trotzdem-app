@@ -9,7 +9,7 @@ import { focusLabel } from '/focus.js';
 import { createIdle } from '/idle.js';
 import { linkStep, linkStops, linkWords } from '/links.js';
 import { browse, modelNote, questionOf, shown as shownChoice, shownModel } from '/choice.js';
-import { LINKS, OPTIONS, PAGES, above, firstOf, lacksOf, noteOf, pageName, pageRows, search as findSettings, settingRows, tabOf, delayLabel, nextDelay } from '/settings.js';
+import { LINKS, OPTIONS, PAGES, above, asCommands, firstOf, lacksOf, noteOf, pageName, pageRows, search as findSettings, settingRows, tabOf, delayLabel, nextDelay } from '/settings.js';
 import { asking, headline, inShort, notice, withThings } from '/meetings.js';
 import { obsidianUrl, parseTaskUrl, slackLink, taskUrl } from '/core/links.js';
 import { quick, signsAt, tokenAt, valuesAt } from '/core/quick.js';
@@ -578,12 +578,12 @@ function updateHtml() {
   const on = onUpdate();
   const button = (does, key, text) => `<button data-update="${does}">${key ? `<b>${key}</b> ` : ''}${text}</button>`;
   const yes = on ? '⏎' : '↑ ⏎';
-  const no = on ? 'esc' : '';
-  const words = u.ask ? 'Look for a new version of Trotzdem once a day? It asks GitHub, without an account.'
-    : u.state === 'getting' ? `Getting ${u.version}: ${u.progress} %` : u.state === 'checking' ? `Checking ${u.version}…` : updateBusy(u) ? `${u.version} is here. Trotzdem restarts…`
+  const no = on ? 'esc' : '↑ esc';
+  const words = u.ask ? 'Check GitHub for new versions once a day?'
+    : u.state === 'getting' ? `Downloading ${u.version}: ${u.progress}%` : u.state === 'checking' ? `Checking ${u.version}…` : updateBusy(u) ? `${u.version} is ready. Restarting…`
       : `Trotzdem ${u.version} is out${u.error ? `. ${u.error}` : ''}`;
   const buttons = u.ask ? button('yes', yes, 'yes') + button('no', no, 'no')
-    : updateBusy(u) ? '' : button('yes', yes, u.state === 'link' ? 'opens its page' : u.error ? 'tries again' : 'installs it') + button('news', '', 'what’s new') + button('no', no, 'not now');
+    : updateBusy(u) ? '' : button('yes', yes, u.state === 'link' ? 'opens page' : u.error ? 'tries again' : 'installs it') + button('news', on ? 'l' : '↑ l', 'what’s new') + button('no', no, 'not now');
   return `<p class="update${on ? ' sel' : ''}"><span>${esc(words)}</span>${buttons}</p>`;
 }
 // Download only, from here
@@ -618,6 +618,7 @@ function updateNo() {
   if (u.state === 'plugin') return pluginLater(u); // download only
   return u.ask ? update({ step: 'answer', yes: false }) : updateBusy(u) ? null : update({ step: 'hide' });
 }
+const openNews = () => openUrl(LINKS.changelog[1]);
 // The new version is there and checked: the app quits, and the new one opens where this one was. Not while something is typed.
 let restarting = false;
 async function restart() {
@@ -747,7 +748,8 @@ function hints() {
   if (p) return hintLine(...choose, k('⏎', 'save'), k('esc', 'cancel'));
   if (deleting.asked()) return hintLine(k('⌫', targets().length > 1 ? `delete ${targets().length} tasks` : 'delete'), k('esc', 'keep'));
   const where = state.marked ? [lead(`${targets().length} tasks`)] : onScreen() ? [lead(SCREENS[state.screen])] : [];
-  return hintLine(...where, ...hintBar(commandContext()).map(({ key, label }) => k(key, label)));
+  const [menu, ...keys] = hintBar(commandContext());
+  return `<button type="button" class="menu" tabindex="-1">${k(menu.key, menu.label)}</button>${hintLine(...where, ...keys.map(({ key, label }) => k(key, label)))}`;
 }
 
 // Scrolls to what is selected, when that changed or a key was pressed; what comes in meanwhile leaves the list where the
@@ -1832,7 +1834,7 @@ async function tour(step) {
     handleError(e);
   }
 }
-const FIRST = '<div class="first"><h1>No tasks here yet</h1><p>Five small tasks can show you how Trotzdem works. They go into this folder’s inbox note, and all of them can go again at once.</p>'
+const FIRST = '<div class="first"><h1>No tasks here yet</h1><p>Five small tasks can show you how Trotzdem works, and you can remove them all at once. Press ⌘K anytime to find any command or setting.</p>'
   + '<button data-tour="start">Show me how it works <b>⏎</b></button><button data-tour="skip">Start empty <b>esc</b></button></div>';
 // What an empty home view says.
 function emptyHome({ now, next, later, wf, inbox }) {
@@ -2460,7 +2462,7 @@ function renderSettings() {
     if (row.kind === 'link') return row.key === 'licences' && native ? 'opens the list' : 'opens the browser';
     if (row.kind === 'hotkey') {
       const h = state.settings.hotkeys[row.key];
-      if (state.settings.recording === row.key) return '<span class="recording">press the new shortcut</span>';
+      if (state.settings.recording === row.key) return '<span class="recording">press a shortcut</span>';
       return `${esc(hotkeyLabel(h.spec))}${h.taken ? ' <span class="warn">taken by another app</span>' : ''}`;
     }
     if (row.kind === 'vault') return esc(state.settings.vault);
@@ -2503,13 +2505,13 @@ function renderSettings() {
     // What the others say goes by their keys, which are not this one's.
     if (row.does) return row.says ? plain(row.says) : '';
     if (state.settings.choice?.key === row.key && isChoice(row)) return choiceHtml(state.settings.choice, g);
-    if (row.kind === 'hotkey' && state.settings.recording) return next?.kind === 'hotkey' ? '' : plain('esc keeps the old one, ⌫ puts the default back.');
+    if (row.kind === 'hotkey' && state.settings.recording) return next?.kind === 'hotkey' ? '' : plain('esc cancels, ⌫ resets.');
     if (row.key === 'meetings' && g.meetings.error) return warn(g.meetings.error);
-    if (row.key === 'huddles' && meetings.slack && !state.settings.huddles.allowed) return warn('Trotzdem can’t see who is in a huddle yet: allow it in System Settings › Privacy & Security › Accessibility.');
+    if (row.key === 'huddles' && meetings.slack && !state.settings.huddles.allowed) return warn('Allow Accessibility in System Settings › Privacy & Security to read huddle names.');
     if (row.key === 'top3') {
       const { title, icloud, error } = g.reminders.top3;
       if (error) return warn(error);
-      if (title && !icloud) return warn(`The list “${title}” is on this Mac only, so it won’t reach your iPhone. For that, turn on Reminders for iCloud in System Settings, then turn this off and on.`);
+      if (title && !icloud) return warn(`“${title}” is on this Mac only. Turn on Reminders in iCloud settings, then turn this off and on.`);
       if (title) return plain(noteOf(row, said()).replace('In a list of its own', `In the list “${title}”`));
     }
     if (row.key === 'github' && github.enabled && !g.github.accounts.length) return noAccountHtml(g.github, github.cli);
@@ -2518,7 +2520,7 @@ function renderSettings() {
     if (row.key === 'add' && state.settings.added) return addedHtml(g.github);
     // Where a key can be created, else where GitHub is asked.
     const unread = g?.github?.accounts.length && g.github.unreadable.length ? warn(`No account can read ${few(g.github.unreadable)} yet.`) : '';
-    if (row.key === 'check') return (g.github.tokens && native ? '' : unread) + (g.github.absent.length ? warn(`GitHub has no ${few(g.github.absent)}. Check the address in your task.`) : '');
+    if (row.key === 'check') return (g.github.tokens && native ? '' : unread) + (g.github.absent.length ? warn(`GitHub couldn’t find ${few(g.github.absent)}. Check the link in your task.`) : '');
     if (row.key === 'readOnly' && next?.key !== 'readOnly' && unread) return unread + plain(noteOf(row, said()));
     const lacks = row.key === 'make' ? lacksOf(row.news, g.github.accounts).map(warn).join('') : '';
     if (row.note && row.note === next?.note) return lacks;
@@ -2546,9 +2548,9 @@ function renderSettings() {
   const title = up ? all[0]?.place ?? '' : pageName(page);
   el.options.setAttribute('aria-label', typed ? 'Found' : title);
   el.options.innerHTML = (typed ? '' : up ? `<div class="inside"><button type="button" data-up tabindex="-1" aria-label="Back to ${up}">‹ ${up}</button><h2>${esc(title)}</h2></div>` : `<h2>${title}</h2>`) + all.map(draw).join('')
-    + (all.length ? '' : `<p class="note">${typed ? 'No setting fits that' : 'This page has settings in the Mac app only'}</p>`);
+    + (all.length ? '' : `<p class="note">${typed ? 'No matching settings' : 'Available in the Mac app only'}</p>`);
   el.settingsKeys.innerHTML = [
-    ...(selected?.needs ? [k('⏎', 'shows what to turn on')] : selected ? [hasQuestion(selected) ? k('⏎', 'confirm') : isSwitch(selected) ? k('space', 'switches') : selected.account ? k('⏎', 'opens its page on GitHub') : selected.opens ? k('⏎', 'opens its page') : selected.act || selected.kind === 'vault' || selected.kind === 'areas' ? k('⏎', 'does it') : selected.kind === 'hotkey' ? k('⏎', 'records') : k('← →', isChoice(selected) ? 'look' : 'change'),
+    ...(selected?.needs ? [k('⏎', 'shows requirement')] : selected ? [hasQuestion(selected) ? k('⏎', 'confirm') : isSwitch(selected) ? k('space', 'switch') : selected.account ? k('⏎', 'open on GitHub') : selected.opens ? k('⏎', 'open') : selected.act || selected.kind === 'vault' || selected.kind === 'areas' ? k('⏎', 'run') : selected.kind === 'hotkey' ? k('⏎', 'record') : k('← →', isChoice(selected) ? 'browse' : 'change'),
       ...(isChoice(selected) && state.settings.choice ? [k('⏎', state.settings.choice.asked ? 'yes' : 'chooses')] : []),
       ...(selected.account?.source === 'token' ? [k('⌫ ⌫', 'removes')] : [])] : typed && all.length ? [k('⏎', 'shows the first')] : []),
     k('↑ ↓', 'move'), k('tab', 'next page'), k('esc', selected && hasQuestion(selected) ? 'cancel' : state.settings.choice ? 'keeps the old one' : typed ? 'clears' : up ? `back to ${up}` : 'closes'),
@@ -2624,7 +2626,7 @@ const RUN = {
   new: () => openPrompt('capture', { label: 'New', placeholder: 'Buy bread fri @mira +kitchen #a/home' }),
   find: openFind,
   note: (e) => (linkAt() ? openAt(e) : selected() && openNote(selected())),
-  link: () => (linkOf(selected()) ? openUrl(linkOf(selected())) : toast('No link in this task')),
+  link: () => (onUpdate() ? openNews() : linkOf(selected()) ? openUrl(linkOf(selected())) : toast('No link in this task')),
   copy: copyText,
   copyLink: () => copyLink(targets()),
   undo,
@@ -2656,7 +2658,8 @@ const RUN = {
   settingsShortcuts: () => openSettings('shortcuts'),
   github: () => request('/api/github/check', {}).then(() => toast('Checked GitHub'), handleError),
   commands: toggleCommands,
-  policy: () => openUrl('https://trotzdem.dev/privacy'),
+  changelog: openNews,
+  policy: () => openUrl(LINKS.privacy[1]),
   licences: () => (native ? native.postMessage({ type: 'licences' }) : openUrl('https://github.com/benpeter/trotzdem-app#licence')),
   keys: () => openCommands({ keys: true }),
   back: () => {
@@ -2820,8 +2823,16 @@ function openCommands({ keys = false } = {}) {
   state.commands = { keys, sel: -1, list: [], focus: document.activeElement };
   native?.postMessage({ type: 'hotkeys' });
   loadFacets();
+  // The settings it finds.
+  if (!keys) {
+    const menu = state.commands;
+    request('/api/settings').then((g) => {
+      menu.gateway = g;
+      if (state.commands === menu && el.commandInput.value.trim()) renderCommands();
+    }, () => {});
+  }
   el.commandInput.value = '';
-  el.commandInput.placeholder = keys ? 'Find a key' : 'Type a command';
+  el.commandInput.placeholder = keys ? 'Find a key' : 'Type what you want to do';
   el.commands.setAttribute('aria-label', keys ? 'All keys' : 'Commands');
   el.commands.classList.toggle('keys', keys);
   el.commands.hidden = false;
@@ -2855,7 +2866,7 @@ function renderCommands() {
   const m = state.commands;
   const typed = el.commandInput.value;
   const before = m.list[m.sel]?.id;
-  m.list = m.keys ? keyList(typed, c) : find(typed, c, recentCommands());
+  m.list = m.keys ? keyList(typed, c) : [...find(typed, c, recentCommands()), ...(m.gateway ? asCommands(typed, { gateway: m.gateway, hotkeys: state.hotkeys ?? null, collapseDelay: native ? 0 : null, vault: native ? '' : null, huddles: null, slack: state.slack, native: Boolean(native) }) : [])];
   // The first match is chosen; in the key list only once something is typed, as it is there to be read.
   m.sel = before ? m.list.findIndex((r) => r.id === before) : -1;
   if (m.sel < 0 && (typed.trim() || !m.keys)) m.sel = nextCommand(-1, 1);
@@ -2873,6 +2884,7 @@ function renderCommands() {
     const name = `<span class="name">${lit(m.keys ? r.text : r.name, r.at)}</span>`;
     html += `<div role="option" id="command-${i}" data-n="${i}" aria-selected="false"${r.id ? '' : ' aria-disabled="true"'}>${m.keys ? key + name : name + key}</div>`;
   });
+  if (m.keys && grouped) html = `<p class="intro">No need to learn these. <b>⌘K</b> finds everything by name.</p>${html}`;
   el.commandList.innerHTML = html ? html + (group ? '</div>' : '') : `<div class="none">${m.keys ? 'No key' : 'No command'} matches</div>`;
   showCommand();
 }
@@ -2893,14 +2905,15 @@ function showCommand() {
 async function runCommand(r) {
   if (!r?.id) return;
   closeCommands();
-  localStorage.setItem('tro.recent', JSON.stringify([r.id, ...recentCommands().filter((id) => id !== r.id)].slice(0, RECENT)));
+  if (!r.page) localStorage.setItem('tro.recent', JSON.stringify([r.id, ...recentCommands().filter((id) => id !== r.id)].slice(0, RECENT)));
   // What it lay over ends, as with esc.
   if (state.settings) stopRecording();
   state.settings = null;
   state.chord = null;
   if (state.prompt) closePrompt();
   else render();
-  if (r.of === 'suggestion') await takeSuggestion(r.press);
+  if (r.page) openSettings(r.page, r.on);
+  else if (r.of === 'suggestion') await takeSuggestion(r.press);
   else if (r.of) {
     state.chord = r.of;
     await resolveChord(r.press);
@@ -2965,6 +2978,9 @@ document.addEventListener('mousedown', (e) => {
   el.hints.innerHTML = hints();
 }, true);
 
+el.hints.addEventListener('mousedown', (e) => e.preventDefault());
+el.hints.addEventListener('click', (e) => e.target.closest('.menu') && toggleCommands());
+
 el.list.addEventListener('click', (e) => {
   const who = e.target.closest('[data-who]')?.dataset.who;
   if (who) {
@@ -2973,7 +2989,7 @@ el.list.addEventListener('click', (e) => {
   }
   const does = e.target.closest('[data-update]')?.dataset.update;
   if (does) {
-    if (does === 'news') openUrl(updateLine().url);
+    if (does === 'news') openNews();
     else if (does === 'yes') updateYes();
     else updateNo();
     return;

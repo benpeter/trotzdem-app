@@ -69,7 +69,7 @@ export const macTools = {
   },
 };
 
-const WHY = 'This copy isn’t signed for the public, so Trotzdem leaves it alone: with the public one in its place, macOS would ask for all permissions again.';
+const WHY = 'This copy isn’t signed for release, so updates are off.';
 const refused = (message) => Object.assign(new Error(message), { refused: true });
 
 // app: the one in use; dir: a folder of its own in Caches; settings: () => { check: null until it was asked }; save: (patch)
@@ -106,7 +106,7 @@ export function createUpdates({ app, dir, settings, save, api = LATEST, site = S
     swapped = (await readdir(dir)).includes('old');
     const failed = await readFile(at.failed, 'utf8').then(JSON.parse).catch(() => null);
     if (failed) {
-      if (failed.version === kept.latest?.version) error = `${failed.version} did not start, so ${version} is back.`;
+      if (failed.version === kept.latest?.version) error = `${failed.version} didn’t start; ${version} is back.`;
       await rm(at.failed, { force: true });
       swapped = false;
     }
@@ -154,10 +154,10 @@ export function createUpdates({ app, dir, settings, save, api = LATEST, site = S
     let latest;
     try {
       latest = await ask();
-      trouble = latest ? null : 'GitHub can’t say right now what is out';
+      trouble = latest ? null : 'GitHub couldn’t confirm the latest version';
     } catch (e) {
       log(`update: GitHub was not reached (${e.name})`);
-      trouble = 'GitHub can’t be reached';
+      trouble = 'Can’t reach GitHub';
     }
     if (!latest) return void onChange();
     kept.checked = new Date(now()).toISOString();
@@ -169,8 +169,8 @@ export function createUpdates({ app, dir, settings, save, api = LATEST, site = S
   }
 
   async function download({ zip, size, digest }) {
-    if (!secure(zip)) throw refused('The download has no safe address.');
-    if (await tools.free(dir) < size * ROOM) throw refused('There is not enough room on the disk for it.');
+    if (!secure(zip)) throw refused('The download link isn’t usable. Get it from trotzdem.dev.');
+    if (await tools.free(dir) < size * ROOM) throw refused('Not enough disk space.');
     const abort = new AbortController();
     const res = await fetch(zip, { headers: { 'user-agent': 'Trotzdem' }, signal: abort.signal });
     if (!res.ok || !secure(res.url)) throw new Error(`GitHub answered ${res.status}`);
@@ -198,16 +198,16 @@ export function createUpdates({ app, dir, settings, save, api = LATEST, site = S
       abort.abort();
       await file.close();
     }
-    if (got !== size || hash.digest('hex') !== digest) throw refused('The download is damaged.');
+    if (got !== size || hash.digest('hex') !== digest) throw refused('The download is damaged. Try again.');
   }
 
   // Whether the new one may take the place of the app in use.
   async function inspect(fresh, wanted) {
-    if (await tools.id(fresh) !== await tools.id(app)) throw refused('What came is not Trotzdem.');
+    if (await tools.id(fresh) !== await tools.id(app)) throw refused('The download can’t be trusted. Get it from trotzdem.dev.');
     const version = await tools.version(fresh);
-    if (version !== wanted || !isNewer(version, mine.version)) throw refused(`What came is version ${version}, not ${wanted}.`);
-    if (await tools.team(fresh) !== mine.team) throw refused('Its signature is not that of Trotzdem.');
-    if (!await tools.notarised(fresh)) throw refused('Apple has not checked it.');
+    if (version !== wanted || !isNewer(version, mine.version)) throw refused(`Expected version ${wanted}, got ${version}.`);
+    if (await tools.team(fresh) !== mine.team) throw refused('The download can’t be trusted. Get it from trotzdem.dev.');
+    if (!await tools.notarised(fresh)) throw refused('The download can’t be trusted. Get it from trotzdem.dev.');
   }
 
   let getting = null;
@@ -219,16 +219,16 @@ export function createUpdates({ app, dir, settings, save, api = LATEST, site = S
       await mkdir(at.fresh, { recursive: true });
       await download(next);
       is('checking');
-      await tools.unzip(at.zip, at.fresh).catch((e) => { throw e.code === 'ENOSPC' ? e : refused('The download is damaged.'); });
+      await tools.unzip(at.zip, at.fresh).catch((e) => { throw e.code === 'ENOSPC' ? e : refused('The download is damaged. Try again.'); });
       const [name, ...rest] = (await readdir(at.fresh)).filter((f) => f !== '__MACOSX');
-      if (name !== NAME || rest.length) throw refused('What came is not Trotzdem.');
+      if (name !== NAME || rest.length) throw refused('The download can’t be trusted. Get it from trotzdem.dev.');
       await inspect(join(at.fresh, NAME), next.version);
       await rm(at.zip, { force: true });
       log(`update: ${next.version} is ready`);
       is('ready');
     } catch (e) {
       await clear().catch(() => {});
-      error = e.refused ? e.message : e.code === 'ENOSPC' ? 'There is not enough room on the disk for it.' : 'The download broke off.';
+      error = e.refused ? e.message : e.code === 'ENOSPC' ? 'Not enough disk space.' : 'The download stopped. Try again.';
       log(`update: refused ${next.version}: ${error}${e.refused ? '' : ` (${e.code ?? e.message})`}`);
       is(null);
     }

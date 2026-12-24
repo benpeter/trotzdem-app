@@ -20,10 +20,10 @@ test('⌘C copies the list as plain text, its titles over the tasks', () => {
 test('a finished task is opened again, looked at and copied, and nothing else', () => {
   assert.deepEqual(names({ item: { done: true } }), ['Open again', 'Open the note', 'Copy the text']);
   assert.ok(!choicesFor(ctx({ item: { done: true } })).some((r) => ['due', 'start', 'wait', 'priority'].includes(r.of)));
-  assert.deepEqual(bar({ item: { done: true } }).slice(0, 2), ['x open again', 'n new']);
+  assert.deepEqual(bar({ item: { done: true } }).slice(1, 3), ['x open again', 'n new']);
 });
 
 test('the bar of Done names the periods, of an old task its three answers', () => {
-  assert.deepEqual(bar({ screen: 'done', item: { done: true } }).slice(0, 4), ['1 today', '2 this week', '3 last week', '4 30 days']);
-  assert.deepEqual(bar({ screen: 'weekly', old: true }).slice(0, 3), ['j keep', '1 2 3 now, next, later', '- let go']);
+  assert.deepEqual(bar({ screen: 'done', item: { done: true } }).slice(1, 5), ['1 today', '2 this week', '3 last week', '4 30 days']);
+  assert.deepEqual(bar({ screen: 'weekly', old: true }).slice(1, 4), ['j keep', '1 2 3 now, next, later', '- let go']);
 });

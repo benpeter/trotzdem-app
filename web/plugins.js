@@ -67,8 +67,8 @@ export function pluginRows(s) {
 
   add('add', null, 'Add a plugin', {
     act: true, shows: 'from GitHub', busy: 'adding…',
-    says: list.length ? null : 'A plugin creates tasks from another service. Before you add one, you see what it may do.',
-    does: (ui) => ui.type({ label: 'Address of the plugin on GitHub', placeholder: 'Its address on GitHub, such as acme/desk-plugin', waits: 'looking it up…', done: (value) => ui.step({ step: 'look', repo: value }) }),
+    says: list.length ? null : 'Creates tasks from another service. You review what it may do first.',
+    does: (ui) => ui.type({ label: 'Address of the plugin on GitHub', placeholder: 'GitHub address, e.g. acme/desk-plugin', waits: 'looking it up…', done: (value) => ui.step({ step: 'look', repo: value }) }),
     asking: Boolean(pending),
     question: pending && {
       title: `Add ${pending.name} from ${pending.repo}?`, lines: [pending.about, ...pending.rights, 'Only add plugins from people you trust.'].filter(Boolean),
@@ -85,7 +85,7 @@ export function pluginRows(s) {
     const own = (key, label, more) => add(key, id, label, { page: pageOf(id), place: name, ...more });
     const signedOut = p.enabled && !ready;
     if (signedOut) {
-      if (type === 'oauth') own('sign', `Sign in to ${name}`, { act: true, shows: waiting ? 'finish in your browser, ⏎ opens it again' : 'opens your browser', warn: error, says: `You sign in on ${name}’s own page. Trotzdem keeps the access key it gets in this Mac’s keychain. The plugin sees neither the key nor your password.`, does: step({ step: 'signIn' }) });
+      if (type === 'oauth') own('sign', `Sign in to ${name}`, { act: true, shows: waiting ? 'finish in your browser, ⏎ opens it again' : 'opens your browser', warn: error, says: `Sign in on ${name}’s page. Keys stay in this Mac’s keychain; the plugin gets neither key nor password.`, does: step({ step: 'signIn' }) });
       if (type === 'token') {
         const key = ['An access key lets Trotzdem in without your password. Some services call it a “token”. It is kept in this Mac’s keychain, and the plugin never sees it.', note].filter(Boolean).join(' ');
         if (page) own('page', 'Create an access key', { act: true, shows: 'opens your browser', says: key, does: (ui) => ui.open(page) });
@@ -113,11 +113,11 @@ export function pluginRows(s) {
       });
     }
     if (!signedOut) {
-      own('on', `Create tasks from ${name}`, { check: p.enabled, warn: p.enabled ? p.error : null, says: [p.about, 'Only what comes in after you turn this on counts. Once a task no longer needs you, it is removed, unless you have changed it.'].filter(Boolean).join(' '), does: step({ step: 'set', enabled: !p.enabled }) });
+      own('on', `Create tasks from ${name}`, { check: p.enabled, warn: p.enabled ? p.error : null, says: [p.about, 'Only new items count. Tasks go when they no longer need you, unless you changed them.'].filter(Boolean).join(' '), does: step({ step: 'set', enabled: !p.enabled }) });
       if (p.enabled) {
         if (type === 'token' && p.error && s.native) own('sign', 'Replace the access key', { act: true, shows: 'with the one you copied', does: (ui) => ui.token(id) });
         if (p.skipped) own('all', p.skipped === 1 ? 'Also create a task for 1 older item' : `Also create tasks for ${p.skipped} older items`, { act: true, shows: 'in your inbox', busy: 'creating…', does: step({ step: 'all' }) });
-        own('check', 'Check for new tasks now', { act: true, shows: p.running ? 'checking…' : p.checked ? { time: p.checked } : 'not checked yet', busy: 'checking…', says: 'Trotzdem does this every 5 minutes, and once an hour while you’re away.', does: step({ step: 'check' }) });
+        own('check', 'Check for new tasks now', { act: true, shows: p.running ? 'checking…' : p.checked ? { time: p.checked } : 'not checked yet', busy: 'checking…', says: 'Checks every 5 minutes, hourly when away.', does: step({ step: 'check' }) });
         for (const part of p.pages) for (const f of part.fields) field(p, f, part.title);
         for (const k of p.touches) own(k, may(name)[k], { section: about, check: p.allowed[k], does: step({ step: 'set', allowed: { [k]: !p.allowed[k] } }) });
         if (type !== 'none') own('out', 'Sign out', { section: about, act: true, shows: 'signed in', does: (ui) => step({ step: 'signOut' })(ui).then(() => toStart(ui, id)) });
@@ -127,7 +127,7 @@ export function pluginRows(s) {
       section: signedOut ? null : about, act: true, shows: 'asks first', busy: 'removing…', does: (ui) => ui.ask(`plugin:remove:${id}`),
       question: {
         title: `Remove ${name}?`,
-        lines: [type !== 'none' && ready ? 'Its settings are deleted, and you are signed out.' : 'Its settings are deleted.', p.untouched ? `You haven’t changed ${p.untouched} of its open tasks. Keep ${p.untouched === 1 ? 'it, or remove it' : 'them, or remove them'} too? The ones you changed stay.` : 'Its tasks stay.'],
+        lines: [type !== 'none' && ready ? 'Deletes settings and signs you out.' : 'Deletes settings.', p.untouched ? `Remove ${p.untouched} unchanged ${p.untouched === 1 ? 'task' : 'tasks'} too? Changed tasks stay.` : 'Its tasks stay.'],
         Enter: [p.untouched ? `Remove, keep the ${p.untouched === 1 ? 'task' : 'tasks'}` : 'Remove', step({ step: 'remove', tasks: 'keep' })],
         ...(p.untouched && { t: [p.untouched === 1 ? 'Remove with that task' : 'Remove with those tasks', step({ step: 'remove', tasks: 'take' })] }), Escape: ['Cancel', null],
       },

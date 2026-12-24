@@ -292,6 +292,7 @@ html[data-mode="full"] #floater, html[data-mode="floater"] #full { display: none
   flex: none;
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 3px 13px;
   padding: 8px 16px 10px;
   border-top: 1px solid var(--faint);
@@ -300,6 +301,9 @@ html[data-mode="full"] #floater, html[data-mode="floater"] #full { display: none
 }
 
 .hints .h { white-space: nowrap; }
+/* ⌘K finds everything, so it comes before the keys and looks like something to press. */
+.hints .menu { padding: 2px 9px; border: 1px solid var(--accent); border-radius: 99px; background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--fg); font: inherit; font-weight: 600; white-space: nowrap; cursor: pointer; }
+.hints .menu b { margin-right: 2px; font-weight: 700; }
 .hints .more { opacity: 0.75; }
 .due { color: var(--late); }
 .bar .filter { margin-left: 8px; color: var(--accent); font-weight: 500; }
@@ -366,6 +370,7 @@ html[data-mode="full"] #floater, html[data-mode="floater"] #full { display: none
 .commands.keys kbd { width: 8.5em; color: var(--fg); font-weight: 600; text-align: right; }
 .commands.keys .name { color: var(--muted); }
 .commands.keys [role=option] { padding: 2px 8px; }
+.commands .intro { margin: 4px 8px 2px; font-size: 13px; }
 .commands .none { padding: 10px 8px; color: var(--muted); }
 
 .settings .help-card { display: flex; flex-direction: column; box-sizing: border-box; width: min(700px, calc(100% - 24px)); height: min(560px, 92%); max-height: none; padding: 14px; overflow: hidden; }
