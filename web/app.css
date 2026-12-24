@@ -408,6 +408,7 @@ html[data-mode="full"] #floater, html[data-mode="floater"] #full { display: none
 .settings .note { margin: 10px 0 0; color: var(--muted); font-size: 12px; }
 .settings h3 { margin: 12px 8px 4px; color: var(--muted); font-size: 10.5px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; }
 .settings .options .note { max-width: 66ch; margin: 6px 8px 0; }
+.settings .options .note.lead { margin: 0 8px 4px; }
 .settings .options .note.warn { color: var(--late); }
 .settings .warn { color: var(--late); }
 /* A Reminders list that was looked at, and the question before anything moves. */

@@ -532,7 +532,7 @@ click, needs no permission for it, and keeps no record of when you were there.
 
 ### Tasks from GitHub
 
-"Make a task when someone on GitHub needs me" in the settings, off at first, puts a task into the inbox when something is asked of you:
+"Create new tasks when someone on GitHub needs you" in the settings, off at first, puts a task into the inbox when something is asked of you:
 
 | what happened | at first | the task |
 |---|---|---|

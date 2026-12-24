@@ -2485,7 +2485,7 @@ function renderSettings() {
   };
   // Of what was found, the page it is on, and what is said about it where that is what fits.
   const draw = (row, i, list) => {
-    const head = !typed && row.section && row.section !== list[i - 1]?.section ? `<h3>${esc(row.section)}</h3>` : '';
+    const head = !typed && row.section && row.section !== list[i - 1]?.section ? `<h3>${esc(row.section)}</h3>${row.lead ? `<p class="note lead">${esc(row.lead)}</p>` : ''}` : '';
     const label = typed ? lit(row.label, row.at) : esc(row.label);
     const tick = isSwitch(row) && !row.needs;
     return `${head}<div class="option${i === at ? ' sel' : ''}" data-row="${i}" tabindex="-1" ${tick ? `role="checkbox" aria-checked="${checked(row)}"` : 'role="button"'}>`

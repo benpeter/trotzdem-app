@@ -25,8 +25,8 @@ const off = (x = {}) => {
   return s;
 };
 const store = (s) => { s.huddles = null; s.slack = false; s.gateway.github.cli = false; s.gateway.updates = null; return s; };
-const MADE = ['someone asks you for a review', 'someone asks for changes on your pull request', 'an issue is assigned to you', 'someone mentions you', 'a team of yours is asked for a review', 'checks fail on your pull request'];
-const NEW = ['While you’re away', 'Make a task when someone on GitHub needs me', ...MADE, 'Look for a new version once a day', 'Check now for a new version'];
+const MADE = ['someone asks you for a review', 'changes are requested on your pull request', 'an issue is assigned to you', 'someone mentions you', 'your team is asked for a review', 'checks fail on your pull request'].map((x) => `New task when ${x}`);
+const NEW = ['While you’re away', 'Create new tasks when someone on GitHub needs you', ...MADE, 'Look for a new version once a day', 'Check now for a new version'];
 const labels = (list) => list.map((r) => r.label);
 
 // Every row the settings had as one long page, up to 35dc903.
@@ -37,7 +37,7 @@ const BEFORE = [
   'Show today’s top 3 in Reminders, on iPhone and Watch too', 'Move a Reminders list into the inbox', 'List', 'In Reminders',
   'Show what I have for the people in a meeting', 'Show it before the meeting', 'Send a notification then', 'Also for Slack huddles', 'Work (Example)', 'Home', 'Who is who',
   'Show the state of GitHub pull requests and issues', 'Use the accounts from GitHub CLI', 'priya-example', 'Add an account', 'Make a token for acme', 'Make a classic token', 'Check GitHub', 'Check now',
-  'everything it links to is merged or closed', 'a pull request is approved', 'changes are requested', 'someone comments', 'someone pushes commits', 'the checks finish', 'there are conflicts',
+  ...['all linked items are merged or closed', 'a pull request is approved', 'changes are requested', 'someone comments', 'someone pushes commits', 'checks finish', 'there are conflicts'].map((x) => `Waiting task comes back when ${x}`),
 ];
 
 test('nothing is lost: every setting of the long page is on one of the pages, once', () => {
@@ -64,11 +64,11 @@ test('the pages, in their order, and what is on them', () => {
 
 test('the search finds a setting by its name, its page, its section and what is said about it', () => {
   const found = (typed, s = on()) => search(typed, s).map((r) => r.label);
-  assert.deepEqual(search('comm', on()).slice(0, 2).map((r) => [r.label, r.page, r.at.length]), [['someone comments', 'github', 4], ['someone pushes commits', 'github', 4]]);
+  assert.deepEqual(search('comm', on()).slice(0, 2).map((r) => [r.label, r.page, r.at.length]), [['Waiting task comes back when someone comments', 'github', 4], ['Waiting task comes back when someone pushes commits', 'github', 4]]);
   assert.equal(found('floater')[0], 'Shrink to the floater');
   assert.ok(found('github').length >= 10, 'the page');
   assert.equal(found('github')[0].includes('GitHub'), true, 'the name first');
-  assert.ok(found('waiting task').includes('the checks finish'), 'the section');
+  assert.ok(found('waiting task').includes('Waiting task comes back when checks finish'), 'the section');
   assert.ok(found('keychain').includes('Make a classic token'), 'the description');
   assert.ok(found('mail address').includes('Who is who'));
   assert.ok(found('KEYCHAIN').length);
@@ -94,7 +94,7 @@ test('what shows only once a feature is on is found too, with what to turn on fi
   const r = one('before the meeting', 'Show it before the meeting');
   assert.deepEqual([r.page, r.needs, r.first], ['meetings', 'Turn on “Show what I have for the people in a meeting” first', 'meetings:meetings']);
   assert.equal(one('classic', 'Make a classic token').needs, 'Turn on “Show the state of GitHub pull requests and issues” first');
-  assert.equal(one('conflicts', 'there are conflicts').first, 'github:github');
+  assert.equal(one('conflicts', 'Waiting task comes back when there are conflicts').first, 'github:github');
   assert.equal(one('in reminders', 'In Reminders').needs, 'Turn on “Move a Reminders list into the inbox” first');
   assert.ok(one('huddle', 'Also for Slack huddles').needs);
   assert.ok(one('calendars to look', 'Calendars to look in').needs);
@@ -148,14 +148,14 @@ test('the full view shrinks right away, later or never; never is the last choice
 
 test('tasks from GitHub: one switch, and what counts once it is on', () => {
   const s = on();
-  assert.deepEqual(labels(pageRows(s, 'github').filter((r) => r.section === 'New tasks from GitHub')), ['Make a task when someone on GitHub needs me', ...MADE]);
+  assert.deepEqual(labels(pageRows(s, 'github').filter((r) => r.section === 'Create new tasks from GitHub')), ['Create new tasks when someone on GitHub needs you', ...MADE]);
   s.gateway.settings.github.make.enabled = false;
-  assert.deepEqual(labels(pageRows(s, 'github').filter((r) => r.section === 'New tasks from GitHub')), ['Make a task when someone on GitHub needs me']);
-  const found = search('mentions', s).find((r) => r.label === 'someone mentions you');
-  assert.deepEqual([found.needs, found.first], ['Turn on “Make a task when someone on GitHub needs me” first', 'github:make:enabled']);
+  assert.deepEqual(labels(pageRows(s, 'github').filter((r) => r.section === 'Create new tasks from GitHub')), ['Create new tasks when someone on GitHub needs you']);
+  const found = search('mentions', s).find((r) => r.label === 'New task when someone mentions you');
+  assert.deepEqual([found.needs, found.first], ['Turn on “Create new tasks when someone on GitHub needs you” first', 'github:make:enabled']);
   assert.ok(settingRows(s).some((r) => r.id === found.first));
   // With GitHub off, that is what comes first.
-  assert.equal(search('mentions', off()).find((r) => r.label === 'someone mentions you').first, 'github:github');
+  assert.equal(search('mentions', off()).find((r) => r.label === 'New task when someone mentions you').first, 'github:github');
 });
 
 test('updates: only in the download; a copy that can not take them says why', () => {
@@ -165,4 +165,14 @@ test('updates: only in the download; a copy that can not take them says why', ()
   assert.deepEqual(labels(rows(none)), ['Version']);
   assert.equal(noteOf(rows(none)[0], on({}, { updates: none })), 'Not signed for the public.');
   assert.deepEqual(settingRows(store(on())).filter((r) => r.section === 'Updates'), []);
+});
+
+test('new tasks from GitHub and tasks that come back can’t be mixed up: each row says which it is, and each group starts with what it does', () => {
+  const list = pageRows(on(), 'github');
+  const of = (key) => list.filter((r) => r.key === key && r.news !== 'enabled');
+  assert.ok(of('make').length && of('make').every((r) => r.label.startsWith('New task when ')));
+  assert.ok(of('back').length && of('back').every((r) => r.label.startsWith('Waiting task comes back when ')));
+  const [made, back] = ['make', 'back'].map((key) => list.findIndex((r) => r.key === key));
+  assert.ok(made < back);
+  assert.ok(list[made].lead && list[back].lead && list[made].lead !== list[back].lead);
 });

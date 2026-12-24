@@ -33,13 +33,15 @@ const HOTKEYS = [
 ];
 // What brings a waiting task back (core/news.js).
 const BACK = [
-  ['done', 'everything it links to is merged or closed'], ['approved', 'a pull request is approved'], ['changes', 'changes are requested'], ['comments', 'someone comments'],
-  ['commits', 'someone pushes commits'], ['checks', 'the checks finish'], ['conflicts', 'there are conflicts'],
+  ['done', 'Waiting task comes back when all linked items are merged or closed'], ['approved', 'Waiting task comes back when a pull request is approved'],
+  ['changes', 'Waiting task comes back when changes are requested'], ['comments', 'Waiting task comes back when someone comments'],
+  ['commits', 'Waiting task comes back when someone pushes commits'], ['checks', 'Waiting task comes back when checks finish'],
+  ['conflicts', 'Waiting task comes back when there are conflicts'],
 ];
 // What someone on GitHub wants from you, as a task (server/github-requests.js).
 const MAKE = [
-  ['review', 'someone asks you for a review'], ['changes', 'someone asks for changes on your pull request'], ['assigned', 'an issue is assigned to you'],
-  ['mention', 'someone mentions you'], ['team', 'a team of yours is asked for a review'], ['checks', 'checks fail on your pull request'],
+  ['review', 'New task when someone asks you for a review'], ['changes', 'New task when changes are requested on your pull request'], ['assigned', 'New task when an issue is assigned to you'],
+  ['mention', 'New task when someone mentions you'], ['team', 'New task when your team is asked for a review'], ['checks', 'New task when checks fail on your pull request'],
 ];
 // So many owners that need a token get a row; the page of each lets one choose another.
 const OWNER_ROWS = 3;
@@ -51,7 +53,7 @@ export const LINKS = {
 // Switches that others wait for, by the id of their row.
 const SWITCHES = {
   'meetings:meetings': 'Show what I have for the people in a meeting', 'reminders:enabled': 'Move a Reminders list into the inbox',
-  'github:github': 'Show the state of GitHub pull requests and issues', 'github:make:enabled': 'Make a task when someone on GitHub needs me',
+  'github:github': 'Show the state of GitHub pull requests and issues', 'github:make:enabled': 'Create new tasks when someone on GitHub needs you',
 };
 
 // What is said about a row, by its `note`; rows after each other with the same one share it.
@@ -75,9 +77,9 @@ const NOTES = {
     + 'need one each, and GitHub may not show it all checks. A classic one covers them all, but could also write. Trotzdem only reads.',
   away: 'The second interval applies once the Mac has been idle for 5 minutes, is locked or asleep, and never asks more often than the first. When you’re back, GitHub is asked at once if it is time. '
     + 'Trotzdem looks only at how long ago the last input was, not at what you type.',
-  make: 'One task per pull request or issue, in the inbox, only for what happens from now on. A task that has the link already is the one. Your own requests don’t count, nor do those of bots. '
-    + 'When nobody waits for it any more, a task you haven’t changed goes again; ⌘Z brings it back.',
-  back: 'It then shows under Today and says why. w sends it back to waiting, until something new. Your own comments and commits don’t count, nor do those of bots.',
+  make: 'Creates one inbox task per pull request or issue for activity from now on. If a task already has that link, no duplicate is created. Your own actions and bot activity don’t count. '
+    + 'Once it no longer needs your attention, a task you haven’t edited is removed; ⌘Z brings it back.',
+  back: 'When a waiting task comes back, it appears under Today and shows why. Press w to mark it as waiting again until something new happens. Your own comments and commits don’t count, nor does bot activity.',
 };
 export function noteOf(row, s) {
   if (row.says) return row.says;
@@ -87,7 +89,7 @@ export function noteOf(row, s) {
 
 // s: what the app and the gateway said so far, null where they didn't: { hotkeys, collapseDelay, vault, huddles, gateway: the
 // answer of /api/settings, slack, native }. all: also what waits for a switch, with `needs` (what to do first) and `first`
-// (the id of the row for that). A row can bring what it shows and does itself: { check or shows, says, warn, does(ui, step), question }.
+// (the id of the row for that). lead: what stands under the heading of its section. A row can bring what it shows and does itself: { check or shows, says, warn, does(ui, step), question }.
 export function settingRows(s, { all = false } = {}) {
   const rows = [];
   const add = (page, kind, key, label, more = {}) => rows.push({ id: [kind, key, more.of].filter(Boolean).join(':'), page, kind, key, label, ...more });
@@ -162,12 +164,12 @@ export function settingRows(s, { all = false } = {}) {
       github('every', 'Check GitHub', { ...(s.native && { note: 'away' }), ...more });
       if (s.native) github('away', 'While you’re away', { note: 'away', ...more });
       github('check', 'Check now', { act: true, ...more });
-      const made = { section: 'New tasks from GitHub', note: 'make' };
+      const made = { section: 'Create new tasks from GitHub', lead: 'Creates new inbox tasks when GitHub needs you. Turn the switch on to choose when; nothing is created while it’s off.', note: 'make' };
       github('make', SWITCHES['github:make:enabled'], { news: 'enabled', of: 'enabled', ...made, ...more });
       behind('github:make:enabled', !more.needs && g.settings.github.make.enabled, true, null, (also) => {
         for (const [key, label] of MAKE) github('make', label, { news: key, of: key, ...made, ...also, ...more });
       });
-      for (const [key, label] of BACK) github('back', label, { news: key, of: key, section: 'Bring a waiting task back when', note: 'back', ...more });
+      for (const [key, label] of BACK) github('back', label, { news: key, of: key, section: 'Bring back existing waiting tasks', lead: 'Only affects tasks you already marked as waiting (w) that link to GitHub. Never creates new tasks.', note: 'back', ...more });
     });
   }
 
