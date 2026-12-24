@@ -29,7 +29,7 @@ const assigned = (n, { who = user('priya'), by = user('mira'), at = AFTER, id = 
   assignees: { nodes: [{ login: who.login }] }, asked: { nodes: [{ id, createdAt: at, actor: by, assignee: who }] }, ...x,
 }));
 
-async function setup(t, { note = '', make = { enabled: true }, asks = {}, nodes = {}, more = {} } = {}) {
+async function setup(t, { note = '', make = { enabled: true }, asks = {}, nodes = {}, more = {}, patience, account = {} } = {}) {
   const tokens = { [PRIYA]: { login: 'priya', repos: ['acme/web'], asks }, ...more };
   const fake = await fakeGithub(t, { nodes, tokens });
   const root = await mkdtemp(join(tmpdir(), 'tro-gh-tasks-'));
@@ -41,11 +41,11 @@ async function setup(t, { note = '', make = { enabled: true }, asks = {}, nodes 
   fake.now = () => clock.now;
   const said = [];
   const items = new Map(Object.keys(tokens).map((token, i) => [`a${i}`, token]));
-  await settings.set({ github: { enabled: true, accounts: [...items].map(([id, token]) => ({ id, login: tokens[token].login })), make } });
+  await settings.set({ github: { enabled: true, accounts: [...items].map(([id, token]) => ({ id, login: tokens[token].login, ...account })), make } });
   const sources = createSources({ notes: () => api.notes, tasks: () => vault.tasks(), state: await openOffers(join(root, '.sources.json')), today: () => '2026-12-15', now: () => clock.now });
   const github = createGithub({
     api: fake.api, tasks: () => vault.tasks(), repos: () => vault.repos(), settings: () => settings.get().github, save: (patch) => settings.set({ github: patch }),
-    state: await openState(join(root, '.github.json')), keychain: { get: async (id) => items.get(id) }, now: () => clock.now, log: (x) => said.push(x), sources,
+    state: await openState(join(root, '.github.json')), keychain: { get: async (id) => items.get(id) }, now: () => clock.now, log: (x) => said.push(x), sources, ...(patience && { patience }),
   });
   const api = createApi({ vault, settings, today: () => '2026-12-15', inbox: 'Inbox.md', now: () => clock.now, github, sources });
   await github.check({ all: true });
@@ -53,6 +53,9 @@ async function setup(t, { note = '', make = { enabled: true }, asks = {}, nodes 
     ...fake, fake, tokens, vault, settings, github, sources, clock, said,
     asks: tokens[PRIYA].asks,
     later: async (minutes = 5) => { clock.now += minutes * 60_000; fake.requests.length = 0; await github.check({ all: true }); },
+    // A round as the clock starts it, not one asked for by hand.
+    next: async (minutes = 5) => { clock.now += minutes * 60_000; fake.requests.length = 0; await github.check(); },
+    account: async (i = 0) => (await github.info()).accounts[i],
     lines: async () => (await readFile(join(root, 'Inbox.md'), 'utf8')).split('\n').filter(Boolean),
     texts: () => vault.tasks().map((x) => x.description.replace(/ \[.*/, '')),
     call: (method, path, body = {}) => api.handle({ method, path, body, query: {} }),
@@ -194,4 +197,108 @@ test('a waiting task about it comes back when a review is asked for again, and t
   await s.github.keep(x);
   await s.later();
   assert.equal(s.github.back(s.vault.tasks()[0]), null);
+});
+
+const NOT_ALLOWED = { type: 'FORBIDDEN', message: 'Resource not accessible by personal access token' };
+const LINKED = '- [ ] Look at [acme/web#9](https://github.com/acme/web/pull/9) #now\n';
+const failing = (n, x) => about(n, pr({ headRefOid: 'c2', statusCheckRollup: { state: 'FAILURE' }, ...x }));
+
+test('one kind GitHub refuses takes neither the other kinds nor the links with it, and the settings know which', async (t) => {
+  for (const [broken, why] of [[NOT_ALLOWED, 'right'], [{ type: 'FORBIDDEN', message: 'Resource protected by organization SAML enforcement.', extensions: { saml_failure: true } }, 'sso'], [{ message: 'Something went wrong' }, 'failed'], [{ status: 502 }, 'failed'], ['slow', 'failed']]) {
+    const nodes = { 'acme/web#9': pr() };
+    const s = await setup(t, { note: LINKED, nodes, make: { enabled: true, team: true, checks: true }, patience: broken === 'slow' ? 300 : undefined });
+    s.tokens[PRIYA].breaks = { checks: broken };
+    Object.assign(s.asks, { review: [review(1)], assigned: [assigned(3)] });
+    await s.next();
+    assert.deepEqual(s.texts().slice(1).sort(), ['Review: Title 1', 'Title 3'], why);
+    assert.deepEqual([(await s.account()).state, (await s.account()).lacks], ['works', { checks: why }]);
+    // From then on each is asked for by itself, and the links as before.
+    s.asks.changes = [changes(2, { at: '2026-12-15T09:07:00Z' })];
+    nodes['acme/web#9'] = pr({ state: 'MERGED', closedAt: '2026-12-15T09:07:00Z' });
+    await s.next();
+    assert.ok(s.texts().includes('Address the changes: Title 2'));
+    assert.ok(s.fake.requests.every((r) => r.searched.length < 2));
+    assert.equal(s.github.refs(s.vault.tasks()[0])[0].state, 'merged');
+    // Once it may, nothing is lacking any more.
+    s.tokens[PRIYA].breaks = {};
+    await s.next();
+    assert.deepEqual((await s.account()).lacks, {});
+  }
+});
+
+test('requests that all fail leave the account and its links alone', async (t) => {
+  const nodes = { 'acme/web#9': pr() };
+  const s = await setup(t, { note: LINKED, nodes });
+  for (const broken of [NOT_ALLOWED, { status: 502 }]) {
+    s.tokens[PRIYA].breaks = { review: broken, changes: broken, assigned: broken };
+    for (const state of ['CLOSED', 'OPEN', 'MERGED']) {
+      nodes['acme/web#9'] = pr({ state });
+      await s.later(1);
+      await s.next(1);
+      assert.equal(s.github.refs(s.vault.tasks()[0])[0].state, state.toLowerCase());
+      assert.equal(s.github.refs(s.vault.tasks()[0])[0].missed, null);
+      const { state: is, lacks } = await s.account();
+      assert.deepEqual([is, Object.keys(lacks)], ['works', ['review', 'changes', 'assigned']]);
+    }
+  }
+});
+
+test('asking whether a request still stands may fail too, and the links are read all the same', async (t) => {
+  const nodes = { 'acme/web#9': pr(), 'acme/web#1': review(1) };
+  const s = await setup(t, { note: LINKED, nodes });
+  s.asks.review = [review(1)];
+  await s.next();
+  s.asks.review = [];
+  s.tokens[PRIYA].breaks = { over: { status: 502 } };
+  await s.next();
+  await s.next(1);
+  assert.ok(s.fake.requests.some((r) => r.asked.includes('acme/web#9')));
+  assert.equal((await s.account()).state, 'works');
+  assert.equal(s.texts().length, 2);
+});
+
+test('a used up rate limit is one for the links too', async (t) => {
+  const s = await setup(t, { note: LINKED, nodes: { 'acme/web#9': pr() } });
+  s.tokens[PRIYA].breaks = { review: { type: 'RATE_LIMIT', message: 'API rate limit exceeded' } };
+  await s.next(5);
+  assert.equal((await s.account()).state, 'limited');
+});
+
+test('checks a token may not see are no checks that passed or failed: that is said, and old ones make no tasks later', async (t) => {
+  const s = await setup(t, { make: { enabled: true, checks: true } });
+  s.asks.checks = [failing(1, { statusCheckRollup: null })];
+  s.tokens[PRIYA].beside = [{ ...NOT_ALLOWED, path: ['checks', 'nodes', 0, 'statusCheckRollup'] }];
+  const fresh = await setup(t, { make: { enabled: true, checks: true }, asks: s.asks, more: { [PRIYA]: s.tokens[PRIYA] } });
+  assert.deepEqual([fresh.texts(), (await fresh.account()).lacks], [[], { checks: 'right' }]);
+  fresh.tokens[PRIYA].beside = [];
+  fresh.tokens[PRIYA].asks.checks = [failing(1)];
+  await fresh.next();
+  assert.deepEqual([fresh.texts(), (await fresh.account()).lacks], [[], {}]);
+  fresh.tokens[PRIYA].asks.checks = [failing(1), failing(2)];
+  await fresh.next();
+  assert.deepEqual(fresh.texts(), ['Fix the checks: Title 2']);
+});
+
+test('a team the token may not see still asks for a review', async (t) => {
+  const s = await setup(t, { make: { enabled: true, team: true } });
+  s.asks.review = [review(1, { who: null })];
+  s.tokens[PRIYA].beside = [{ ...NOT_ALLOWED, path: ['review', 'nodes', 0, 'reviewRequests', 'nodes', 0, 'requestedReviewer'] }, { ...NOT_ALLOWED, path: ['review', 'nodes', 0, 'asked', 'nodes', 0, 'requestedReviewer'] }];
+  await s.next();
+  assert.deepEqual([s.texts(), (await s.account()).lacks], [['Review: Title 1'], {}]);
+  assert.doesNotMatch(s.fake.requests.map((r) => r.query).join(), /combinedSlug/);
+});
+
+test('the log has GitHub’s own reason, once, and names nobody and nothing', async (t) => {
+  const s = await setup(t, { note: LINKED, nodes: { 'acme/web#9': pr() }, make: { enabled: true, checks: true } });
+  s.said.length = 0;
+  s.tokens[PRIYA].breaks = { checks: { type: 'FORBIDDEN', message: `\`acme\` forbids ${PRIYA} for priya from 203.0.113.7 on acme/web, see https://github.com/acme/web. Title 9 isn’t "Title 9"` } };
+  await s.next();
+  await s.next();
+  const why = s.said.filter((x) => /FORBIDDEN/.test(x));
+  assert.equal(why.length, 1, s.said.join('\n'));
+  assert.match(why[0], /^github: account 1 \(token\), checks: 200 FORBIDDEN, .*forbids/);
+  assert.doesNotMatch(s.said.join(), /acme|priya|ghp_|203\.0|https:|"Title/i);
+  s.tokens[PRIYA].fail = 'down';
+  await s.next();
+  assert.match(s.said.join('\n'), /account 1 \(token\), links: no connection/);
 });

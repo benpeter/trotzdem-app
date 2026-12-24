@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { PAGES, noteOf, pageRows, search, settingRows, delayLabel, nextDelay } from '../../web/settings.js';
+import { PAGES, lacksOf, noteOf, pageRows, search, settingRows, delayLabel, nextDelay } from '../../web/settings.js';
 import { COMMANDS } from '../../web/commands.js';
 
 const account = { id: 'k1', login: 'priya-example', source: 'token' };
@@ -175,4 +175,17 @@ test('new tasks from GitHub and tasks that come back can’t be mixed up: each r
   const [made, back] = ['make', 'back'].map((key) => list.findIndex((r) => r.key === key));
   assert.ok(made < back);
   assert.ok(list[made].lead && list[back].lead && list[made].lead !== list[back].lead);
+});
+
+test('what an account can’t ask for stands at the kind, with what to do about it', () => {
+  const a = (kind, lacks, source = 'token') => ({ login: 'priya-example', source, kind, lacks });
+  const only = a('fine-grained', { review: 'right', assigned: 'right', mention: 'right', checks: 'right' });
+  assert.deepEqual(lacksOf('review', [only]), ['GitHub won’t let the token for priya-example check for this. On GitHub, give it read access to Pull requests.']);
+  assert.match(lacksOf('assigned', [only])[0], /read access to Issues\.$/);
+  assert.match(lacksOf('mention', [only])[0], /read access to Pull requests and Issues\.$/);
+  assert.match(lacksOf('checks', [only])[0], /read-only tokens.*classic token/);
+  assert.deepEqual(lacksOf('changes', [only]), []);
+  assert.match(lacksOf('checks', [a('classic', { checks: 'right' }), a(undefined, { checks: 'sso' }, 'cli')]).join('|'), /^GitHub won’t let priya-example.*\|An organisation requires single sign-on/);
+  assert.match(lacksOf('team', [a('classic', { team: 'failed' })])[0], /^GitHub gave an error/);
+  assert.deepEqual(lacksOf('team', [a('classic', undefined)]), []);
 });
