@@ -2,9 +2,10 @@
 import ApplicationServices
 
 final class Fake: Selection.Node {
-    var role = "AXTextArea", subrole = "", title = "", url: String?, document: String?, parent: Fake?, text: String?, asked = false
+    var role = "AXTextArea", subrole = "", title = "", url: String?, document: String?, parent: Fake?, text: String?, asked = false, children: [Fake] = [], focused = false
     var selected: String? { asked = true; return text }
     init(_ role: String = "AXTextArea", text: String? = nil, parent: Fake? = nil) { self.role = role; self.text = text; self.parent = parent }
+    func with(_ children: Fake...) -> Fake { self.children = children; return self }
 }
 
 @main struct Checks {
@@ -35,6 +36,42 @@ final class Fake: Selection.Node {
         page.asked = false
         check("never a password field", Selection.read(focused: password, window: window) == .secret)
         check("which is not even read", !password.asked && !page.asked)
+
+        // The focus is on a button beside the page, as in Outlook, or nowhere, as in Teams.
+        let mail = Fake("AXWebArea", text: "Can you send the plan?")
+        mail.url = "render://message"
+        let button = Fake("AXButton")
+        let outlook = Fake("AXWindow").with(Fake("AXSplitGroup").with(button, Fake("AXWebArea"), Fake("AXGroup").with(mail)))
+        check("a page beside the focus", Selection.read(focused: button, window: outlook) == .text("Can you send the plan?", title: "", url: nil))
+        check("a page with the focus nowhere", Selection.read(focused: none, window: outlook) == .text("Can you send the plan?", title: "", url: nil))
+        mail.url = "https://teams.microsoft.com/v2/"
+        check("an address that is always the same is none", Selection.read(focused: none, window: outlook) == .text("Can you send the plan?", title: "", url: nil))
+        mail.url = "https://acme.example/m/1"
+        check("else it is the page's", Selection.read(focused: button, window: outlook) == .text("Can you send the plan?", title: "", url: "https://acme.example/m/1"))
+        let pdf = Fake("AXWindow").with(Fake("AXSplitGroup").with(Fake("AXScrollArea").with(Fake("AXOutline")), Fake("AXScrollArea").with(Fake("AXGroup", text: "Clause 4"))))
+        check("a PDF with the focus in the sidebar", Selection.read(focused: Fake("AXOutline"), window: pdf) == .text("Clause 4", title: "", url: nil))
+        let field = Fake("AXTextField", text: "search words")
+        check("a field without the focus is not meant", Selection.read(focused: button, window: Fake("AXWindow").with(field, Fake("AXTextArea", text: "a draft"))) == .nothing)
+
+        mail.asked = false
+        check("a password field, with a page beside it", Selection.read(focused: password, window: outlook) == .secret && !mail.asked)
+        let hidden = Fake("AXTextField", text: "hunter2")
+        hidden.subrole = "AXSecureTextField"
+        hidden.focused = true
+        mail.children = [Fake("AXGroup").with(hidden)]
+        check("a password field inside, when the app doesn't name the focus", Selection.read(focused: none, window: outlook) == .secret && !mail.asked && !hidden.asked)
+        hidden.focused = false
+        check("one without the focus is no reason", Selection.read(focused: none, window: outlook) != .secret)
+
+        let wide = Fake("AXWindow")
+        wide.children = (0..<20_000).map { _ in Fake("AXGroup") } + [Fake("AXWebArea", text: "far away")]
+        check("it stops after a while", Selection.read(focused: button, window: wide) == .nothing)
+        let loop = Fake("AXGroup")
+        loop.children = [loop]
+        check("and in a tree that goes in circles", Selection.read(focused: button, window: loop) == .nothing)
+        mail.children = (0..<20_000).map { _ in Fake("AXGroup") }
+        mail.asked = false
+        check("not sure that there is no password field: nothing", Selection.read(focused: none, window: outlook) == .nothing && !mail.asked)
         exit(failed == 0 ? 0 : 1)
     }
 }

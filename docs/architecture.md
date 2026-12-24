@@ -217,8 +217,11 @@ has a chat model write the title (`core/slack.js`, `server/title.js`), so a Slac
 the same request. In Chrome or Safari it reads the front tab's address and title the same way
 and hands them to `POST /api/capture/page`. In any other app `mac/selection.swift` reads the selected text from the
 accessibility tree, and the address of the web page or the document of the window, and hands them to `POST /api/capture/text`. It
-looks first whether the focus is in a password field, and then reads nothing. The App Store edition leaves that file out.
-"Add to Trotzdem" in the Services menu (`NSServices` in `mac/Info.plist`, `addToTrotzdem`) sends its text to the same route.
+looks first whether the focus is in a password field, and then reads nothing. Where the focus is on something else, as in Outlook, it goes through the
+front window for a web page or a PDF with a selection, up to 8,000 elements or 1.5 seconds. Apps made of web pages build that tree only when asked: Electron's with
+`AXManualAccessibility`, Teams' with `AXEnhancedUserInterface`, which is set back afterwards. The App Store edition leaves that file out.
+"Add to Trotzdem" in the Services menu (`NSServices` in `mac/Info.plist`, `addToTrotzdem`) sends its text to the same route. Its empty
+`NSRequiredContext` is what makes macOS show it without anyone turning it on.
 
 The page hands links to the app (`open`), which opens them with `NSWorkspace`. Slack's app ignores
 `https://` links, so for a Slack link the page first asks `GET /api/slack/app-link`. The gateway
