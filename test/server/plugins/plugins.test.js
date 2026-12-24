@@ -307,6 +307,7 @@ test('a manifest with anything unknown, a private address or a missing name is r
   bad({ settings: [{ title: 'A', fields: [{ key: '__proto__', type: 'text', label: 'x' }] }] });
   bad({ settings: [{ title: 'A', fields: [{ key: 'a', type: 'html', label: 'x' }] }] });
   bad({ name: '' });
+  for (const changes of ['New', [], [''], [1], [{ text: 'New' }], ['x'.repeat(161)], Array(6).fill('New')]) bad({ changes });
   assert.throws(() => readManifest('{'), RangeError);
   const m = readManifest(MANIFEST);
   assert.equal(rightsOf(m).length, 6);
@@ -389,7 +390,7 @@ test('a new version is one line over the list until it is put off, which holds f
   assert.equal(await s.line(), null);
   s.release('1.1.0');
   await s.mine('lookForUpdate');
-  const line = { state: 'plugin', id: 'acme-desk', name: 'Acme Desk', next: '1.1.0', commit: s.repo.commit };
+  const line = { state: 'plugin', id: 'acme-desk', name: 'Acme Desk', next: '1.1.0', commit: s.repo.commit, says: false };
   assert.deepEqual(await s.line(), line);
   assert.equal((await s.info()).version, '1.0.0');
   await s.mine('later', { commit: s.repo.commit });
@@ -413,4 +414,18 @@ test('a new version is one line over the list until it is put off, which holds f
   await s.mine('set', { enabled: true });
   await s.mine('update', { commit: s.repo.commit });
   assert.deepEqual([(await s.info()).version, await s.line()], ['1.2.0', null]);
+});
+
+test('a plugin can say in a few plain lines what changed in a version', mac, async (t) => {
+  const s = await setup(t);
+  await s.add();
+  s.release('1.1.0', { changes: ['Urgent tickets\n can be\u202e pinned', '<b>Quicker</b>'] });
+  await s.mine('lookForUpdate');
+  assert.deepEqual((await s.info()).update.says, ['Urgent tickets can be pinned', '<b>Quicker</b>']);
+  assert.equal((await s.line()).says, true);
+  await s.mine('update', { commit: s.repo.commit });
+  // The next one says nothing: what the last one said is not repeated.
+  s.release('1.2.0', { changes: undefined });
+  await s.mine('lookForUpdate');
+  assert.deepEqual([(await s.info()).update.says, (await s.line()).says], [[], false]);
 });

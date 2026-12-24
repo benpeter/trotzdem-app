@@ -91,3 +91,12 @@ test('the row for a new version says how the last look went, on the page itself'
   await update.question.Escape[1](ui);
   assert.deepEqual(said, [{ id: 'acme-desk', step: 'lookForUpdate' }, { id: 'acme-desk', step: 'later', commit: 'b'.repeat(40) }]);
 });
+
+test('the question before an update has the plugin’s own words first, marked as such, then the rights', () => {
+  const lines = (says, changes) => rows([plugin({ update: { commit: 'b'.repeat(40), version: '1.1.0', changes, says } })]).find((r) => r.key === 'update').question.lines;
+  const none = 'What it can do hasn’t changed.';
+  assert.deepEqual(lines(['Urgent tickets can be pinned', 'Quicker'], ['Wants to pin tasks']), ['What’s new, in Acme Desk’s own words:', '“Urgent tickets can be pinned”', '“Quicker”', 'New things it can do:', 'Wants to pin tasks']);
+  assert.deepEqual(lines(['Quicker'], []).slice(-2), ['“Quicker”', none]);
+  // Kept by a version of Trotzdem that didn't know them.
+  for (const says of [[], undefined]) assert.deepEqual(lines(says, []), [none]);
+});
