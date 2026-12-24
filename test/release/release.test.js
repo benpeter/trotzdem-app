@@ -2,12 +2,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { whatsNew } from '../../scripts/release/changes.js';
 import { itemsOf, notesOf } from '../../scripts/release/notes.js';
-import { publish } from '../../scripts/release/publish.js';
+import { about, publish } from '../../scripts/release/publish.js';
 import { patient, repeat } from '../../scripts/release/repeat.js';
 import { start } from '../../scripts/release/start.js';
 import { problems } from '../../scripts/release/title.js';
@@ -31,10 +32,10 @@ function fakeReleases(releases, { broken = [] } = {}) {
     }
     if (what === 'create') {
       if (releases[tag]) throw new Error('already exists');
-      releases[tag] = { draft: flag('draft') !== null, pre: flag('prerelease') !== null, zip: true, notes: args[args.indexOf('--notes') + 1] };
+      releases[tag] = { draft: flag('draft') !== null, pre: flag('prerelease') !== null, zip: args.includes('Trotzdem.zip'), about: args.includes('Trotzdem.json'), notes: args[args.indexOf('--notes') + 1] };
       if (flag('latest') === '' || flag('latest') === 'true') latest();
     }
-    if (what === 'upload') releases[tag].zip = true;
+    if (what === 'upload') Object.assign(releases[tag], { zip: args.includes('Trotzdem.zip'), about: args.includes('Trotzdem.json') });
     if (what === 'edit') {
       if (flag('draft') === 'false') releases[tag].draft = false;
       if (flag('latest') === '' || flag('latest') === 'true') latest();
@@ -43,13 +44,14 @@ function fakeReleases(releases, { broken = [] } = {}) {
   };
   return { gh, said, releases, latest: () => Object.keys(releases).filter((t) => releases[t].latest) };
 }
-const out = { zip: 'Trotzdem.zip', notes: () => 'What is new', log: () => {} };
+const out = { files: ['Trotzdem.zip', 'Trotzdem.json'], notes: () => 'What is new', log: () => {} };
 
 test('publishing: the version once, and the highest is the latest', () => {
   const f = fakeReleases({ 'v1.2.0': { zip: true, latest: true } });
   publish({ ...out, gh: f.gh, tag: 'v1.2.1' });
   assert.deepEqual(f.latest(), ['v1.2.1']);
   assert.equal(f.releases['v1.2.1'].notes, 'What is new');
+  assert.ok(f.releases['v1.2.1'].about);
   // Again: nothing is made or uploaded.
   f.said.length = 0;
   publish({ ...out, gh: f.gh, tag: 'v1.2.1' });
@@ -65,7 +67,7 @@ test('publishing: what a run left half done is completed; what could not be aske
   for (const half of [{ draft: true }, { draft: true, zip: true }, {}]) {
     const f = fakeReleases({ 'v1.2.0': { zip: true, latest: true }, 'v1.2.1': half });
     publish({ ...out, gh: f.gh, tag: 'v1.2.1' });
-    assert.deepEqual([f.releases['v1.2.1'].draft ?? false, f.releases['v1.2.1'].zip, f.latest()], [false, true, ['v1.2.1']]);
+    assert.deepEqual([f.releases['v1.2.1'].draft ?? false, f.releases['v1.2.1'].zip, f.releases['v1.2.1'].about, f.latest()], [false, true, true, ['v1.2.1']]);
     assert.ok(!f.said.some((x) => x.includes('create')));
   }
   // Published, but another run took the latest meanwhile.
@@ -73,6 +75,15 @@ test('publishing: what a run left half done is completed; what could not be aske
   publish({ ...out, gh: f.gh, tag: 'v1.2.1' });
   assert.deepEqual(f.latest(), ['v1.2.1']);
   assert.throws(() => publish({ ...out, gh: fakeReleases({}, { broken: ['release create'] }).gh, tag: 'v1.2.1' }));
+});
+
+test('what goes beside the download says what it is, as the app reads it', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'tro-about-'));
+  const zip = join(dir, 'Trotzdem.zip');
+  writeFileSync(zip, 'the app, zipped');
+  const file = about('v1.5.1', zip);
+  assert.equal(file, join(dir, 'Trotzdem.json'));
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { version: '1.5.1', size: 15, sha256: createHash('sha256').update('the app, zipped').digest('hex') });
 });
 
 test('a rehearsal is a draft and never the latest', () => {

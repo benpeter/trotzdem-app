@@ -46,7 +46,7 @@ log is `~/Library/Logs/TRO/gateway.log`, in the App Store edition
 
 The download asks once, in a line over the list, whether it may look for a new version once a day. `↑` `⏎` says yes, or
 switch on "Look for a new version once a day" in the settings later. It then asks GitHub for the latest release, without an account.
-"Check now" asks at once.
+"Check now" asks at once, and says so when GitHub can't answer.
 
 When there is one, the line says "1.4.1 is out · `⏎` installs it"; with a task selected `↑` goes there first, and `esc` puts the line away
 until the next version. Trotzdem gets the new version, checks it, restarts and is back where you were in the list. While you type
