@@ -585,10 +585,13 @@ function updateHtml() {
 }
 async function update(body) {
   try {
-    showSettings(await request('/api/update', body));
+    const g = await request('/api/update', body);
+    showSettings(g);
     await load();
+    return g.updates;
   } catch (e) {
     handleError(e);
+    return null;
   }
 }
 function updateYes() {
@@ -2277,7 +2280,7 @@ function renderSettings() {
       return `${esc(hotkeyLabel(h.spec))}${h.taken ? ' <span class="warn">taken by another app</span>' : ''}`;
     }
     if (row.kind === 'vault') return esc(state.settings.vault);
-    if (row.kind === 'update') return row.key === 'version' ? esc(g.updates.version ?? '') : row.key === 'install' ? esc(state.view.update?.state === 'link' ? 'opens its page' : 'restarts Trotzdem') : g.updates.checked ? `last checked ${timeLabel(g.updates.checked)}` : 'not checked yet';
+    if (row.kind === 'update') return row.key === 'version' ? esc(g.updates.version ?? '') : row.key === 'install' ? esc(state.view.update?.state === 'link' ? 'opens its page' : 'restarts Trotzdem') : g.updates.trouble ? `<span class="warn">${esc(g.updates.trouble)}</span>` : g.updates.checked ? `last checked ${timeLabel(g.updates.checked)}` : 'not checked yet';
     if (row.kind === 'areas') return esc(foldersText(g.settings.areas)) || 'none';
     if (row.kind === 'delay') return `‹ ${delayLabel(state.settings.collapseDelay)} ›`;
     if (row.kind === 'model') {
@@ -2436,7 +2439,7 @@ const RUN = {
   personNone: () => asked() && answerWho(null),
   meetingAway: () => (meetingOf(selected()) ?? meetingsHere()[0]) && putAway(meetingOf(selected()) ?? meetingsHere()[0]),
   update: updateYes,
-  updateCheck: () => update({ step: 'check' }).then(() => { if (!state.view.update?.version) toast('No newer version is out'); }),
+  updateCheck: () => update({ step: 'check' }).then((u) => { if (u?.trouble) toast(u.trouble); else if (u && !state.view.update?.version) toast('No newer version is out'); }),
   tour: () => tour('start'),
   tourEnd: () => tour('end'),
   home: () => setScreen('focus'),

@@ -8,7 +8,11 @@ import { access, mkdir, open, readFile, readdir, rename, rm, stat, statfs, write
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+// A release says itself what it is, in ABOUT (scripts/release/publish.js). GitHub's API is only for the ones that don't: without
+// an account it answers 60 times an hour for everyone behind one address.
+export const SITE = 'https://github.com/benpeter/trotzdem-app/releases';
 export const LATEST = 'https://api.github.com/repos/benpeter/trotzdem-app/releases/latest';
+const ABOUT = 'Trotzdem.json';
 const HOUR = 60 * 60_000;
 const EVERY = 24 * HOUR;
 const SLACK = 5000;
@@ -70,15 +74,17 @@ const refused = (message) => Object.assign(new Error(message), { refused: true }
 
 // app: the one in use; dir: a folder of its own in Caches; settings: () => { check: null until it was asked }; save: (patch)
 // => kept; swapper: starts swap.js, which outlives the app; insecure: http, for tests.
-export function createUpdates({ app, dir, settings, save, api = LATEST, tools = macTools, now = Date.now, log = () => {}, onChange = () => {}, swapper = startSwap, insecure = false, write = (file, chunk) => file.write(chunk) }) {
+export function createUpdates({ app, dir, settings, save, api = LATEST, site = SITE, tools = macTools, now = Date.now, log = () => {}, onChange = () => {}, swapper = startSwap, insecure = false, write = (file, chunk) => file.write(chunk) }) {
   const at = { state: join(dir, 'state.json'), zip: join(dir, 'Trotzdem.zip'), fresh: join(dir, 'new'), old: join(dir, 'old'), started: join(dir, 'started'), failed: join(dir, 'failed') };
-  // checked: the last answer of GitHub's; latest: { version, url, zip, size, digest }; hidden: a version that was put away.
+  // checked: when GitHub last said what is out; latest: { version, url, zip, size, digest }; hidden: a version that was put away.
   const kept = { checked: null, latest: null, hidden: null };
   let mine = { version: null, team: null, replaceable: false };
   let tried = -Infinity;
   let state = null;
   let progress = null;
   let error = null;
+  // Why the last look had no answer, or null.
+  let trouble = null;
   let swapped = false;
 
   const keep = async () => {
@@ -112,27 +118,52 @@ export function createUpdates({ app, dir, settings, save, api = LATEST, tools = 
   const news = () => (available() && kept.latest && isNewer(kept.latest.version, mine.version) ? kept.latest : null);
   const secure = (url) => insecure || String(url).startsWith('https://');
 
-  // Any answer counts as the look of the day; GitHub not reached does not.
+  // The latest release as { version, url, zip, size, digest }, or null when the answer is none.
+  const usable = (r) => (typeof r.version === 'string' && VERSION_RE.test(r.version) && Number.isInteger(r.size) && r.size > 0 && /^[0-9a-f]{64}$/.test(r.digest ?? '') ? r : null);
+  const ways = [
+    { url: `${site}/latest/download/${ABOUT}`, read: ({ version, size, sha256 }) => usable({ version, url: `${site}/tag/v${version}`, zip: `${site}/download/v${version}/Trotzdem.zip`, size, digest: sha256 }) },
+    { url: api, read: (r) => {
+      const file = r.assets?.find((a) => a.name === 'Trotzdem.zip');
+      return r.draft || r.prerelease || !file ? null : usable({ version: r.tag_name?.replace(/^v/, ''), url: r.html_url, zip: file.browser_download_url, size: file.size, digest: file.digest?.replace(/^sha256:/, '') });
+    } },
+  ];
+  async function ask() {
+    const said = [];
+    for (const { url, read } of ways) {
+      if (!secure(url)) throw new Error('not https');
+      const res = await fetch(url, { headers: { accept: 'application/json', 'user-agent': 'Trotzdem' }, signal: AbortSignal.timeout(20_000) });
+      const body = await res.text();
+      if (res.ok && secure(res.url)) {
+        try {
+          const latest = read(JSON.parse(body));
+          if (latest) return latest;
+        } catch {
+          // not what it should be
+        }
+      }
+      said.push(`${new URL(url).host} ${res.status}`);
+    }
+    log(`update: GitHub did not say what is out (${said.join(', ')})`);
+    return null;
+  }
+
+  // Only an answer that says what is out counts as the look of the day.
   async function check() {
     if (!available()) return;
     tried = now();
-    let res;
+    let latest;
     try {
-      if (!secure(api)) throw new Error('not https');
-      res = await fetch(api, { headers: { accept: 'application/vnd.github+json', 'user-agent': 'Trotzdem' }, signal: AbortSignal.timeout(20_000) });
+      latest = await ask();
+      trouble = latest ? null : 'GitHub can’t say right now what is out';
     } catch (e) {
       log(`update: GitHub was not reached (${e.name})`);
-      return;
+      trouble = 'GitHub can’t be reached';
     }
-    const r = res.ok ? await res.json().catch(() => null) : null;
+    if (!latest) return void onChange();
     kept.checked = new Date(now()).toISOString();
-    const version = r?.tag_name?.replace(/^v/, '') ?? '';
-    const file = r?.assets?.find((a) => a.name === 'Trotzdem.zip');
-    if (r && !r.draft && !r.prerelease && VERSION_RE.test(version) && file && /^sha256:[0-9a-f]{64}$/.test(file.digest ?? '') && Number.isInteger(file.size)) {
-      if (version !== kept.latest?.version) error = null;
-      kept.latest = { version, url: r.html_url, zip: file.browser_download_url, size: file.size, digest: file.digest.slice(7) };
-    }
-    log(`update: ${mine.version} here, ${kept.latest?.version ?? 'none'} out`);
+    if (latest.version !== kept.latest?.version) error = null;
+    kept.latest = latest;
+    log(`update: ${mine.version} here, ${latest.version} out`);
     await keep();
     onChange();
   }
@@ -206,7 +237,8 @@ export function createUpdates({ app, dir, settings, save, api = LATEST, tools = 
   return {
     ready,
     check,
-    tick: () => (settings().check === true && now() - Math.max(Date.parse(kept.checked) || -Infinity, -Infinity) >= EVERY - SLACK && now() - tried >= HOUR - SLACK ? check() : Promise.resolve()),
+    // Up to 1.5.0 an answer that said nothing counted too: then there is no latest one.
+    tick: () => (settings().check === true && now() - ((kept.latest && Date.parse(kept.checked)) || -Infinity) >= EVERY - SLACK && now() - tried >= HOUR - SLACK ? check() : Promise.resolve()),
     // The answer to the question, and the switch in the settings.
     async answer(yes) {
       await save({ check: yes });
@@ -258,7 +290,7 @@ export function createUpdates({ app, dir, settings, save, api = LATEST, tools = 
       if (!next || (next.version === kept.hidden && !state)) return null;
       return { version: next.version, url: next.url, state: state ?? (mine.replaceable ? 'out' : 'link'), progress, error };
     },
-    info: () => ({ available: available(), why: available() ? null : WHY, version: mine.version, checked: kept.checked, latest: news() && { version: news().version, url: news().url }, error }),
+    info: () => ({ available: available(), why: available() ? null : WHY, version: mine.version, checked: kept.checked, trouble, latest: news() && { version: news().version, url: news().url }, error }),
   };
 }
 

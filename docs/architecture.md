@@ -131,8 +131,9 @@ Which ids were offered and which lines were made is in `sources.json` next to th
 GitHub is the first source (`server/github-requests.js`): one search per kind that is on and account, with the requests' own times,
 of which only those after the switch was turned on count. A request that a search no longer finds isn't over for that; it is looked up, and only its state ends it.
 
-`server/update.js`, in the download only, reads the latest release from GitHub's API, without an account and only after a yes. It takes a published
-`vX.Y.Z` with a `Trotzdem.zip` whose size and SHA-256 GitHub names, and offers it when its version is higher. What was fetched has to have that
+`server/update.js`, in the download only, asks GitHub for the latest release, without an account and only after a yes. Each one has a `Trotzdem.json` with
+its version and the size and SHA-256 of `Trotzdem.zip`, written by `scripts/release/publish.js`. A release without it is looked up in GitHub's API, which
+answers only 60 times an hour for everyone behind one address. Without a usable answer it looks again after an hour. A higher version is offered. What was fetched has to have that
 size and sum, the bundle id of the running app, the version on offer, a valid signature of the same Developer ID team, and Apple's notarisation;
 anything else is deleted, and the log says what was wrong. `server/swap.js` is then started on its own: it waits for the app to quit, puts the new one in its
 place and opens it. The old one is kept until the new one's page has loaded, and is put back if that doesn't happen. A copy without a Developer ID
