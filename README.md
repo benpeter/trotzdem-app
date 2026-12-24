@@ -1,6 +1,25 @@
-# Trotzdem app
+# Trotzdem
 
-What it does, and the download for Mac: **[trotzdem.dev](https://trotzdem.dev)**
+Trotzdem is a free, open-source (GPL-3.0), keyboard-first Mac app for people who keep their tasks as Markdown lines in a folder on their Mac. It keeps the task you're working on in a small see-through window above everything else, with the full list one shortcut away.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshot-dark.png">
+  <img src="docs/screenshot.png" alt="The Trotzdem floater showing the current task on top of other windows, beside the full task list.">
+</picture>
+
+- Keep the one task you're working on above every window and in the menu bar (`esc` shrinks to it).
+- Edit your tasks without reaching for the mouse, leaving the rest of each Markdown file untouched (`⌥⌘T` opens the list).
+- Leave yourself a short note when you're pulled away; it waits under the task's title when you return.
+- Turn a Slack message, mail or web page into an inbox task with a link back to the original (`⌥⌘]`).
+- Get suggestions for areas and people from tasks you've already labelled, worked out on your Mac.
+
+## Install
+
+Download [Trotzdem.zip](https://github.com/benpeter/trotzdem-app/releases/latest/download/Trotzdem.zip), unzip it and move `Trotzdem.app` to Applications. Needs a Mac with Apple silicon and macOS 14 or later, with no account. A Mac App Store version is coming, without the Slack parts. More about it: [trotzdem.dev](https://trotzdem.dev).
+
+Below is the full guide to every shortcut, how the files work and how to build Trotzdem from source.
+
+## How it works
 
 A keyboard-first window for working through TRO tasks day to day. The tasks stay where they are:
 lines in a folder of Markdown notes. The app reads and edits those lines and keeps nothing outside the
@@ -21,7 +40,7 @@ the wait, from right away to never). Back within 30 seconds of it shrinking, the
 say); after that it opens on the focus list. The floater can be moved and resized; it remembers its size, position and screen, and
 the full view remembers its size, or the place the Window menu gave it (below).
 
-## Install it
+## The two editions
 
 There are two editions, both free. They need macOS 14 on Apple silicon and nothing else: Node, the
 suggestion model and the server are in the app.
