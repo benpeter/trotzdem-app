@@ -2975,8 +2975,11 @@ document.addEventListener('click', (e) => {
   openUrl(a.href);
 }, true);
 
+// Text selected in the line with the mouse may end beside it.
+let fromLine = false;
+el.settings.addEventListener('mousedown', (e) => { fromLine = line.contains(e.target); });
 el.settings.addEventListener('click', (e) => {
-  if (line.contains(e.target)) return undefined;
+  if (fromLine || line.contains(e.target)) return undefined;
   // A click beside the line leaves it as esc does.
   state.settings.typing = null;
   const option = e.target.closest('[data-row]');
