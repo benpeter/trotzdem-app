@@ -215,7 +215,8 @@ looks first whether the focus is in a password field, and then reads nothing. Wh
 front window for a web page or a PDF with a selection, up to 8,000 elements or 1.5 seconds. Apps made of web pages build that tree only when asked: Electron's with
 `AXManualAccessibility`, Teams' with `AXEnhancedUserInterface`, which is set back afterwards. The App Store edition leaves that file out.
 "Add to Trotzdem" in the Services menu (`NSServices` in `mac/Info.plist`, `addToTrotzdem`) sends its text to the same route. Its empty
-`NSRequiredContext` is what makes macOS show it without anyone turning it on.
+`NSRequiredContext` is what makes macOS show it without anyone turning it on. macOS keeps the old entry when a new version takes the place of the app, so the
+first start of a version calls `NSUpdateDynamicServices`.
 
 The page hands links to the app (`open`), which opens them with `NSWorkspace`. Slack's app ignores
 `https://` links, so for a Slack link the page first asks `GET /api/slack/app-link`. The gateway
