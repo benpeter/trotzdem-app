@@ -26,7 +26,7 @@ const off = (x = {}) => {
 };
 const store = (s) => { s.huddles = null; s.slack = false; s.gateway.github.cli = false; s.gateway.updates = null; return s; };
 const MADE = ['someone asks you for a review', 'changes are requested on your pull request', 'an issue is assigned to you', 'someone mentions you', 'your team is asked for a review', 'checks fail on your pull request'].map((x) => `New task when ${x}`);
-const NEW = ['While you’re away', 'Create new tasks when someone on GitHub needs you', ...MADE, 'Check for updates once a day', 'Check for updates now'];
+const NEW = ['While you’re away', 'Create new tasks when someone on GitHub needs you', ...MADE, 'Look for a new version of Trotzdem once a day', 'Look for a new version of Trotzdem now'];
 const labels = (list) => list.map((r) => r.label);
 
 // Every row the settings had as one long page, up to 35dc903.
@@ -53,13 +53,13 @@ test('nothing is lost: every setting of the long page is on one of the pages, on
 test('the pages, in their order, and what is on them', () => {
   assert.deepEqual(PAGES.map((p) => p.name), ['General', 'Tasks', 'Meetings', 'Reminders', 'GitHub', 'Shortcuts', 'Plugins']);
   const page = (id) => labels(pageRows(on(), id));
-  assert.deepEqual(page('general'), ['Folder', 'Areas by folder', 'Check for updates once a day', 'Check for updates now', 'Shrink to the floater', 'What’s new', 'Privacy policy', 'Source code', 'Licences']);
+  assert.deepEqual(page('general'), ['Folder', 'Areas by folder', 'Look for a new version of Trotzdem once a day', 'Look for a new version of Trotzdem now', 'Shrink to the floater', 'What’s new', 'Privacy policy', 'Source code', 'Licences']);
   assert.deepEqual(page('shortcuts'), ['Show or hide Trotzdem', 'New task from the clipboard', 'Task from Mail, Slack or the browser', 'Privacy']);
   assert.deepEqual(page('meetings').slice(0, 5), ['Show what I have for the people in a meeting', 'Show it before the meeting', 'Send a notification then', 'Also for Slack huddles', 'Who is who']);
   // Off, a page has the switch.
   assert.deepEqual(['meetings', 'reminders', 'github'].map((id) => pageRows(off(), id).length), [1, 2, 1]);
   // Before the gateway and the app answered, and in a browser without the app.
-  assert.deepEqual(labels(settingRows({ ...off(), gateway: null, hotkeys: null, collapseDelay: null, vault: null })), [...BEFORE.slice(0, 4), 'What’s new', 'Privacy policy', 'Source code', 'Licences']);
+  assert.deepEqual(labels(settingRows({ ...off(), gateway: null, hotkeys: null, collapseDelay: null, vault: null })), [...BEFORE.slice(0, 4), 'Privacy policy', 'Source code', 'Licences']);
 });
 
 test('the search finds a setting by its name, its page, its section and what is said about it', () => {
@@ -165,20 +165,19 @@ test('⌘K finds single settings too, and leads to the row, or to the switch it 
   const [first] = asCommands('shrink', on());
   assert.equal(first.at.map((i) => first.name[i]).join(''), 'Shrink');
   // What the menu has as a command isn't there twice, and it stays short.
-  for (const x of ['privacy policy', 'licences', 'check github now', 'check for updates now']) assert.deepEqual(of(x), [], x);
+  for (const x of ['privacy policy', 'licences', 'check github now', 'look for a new version of trotzdem now']) assert.deepEqual(of(x), [], x);
   assert.equal(asCommands('waiting', on()).length, 5);
   assert.deepEqual(asCommands('shrink', { ...on(), gateway: null, collapseDelay: null }), []);
 });
 
 test('updates: only in the download; a copy that can not take them says why', () => {
   const rows = (updates) => settingRows(on({}, { updates })).filter((r) => r.section === 'Updates');
-  assert.deepEqual(labels(rows({ available: true, version: '1.3.0', latest: { version: '1.3.1' } })), ['Check for updates once a day', 'Install Trotzdem 1.3.1']);
+  assert.deepEqual(labels(rows({ available: true, version: '1.3.0', latest: { version: '1.3.1' } })), ['Look for a new version of Trotzdem once a day', 'Install Trotzdem 1.3.1']);
   const none = { available: false, why: 'Not signed for the public.', version: '1.3.0', latest: null };
   assert.deepEqual(labels(rows(none)), ['Version']);
   assert.equal(noteOf(rows(none)[0], on({}, { updates: none })), 'Not signed for the public.');
   assert.deepEqual(settingRows(store(on())).filter((r) => r.section === 'Updates'), []);
-  // What came with a version is there in both.
-  for (const s of [on(), store(on())]) assert.ok(settingRows(s).some((r) => r.id === 'link:changelog'));
+  assert.deepEqual([on(), store(on())].map((s) => settingRows(s).some((r) => r.id === 'link:changelog')), [true, false]);
   assert.equal(LINKS.changelog[1], 'https://trotzdem.dev/changelog');
 });
 

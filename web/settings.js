@@ -116,9 +116,9 @@ export function settingRows(s, { all = false } = {}) {
   // The download only: the App Store updates its own.
   if (g?.updates?.available) {
     const section = 'Updates';
-    add('general', 'update', 'look', 'Check for updates once a day', { section, note: 'updates' });
+    add('general', 'update', 'look', 'Look for a new version of Trotzdem once a day', { section, note: 'updates' });
     if (g.updates.latest) add('general', 'update', 'install', `Install Trotzdem ${g.updates.latest.version}`, { section, act: true, note: 'updates' });
-    else add('general', 'update', 'now', 'Check for updates now', { section, act: true, note: 'updates' });
+    else add('general', 'update', 'now', 'Look for a new version of Trotzdem now', { section, act: true, note: 'updates' });
   } else if (g?.updates) add('general', 'update', 'version', 'Version', { section: 'Updates', act: true, note: 'updates' });
   if (s.collapseDelay !== null) add('general', 'delay', 'collapseDelay', 'Shrink to the floater', { section: 'Window', note: 'delay' });
 
@@ -163,7 +163,7 @@ export function settingRows(s, { all = false } = {}) {
     github('github', SWITCHES['github:github'], { note: 'github', find: 'state' });
     behind('github:github', g.settings.github.enabled, true, null, (more) => {
       const section = 'Accounts';
-      const lead = 'GitHub calls access keys “tokens”. Kept in this Mac’s keychain.';
+      const lead = 'An access key lets Trotzdem read GitHub without your password. GitHub calls it a “token”. It is kept in this Mac’s keychain.';
       if (cli) github('cli', 'Use the accounts from GitHub CLI', { section, lead, ...more });
       for (const a of accounts) github('account', a.login, { find: 'token SSO', section, lead, account: a, of: a.id, act: true, ...more });
       if (tokens && s.native) {
@@ -191,7 +191,8 @@ export function settingRows(s, { all = false } = {}) {
 
   if (g?.plugins) rows.push(...pluginRows(s)); // download only
   if (s.hotkeys) for (const [key, label] of HOTKEYS) add('shortcuts', 'hotkey', key, key === 'mail' && s.slack ? 'Task from Mail, Slack or the browser' : label, { section: 'From any app', note: 'hotkeys' });
-  for (const [key, [label]] of Object.entries(LINKS)) add('general', 'link', key, label, { section: 'About Trotzdem', act: true });
+  // What's new is of the download: the App Store shows its own.
+  for (const [key, [label]] of Object.entries(LINKS)) if (key !== 'changelog' || g?.updates) add('general', 'link', key, label, { section: 'About Trotzdem', act: true });
   return rows;
 }
 

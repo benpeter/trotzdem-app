@@ -170,7 +170,7 @@ test('what the rows promise is what happens', () => {
   assert.deepEqual([3, 1].map((n) => { const q = remove({ untouched: n }); return [q.Enter[0], q.t[0]]; }), [['Remove, keep the tasks', 'Remove with those tasks'], ['Remove, keep the task', 'Remove with that task']]);
   // One that is turned off isn't looked at once a day (server/plugins/index.js).
   const look = (enabled) => row(rows([plugin({ enabled })]), 'Look for a new version').says;
-  assert.deepEqual([look(true), look(false)], ['Checks daily and when you open this page.', 'Checks when you open this page.']);
+  assert.deepEqual([look(true), look(false)], ['Trotzdem also looks once a day, and when you open this page.', 'Trotzdem also looks when you open this page.']);
 });
 
 test('in the search each row says which plugin it is of, and is found by its name', () => {

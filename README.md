@@ -65,8 +65,8 @@ log is `~/Library/Logs/TRO/gateway.log`, in the App Store edition
 ### New versions
 
 The download asks once, in a line over the list, whether it may look for a new version once a day. `↑` `⏎` says yes, or
-switch on "Check for updates once a day" in the settings later. It then asks GitHub for the latest release, without an account.
-"Check for updates now" asks at once, and says so when GitHub can't answer.
+switch on "Look for a new version of Trotzdem once a day" in the settings later. It then asks GitHub for the latest release, without an account.
+"Look for a new version of Trotzdem now" asks at once, and says so when GitHub can't answer.
 
 When there is one, the line says "Trotzdem 1.4.1 is out · `⏎` installs it · `l` what's new"; with a task selected `↑` goes there first, and `esc` puts the line away
 until the next version. Trotzdem gets the new version, checks it, restarts and is back where you were in the list. While you type
@@ -316,7 +316,7 @@ Type part of a name or its first letters ("kw" finds Keep waiting), the key itse
 "font"); `↑` `↓` choose, `⏎` runs, `esc` or `⌘K` closes and leaves everything as it was. Second steps are found directly: "due
 tomorrow", "weekly review", "group by project". What makes no sense right now isn't listed, and the last five you
 used are on top. Settings are found by name too, and `⏎` goes to the one you chose. "What's new" opens [trotzdem.dev/changelog](https://trotzdem.dev/changelog), as it does in
-Settings › General. From the floater, `⌘K` opens the full view first, if Trotzdem has the keyboard.
+Settings › General (download only). From the floater, `⌘K` opens the full view first, if Trotzdem has the keyboard.
 
 `?` is the same card with the list of all keys, to read up on what each does. It narrows as you type ("repeat" finds
 `⇧R`), `↑` `↓` and `⏎` run one on the selected task, `esc` clears what you typed and then closes. Lines that only

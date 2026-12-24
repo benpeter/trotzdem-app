@@ -321,8 +321,9 @@ test('a question about someone in a meeting is answered with one key, and the me
   assert.deepEqual(bar({ ...q, item: null, back: 'put away' }).slice(4), ['esc put away']);
 });
 
-test('what came with each version is found in the menu', () => {
-  for (const typed of ['changelog', 'what’s new', 'whats new', 'release notes']) assert.ok(found(typed).includes(names().changelog), typed);
+test('what came with each version is found in the menu of the download', () => {
+  for (const typed of ['changelog', 'what’s new', 'whats new', 'release notes']) assert.ok(found(typed, { updates: true }).includes('What’s new'), typed);
+  assert.equal(names().changelog, undefined, 'not in the App Store edition');
 });
 
 test('on the line about a new version the hint bar says what ⏎ does, and nothing while it is being fetched', () => {

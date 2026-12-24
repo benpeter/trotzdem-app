@@ -87,7 +87,7 @@ export function pluginRows(s) {
     if (signedOut) {
       if (type === 'oauth') own('sign', `Sign in to ${name}`, { act: true, shows: waiting ? 'finish in your browser, ⏎ opens it again' : 'opens your browser', warn: error, says: `Sign in on ${name}’s page. Keys stay in this Mac’s keychain; the plugin gets neither key nor password.`, does: step({ step: 'signIn' }) });
       if (type === 'token') {
-        const key = ['Some services call it a “token”. Kept in this Mac’s keychain; the plugin gets neither key nor password.', note].filter(Boolean).join(' ');
+        const key = ['An access key lets Trotzdem in without your password. Some services call it a “token”. It is kept in this Mac’s keychain, and the plugin never sees it.', note].filter(Boolean).join(' ');
         if (page) own('page', 'Create an access key', { act: true, shows: 'opens your browser', says: key, does: (ui) => ui.open(page) });
         if (s.native) own('sign', 'Add the key you copied', { act: true, shows: 'from the clipboard', warn: error, says: page ? null : key, does: (ui) => ui.token(id) });
       }
@@ -109,7 +109,7 @@ export function pluginRows(s) {
     } else {
       own('update', 'Look for a new version', {
         act: true, find: 'update', shows: p.looking ? 'looking…' : { time: p.looked, first: p.lookError ? `you have ${p.version}` : `${p.version} is the newest` }, busy: 'looking…',
-        warn: p.lookError, says: p.enabled ? 'Checks daily and when you open this page.' : 'Checks when you open this page.', does: step({ step: 'lookForUpdate' }),
+        warn: p.lookError, says: p.enabled ? 'Trotzdem also looks once a day, and when you open this page.' : 'Trotzdem also looks when you open this page.', does: step({ step: 'lookForUpdate' }),
       });
     }
     if (!signedOut) {
