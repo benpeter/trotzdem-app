@@ -54,6 +54,8 @@ const strings = (table) => JSON.parse(execFileSync('plutil', ['-convert', 'json'
 test('System Settings gets the Focus filter, and the Services menu its entry', () => {
   const { NSServices: [service, ...more] } = JSON.parse(execFileSync('plutil', ['-convert', 'json', '-o', '-', join(contents, 'Info.plist')], { encoding: 'utf8' }));
   assert.deepEqual([service.NSMenuItem.default, service.NSMessage, more.length], ['Add to Trotzdem', 'addToTrotzdem', 0]);
+  // Without it, even empty, macOS leaves the entry out until someone ticks it in System Settings.
+  assert.deepEqual(service.NSRequiredContext, {});
   const { FocusAreas } = JSON.parse(readFileSync(join(contents, 'Resources/Metadata.appintents/extract.actionsdata'), 'utf8')).actions;
   assert.ok(FocusAreas.systemProtocols.some((p) => /focus/i.test(p)), JSON.stringify(FocusAreas.systemProtocols));
   assert.deepEqual(FocusAreas.parameters.map((p) => p.name).sort(), ['areas', 'except', 'privacy']);
