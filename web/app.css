@@ -378,6 +378,9 @@ html[data-mode="full"] #floater, html[data-mode="floater"] #full { display: none
 .settings nav kbd { color: var(--muted); font: inherit; font-size: 12px; font-weight: 400; }
 .settings .options { flex: 1; min-width: 0; padding-right: 6px; overflow: auto; }
 .settings .options h2 { margin: 2px 8px 6px; font-size: 16px; }
+.settings .inside { display: flex; align-items: baseline; gap: 10px; margin: 0 8px 6px; }
+.settings .options .inside h2 { display: block; margin: 0; font-size: 15px; }
+.settings .inside button { flex: none; padding: 2px 0; border: 0; background: none; color: var(--accent); font: inherit; font-size: 12px; cursor: pointer; }
 .settings .on-page { flex: none; margin-left: auto; color: var(--muted); font-size: 12px; }
 .settings .option b { color: var(--accent); font-weight: 700; }
 .settings .keys-now { display: flex; flex-wrap: wrap; flex: none; gap: 2px 14px; margin: 10px 10px 0; color: var(--muted); font-size: 12px; }

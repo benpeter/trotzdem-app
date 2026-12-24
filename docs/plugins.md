@@ -50,7 +50,7 @@ and support PKCE with S256. All of these addresses have to be on servers in `hos
 
 **With a token:** `{ "type": "token", "host": "…", "scheme": "Bearer", "page": "https://…", "note": "…" }`. `page` is where one makes a token. It is taken from the clipboard in the settings, which call it an access key.
 
-**Settings.** Trotzdem draws them. A field has a `key`, a `label`, perhaps a `note` and a `default`, and one of these types:
+**Settings.** Trotzdem draws them on the plugin's own page, which one opens from the list under Plugins, so a title doesn't have to say the plugin's name. A field has a `key`, a `label`, perhaps a `note` and a `default`, and one of these types:
 
 | Type | Value |
 | --- | --- |
@@ -90,7 +90,7 @@ Trotzdem asks every five minutes, and once an hour while nobody is at the comput
 
 ## Adding and updating
 
-In the settings, under Plugins, press `⏎` on "Add a plugin" and type `owner/repository`. Trotzdem reads the newest commit, without an account or with your GitHub accounts if it is private, and shows what the plugin may do. The question also says that it runs apart from your notes and files, but gets what you choose in its settings and could send that to its servers. After your yes it keeps exactly that commit.
+In the settings, under Plugins, press `⏎` on "Add a plugin" and type `owner/repository`. Trotzdem reads the newest commit, without an account or with your GitHub accounts if it is private, and shows what the plugin may do. The question also says that it runs apart from your notes and files, but gets what you choose in its settings and could send that to its servers. After your yes it keeps exactly that commit, and the plugin's own page opens, with the sign-in first.
 Once a day while the plugin is on, and when the page of the settings opens, it looks for a newer one; after a look that failed it tries again in an hour. A new `version` shows as a line over the list. It never installs one by itself, and it says which rights are new, each on its own: one server, one label or one place more is named, not the whole list. A change without a new `version` is offered in the settings only.
 
 When you remove a plugin, its settings and its sign-in go. You choose whether the tasks you haven't changed stay.

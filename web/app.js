@@ -9,7 +9,7 @@ import { ON_DONE, PERIOD_KEYS, PERIOD_LABELS, doneText, nothingIn } from '/done.
 import { createIdle } from '/idle.js';
 import { linkStep, linkStops, linkWords } from '/links.js';
 import { browse, modelNote, questionOf, shown as shownChoice, shownModel } from '/choice.js';
-import { LINKS, OPTIONS, PAGES, lacksOf, noteOf, pageName, pageRows, search as findSettings, settingRows, delayLabel, nextDelay } from '/settings.js';
+import { LINKS, OPTIONS, PAGES, above, lacksOf, noteOf, pageName, pageRows, search as findSettings, settingRows, tabOf, delayLabel, nextDelay } from '/settings.js';
 import { asking, headline, inShort, notice, withThings } from '/meetings.js';
 import { obsidianUrl, parseTaskUrl, slackLink, taskUrl } from '/core/links.js';
 import { quick, signsAt, tokenAt, valuesAt } from '/core/quick.js';
@@ -51,6 +51,8 @@ const PRIORITY_MARK = { 0: '‼', 1: '!', 2: '·', 4: '↓', 5: '⇣' };
 const DATE_HINT = 'fri, 3, 2w, 24.12., 2027-01-05';
 // Reopened within this time, the full view is where you left it; later, the focus list from the top.
 const RETAIN_MS = 30_000;
+// So long the settings wait for someone who went to the browser from them, as long as a sign-in there may take.
+const BROWSER_MS = 10 * 60_000;
 // An update takes this long at most until the page is there again.
 const BACK_WITHIN = 5 * 60_000;
 // Screens besides the focus list: the inbox and the TRO reviews.
@@ -590,7 +592,7 @@ function pluginLine(u) {
   const on = onUpdate();
   return `<p class="update${on ? ' sel' : ''}"><span>${esc(`${u.name} ${u.next} is out`)}</span><button data-update="yes"><b>${on ? '⏎' : '↑ ⏎'}</b> shows it</button><button data-update="no">${on ? '<b>esc</b> ' : ''}not now</button></p>`;
 }
-const pluginNews = ({ id }) => openSettings('plugins', `plugin:update:${id}`);
+const pluginNews = ({ id }) => openSettings(`plugins:${id}`, `plugin:update:${id}`, true);
 const pluginLater = ({ id, commit }) => request('/api/plugins', { step: 'later', id, commit }).then(() => load(), handleError);
 // to here.
 async function update(body) {
@@ -1847,8 +1849,8 @@ function emptyHome({ now, next, later, wf, inbox }) {
 // ↑ ↓ go to the rows, where space or ⏎ switches and ← → change a value. ⌘1 to ⌘6 and tab change the page, esc closes. on:
 // the id of the row one is on, null in the field; sel: where that row is.
 let lastPage = PAGES[0].id;
-// ask: the row whose question is open.
-function openSettings(page = state.view?.noAccount ? 'github' : lastPage, ask = null) {
+// on: the row to be on; asks: with its question open.
+function openSettings(page = state.view?.noAccount ? 'github' : lastPage, on = null, asks = false) {
   lastPage = page;
   el.find.value = '';
   state.settings = { page, on: null, sel: -1, gateway: null, hotkeys: null, huddles: null, recording: null, collapseDelay: null, vault: null };
@@ -1859,9 +1861,9 @@ function openSettings(page = state.view?.noAccount ? 'github' : lastPage, ask = 
   native?.postMessage({ type: 'vault' });
   render();
   loadSettings().then(() => {
-    if (ask && state.settings) Object.assign(state.settings, { on: ask, sel: 0, ask });
+    if (on && state.settings) Object.assign(state.settings, { on, sel: 0, ask: asks ? on : null });
     render();
-    if (page === 'plugins') pluginsShown(); // download only
+    if (tabOf(page) === 'plugins') pluginsShown(); // download only
   });
 }
 
@@ -1898,7 +1900,12 @@ function settingsPage(page, on = null) {
   el.options.scrollTop = 0;
   if (on) Object.assign(s, { on, sel: 0 });
   else toSetting(stay ? 0 : -1);
-  if (page === 'plugins') pluginsShown(); // download only
+  if (tabOf(page) === 'plugins') pluginsShown(); // download only
+}
+// From a page inside another back to that one.
+function settingsUp() {
+  const { page, on } = above(state.settings.page, said());
+  settingsPage(page, on);
 }
 // To a setting that was found, on its page; one that waits for a switch leads to that switch.
 const showSetting = (row) => settingsPage(row.page, row.first ?? row.id);
@@ -1909,6 +1916,8 @@ function loadSettings() {
 function showSettings(g) {
   if (!state.settings) return;
   state.settings.gateway = g;
+  // What the page was about is gone.
+  if (above(state.settings.page, said()) && !pageRows(said(), state.settings.page).length) settingsUp();
   render();
 }
 
@@ -1960,13 +1969,17 @@ function stopRecording() {
 const hasQuestion = (row) => Boolean(row.question) && (row.asking || state.settings.ask === row.id);
 const settingsUi = {
   // Download only, from here
-  step: (body) => request('/api/plugins', body).then((g) => { showSettings(g); if (g.open) openUrl(g.open); }),
+  step: (body) => request('/api/plugins', body).then((g) => { showSettings(g); if (g.open) settingsUi.open(g.open); }),
   plugin: (id) => state.settings?.gateway?.plugins.list.find((p) => p.id === id),
   token: (id) => native.postMessage({ type: 'pluginToken', id }),
   // to here.
-  open: openUrl,
+  // To the browser, to come back from (setMode).
+  open(url) {
+    if (state.settings) state.settings.left = Date.now();
+    openUrl(url);
+  },
   ask(id) { state.settings.ask = id; },
-  on(id) { if (state.settings) Object.assign(state.settings, { on: id, sel: 0 }); },
+  go(page, on) { if (state.settings) settingsPage(page, on); },
   // A line to type, right under the row one is on: what it is called, what it starts with, and done(value), which may throw what is
   // wrong with it. offers(value, cursor): what it can complete. waits: what it says while done is on its way.
   type(line) {
@@ -2097,7 +2110,8 @@ function settingsKey(key) {
     if (el.find.value) {
       el.find.value = '';
       toSetting(-1);
-    } else state.settings = null;
+    } else if (above(s.page, said())) settingsUp();
+    else state.settings = null;
     deleting.closed();
   } else if (key === 'ArrowDown' || (row && key === 'j')) toSetting(s.sel + 1);
   // From the first row up into the field.
@@ -2129,7 +2143,7 @@ function onSettingsKey(e) {
   const inField = e.target === el.find;
   const page = e.metaKey && !e.shiftKey && !e.altKey && !e.ctrlKey ? PAGES[e.key - 1] && e.key : null;
   if (page || e.key === 'Tab') {
-    const at = PAGES.findIndex((p) => p.id === state.settings.page);
+    const at = PAGES.findIndex((p) => p.id === tabOf(state.settings.page));
     e.preventDefault();
     settingsPage(PAGES[page ? page - 1 : (at + (e.shiftKey ? PAGES.length - 1 : 1)) % PAGES.length].id);
     render();
@@ -2450,6 +2464,7 @@ function renderSettings() {
   const value = (row) => {
     if (row.needs) return `<span class="size">${esc(row.needs)}</span>`;
     if (row.busy && state.settings.busy === row.id) return esc(row.busy);
+    if (row.alert) return `<span class="warn">${esc(row.shows)}</span>`;
     if (row.shows) return esc(row.shows.time ? [row.shows.first, `last checked ${timeLabel(row.shows.time)}`].filter(Boolean).join(', ') : row.shows);
     if (row.kind === 'link') return row.key === 'licences' && native ? 'opens the list' : 'opens the browser';
     if (row.kind === 'hotkey') {
@@ -2534,15 +2549,18 @@ function renderSettings() {
   const at = selected ? state.settings.sel : -1;
   if (state.settings.typing?.on !== selected?.id) state.settings.typing = null;
   const all = shownSettings();
-  el.pages.innerHTML = PAGES.map((p, i) => `<div role="tab" aria-selected="${!typed && p.id === state.settings.page}" aria-controls="setting-rows" aria-keyshortcuts="Meta+${i + 1}" data-page="${p.id}" tabindex="-1">${p.name}<kbd aria-hidden="true">⌘${i + 1}</kbd></div>`).join('');
-  el.options.setAttribute('aria-label', typed ? 'Found' : pageName(state.settings.page));
-  el.options.innerHTML = (typed ? '' : `<h2>${pageName(state.settings.page)}</h2>`) + all.map(draw).join('')
+  el.pages.innerHTML = PAGES.map((p, i) => `<div role="tab" aria-selected="${!typed && p.id === tabOf(state.settings.page)}" aria-controls="setting-rows" aria-keyshortcuts="Meta+${i + 1}" data-page="${p.id}" tabindex="-1">${p.name}<kbd aria-hidden="true">⌘${i + 1}</kbd></div>`).join('');
+  const { page } = state.settings;
+  const up = !typed && tabOf(page) !== page ? pageName(page) : null;
+  const title = up ? all[0]?.place ?? '' : pageName(page);
+  el.options.setAttribute('aria-label', typed ? 'Found' : title);
+  el.options.innerHTML = (typed ? '' : up ? `<div class="inside"><button type="button" data-up tabindex="-1" aria-label="Back to ${up}">‹ ${up}</button><h2>${esc(title)}</h2></div>` : `<h2>${title}</h2>`) + all.map(draw).join('')
     + (all.length ? '' : `<p class="note">${typed ? 'No setting fits that' : 'This page has settings in the Mac app only'}</p>`);
   el.settingsKeys.innerHTML = [
-    ...(selected?.needs ? [k('⏎', 'shows what to turn on')] : selected ? [hasQuestion(selected) ? k('⏎', 'confirm') : isSwitch(selected) ? k('space', 'switches') : selected.account ? k('⏎', 'opens its page on GitHub') : selected.act || selected.kind === 'vault' || selected.kind === 'areas' ? k('⏎', 'does it') : selected.kind === 'hotkey' ? k('⏎', 'records') : k('← →', isChoice(selected) ? 'look' : 'change'),
+    ...(selected?.needs ? [k('⏎', 'shows what to turn on')] : selected ? [hasQuestion(selected) ? k('⏎', 'confirm') : isSwitch(selected) ? k('space', 'switches') : selected.account ? k('⏎', 'opens its page on GitHub') : selected.opens ? k('⏎', 'opens its page') : selected.act || selected.kind === 'vault' || selected.kind === 'areas' ? k('⏎', 'does it') : selected.kind === 'hotkey' ? k('⏎', 'records') : k('← →', isChoice(selected) ? 'look' : 'change'),
       ...(isChoice(selected) && state.settings.choice ? [k('⏎', state.settings.choice.asked ? 'yes' : 'chooses')] : []),
       ...(selected.account?.source === 'token' ? [k('⌫ ⌫', 'removes')] : [])] : typed && all.length ? [k('⏎', 'shows the first')] : []),
-    k('↑ ↓', 'move'), k('tab', 'next page'), k('esc', selected && hasQuestion(selected) ? 'cancel' : state.settings.choice ? 'keeps the old one' : typed ? 'clears' : 'closes'),
+    k('↑ ↓', 'move'), k('tab', 'next page'), k('esc', selected && hasQuestion(selected) ? 'cancel' : state.settings.choice ? 'keeps the old one' : typed ? 'clears' : up ? `back to ${up}` : 'closes'),
   ].map((x) => `<span>${x}</span>`).join('');
   // The row one is on has the focus, so VoiceOver reads it and its state; else the field has it.
   const sel = el.options.querySelector('.sel');
@@ -3027,7 +3045,8 @@ el.settings.addEventListener('click', (e) => {
     const row = currentSetting();
     if (row?.needs) showSetting(row);
     else if (row) changeSetting(row, 1);
-  } else if (e.target.closest('[data-page]')) settingsPage(e.target.closest('[data-page]').dataset.page);
+  } else if (e.target.closest('[data-up]')) settingsUp();
+  else if (e.target.closest('[data-page]')) settingsPage(e.target.closest('[data-page]').dataset.page);
   else if (e.target === el.find) toSetting(-1);
   else if (!e.target.closest('.help-card')) state.settings = null;
   render();
@@ -3051,6 +3070,10 @@ function setMode(mode) {
   if (mode === 'floater') {
     state.chord = null;
     stopRecording();
+    if (state.settings) {
+      const { left, page, on } = state.settings;
+      state.leftFor = left ? { at: left, page, on } : null;
+    }
     state.settings = null;
     if (state.commands) closeCommands();
     if (state.prompt) closePrompt();
@@ -3075,6 +3098,12 @@ function setMode(mode) {
   state.mode = mode;
   document.documentElement.dataset.mode = mode;
   load();
+  // Back from the browser, the settings are where they were.
+  if (mode === 'full' && state.leftFor) {
+    const { at, page, on } = state.leftFor;
+    state.leftFor = null;
+    if (Date.now() - at < BROWSER_MS) openSettings(page, on);
+  }
 }
 
 // Someone is back at the desk ({ text, where, step }): the floater says where they stopped, for a while. In the full list it is

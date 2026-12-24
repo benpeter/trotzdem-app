@@ -42,11 +42,21 @@ export function offersFor(text, at, columns, names) {
   return { ...token, list: ranked(known, token.typed).filter((x) => x.name !== token.sign + token.typed).slice(0, 6) };
 }
 
+// Each has a page of its own inside this one.
+const pageOf = (id) => `plugins:${id}`;
 // Where one goes on once it is there: to the sign-in, if it needs one.
 const toStart = (ui, id) => {
   const { ready, page } = ui.plugin(id)?.signIn ?? {};
-  ui.on(`plugin:${ready ? 'on' : page ? 'page' : 'sign'}:${id}`);
+  ui.go(pageOf(id), `plugin:${ready ? 'on' : page ? 'page' : 'sign'}:${id}`);
 };
+
+// What matters most about it, for the list: { shows, alert: whether someone has to do something }.
+function stateOf({ update, version, enabled, signIn, error, lookError, looking, running }) {
+  if (looking || running) return { shows: looking ? 'looking…' : 'checking…' };
+  if (update) return { shows: update.version === version ? 'changed since you installed it' : `${update.version} is out` };
+  const wrong = enabled && !signIn.ready ? 'sign in' : enabled && error ? 'couldn’t check for tasks' : lookError ? 'couldn’t look for a new version' : null;
+  return { shows: wrong ?? (enabled ? 'on' : 'off'), alert: Boolean(wrong) };
+}
 
 // s: as for settingRows (settings.js), with facets: the names in use. A row: { check } for a switch, else { shows }; says and
 // warn, below it; does(ui, step), what ⏎, space and the arrows do. ui is app.js.
@@ -55,6 +65,7 @@ export function pluginRows(s) {
   const rows = [];
   const add = (key, of, label, more) => rows.push({ id: ['plugin', key, of].filter(Boolean).join(':'), page: 'plugins', kind: 'plugin', key, label, ...more });
 
+  for (const p of list) add('open', p.id, p.name, { act: true, opens: pageOf(p.id), ...stateOf(p), does: (ui) => ui.go(pageOf(p.id)) });
   add('add', null, 'Add a plugin', {
     act: true, shows: 'from GitHub', busy: 'adding…',
     says: list.length ? null : 'A plugin creates tasks from another service. Before you add one, you see what it may do.',
@@ -69,10 +80,9 @@ export function pluginRows(s) {
   for (const p of list) {
     const { id, name } = p;
     const { type, ready, waiting, error, page, note } = p.signIn;
-    const several = list.length > 1;
-    const about = `About ${name}`;
+    const about = 'About';
     const step = (body) => (ui) => ui.step({ id, ...body });
-    const own = (key, label, more) => add(key, id, label, { section: name, place: name, ...more });
+    const own = (key, label, more) => add(key, id, label, { page: pageOf(id), place: name, ...more });
     const signedOut = p.enabled && !ready;
     if (signedOut) {
       if (type === 'oauth') own('sign', `Sign in to ${name}`, { act: true, shows: waiting ? 'finish in your browser, ⏎ opens it again' : 'opens your browser', warn: error, says: `You sign in on ${name}’s own page. Trotzdem keeps the access key it gets in this Mac’s keychain. The plugin sees neither the key nor your password.`, does: step({ step: 'signIn' }) });
@@ -108,13 +118,13 @@ export function pluginRows(s) {
         if (type === 'token' && p.error && s.native) own('sign', 'Replace the access key', { act: true, shows: 'with the one you copied', does: (ui) => ui.token(id) });
         if (p.skipped) own('all', p.skipped === 1 ? 'Also create a task for 1 older item' : `Also create tasks for ${p.skipped} older items`, { act: true, shows: 'in your inbox', busy: 'creating…', does: step({ step: 'all' }) });
         own('check', 'Check for new tasks now', { act: true, shows: p.running ? 'checking…' : p.checked ? { time: p.checked } : 'not checked yet', busy: 'checking…', says: 'Trotzdem does this every 5 minutes, and once an hour while you’re away.', does: step({ step: 'check' }) });
-        for (const part of p.pages) for (const f of part.fields) field(p, f, part.title, several);
+        for (const part of p.pages) for (const f of part.fields) field(p, f, part.title);
         for (const k of p.touches) own(k, may(name)[k], { section: about, check: p.allowed[k], does: step({ step: 'set', allowed: { [k]: !p.allowed[k] } }) });
         if (type !== 'none') own('out', 'Sign out', { section: about, act: true, shows: 'signed in', does: (ui) => step({ step: 'signOut' })(ui).then(() => toStart(ui, id)) });
       }
     }
     own('remove', `Remove ${name}`, {
-      section: signedOut ? name : about, act: true, shows: 'asks first', busy: 'removing…', does: (ui) => ui.ask(`plugin:remove:${id}`),
+      section: signedOut ? null : about, act: true, shows: 'asks first', busy: 'removing…', does: (ui) => ui.ask(`plugin:remove:${id}`),
       question: {
         title: `Remove ${name}?`,
         lines: [type !== 'none' && ready ? 'Its settings are deleted, and you are signed out.' : 'Its settings are deleted.', p.untouched ? `You haven’t changed ${p.untouched} of its open tasks. Keep ${p.untouched === 1 ? 'it, or remove it' : 'them, or remove them'} too? The ones you changed stay.` : 'Its tasks stay.'],
@@ -124,7 +134,7 @@ export function pluginRows(s) {
     });
   }
 
-  function field(p, f, title, several) {
+  function field(p, f, title) {
     const now = p.settings[f.key];
     const save = (value) => (ui) => ui.step({ id: p.id, step: 'set', settings: { [f.key]: value } });
     const of = `${p.id}:${f.key}`;
@@ -133,9 +143,8 @@ export function pluginRows(s) {
     const known = Array.isArray(f.options) ? f.options : f.options && (named[f.options.from]?.map((x) => ({ value: x, label: x })) ?? p.options[f.options.name] ?? []);
     // What is set stays to be seen, also when the service doesn't have it any more.
     const all = (used) => [...known, ...used.filter((x) => !known.some((o) => o.value === x)).map((x) => ({ value: x, label: x }))];
-    const under = (x) => (several ? `${p.name}: ${x}` : x);
-    const plain = { section: under(title), place: p.name, says: f.note };
-    const many = { section: under(f.label), place: p.name, lead: f.note };
+    const plain = { page: pageOf(p.id), section: title, place: p.name, says: f.note };
+    const many = { page: pageOf(p.id), section: f.label, place: p.name, lead: f.note };
     if (f.type === 'switch') add('field', of, f.label, { ...plain, check: now, does: save(!now) });
     if (f.type === 'text') add('field', of, f.label, { ...plain, act: true, shows: now || 'empty', does: (ui) => ui.type({ label: f.label, value: now, done: (value) => save(value.trim())(ui) }) });
     if (f.type === 'choice') {

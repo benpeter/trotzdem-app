@@ -587,10 +587,11 @@ for the organisation first; the settings say when, and `⏎` on the account open
 A plugin makes tasks from another service, the way Trotzdem does it with GitHub. This is in the download only.
 
 - Add one in the settings (`⌘,`) under Plugins: `⏎` on "Add a plugin", then type its address on GitHub right there, such as `acme/desk-plugin`. Before you say yes you see which servers it asks, how you sign in and what it may do to your tasks.
-- It has its own settings there, such as which customer means which project and area. In such a table, `⏎` on a row lets you type what the tasks get: `+bakery #a/work !2`. The names in use are offered.
+- Under Plugins, each one has a row that says how it stands: a new version, a sign-in it needs, a problem, on or off. `⏎` opens its page, and `esc` goes back to the list. After a sign-in in the browser the settings are back at that page when you open Trotzdem again within ten minutes.
+- Its page has its own settings, such as which customer means which project and area. In such a table, `⏎` on a row lets you type what the tasks get: `+bakery #a/work !2`. The names in use are offered.
 - It can put tasks in your top 3 or pin them only if you allow that. Pick a setting that needs it, and the question is right there.
 - Trotzdem checks for new tasks every 5 minutes, and once an hour while you're away. "Check for new tasks now" does it at once.
-- A new version is one line over the list: `↑` `⏎` shows what is new in what it may do and asks, `esc` puts it off until the next version. Trotzdem looks once a day and when you open the page, and "Look for a new version" does it at once; nothing is installed without your yes.
+- A new version is one line over the list: `↑` `⏎` shows what is new in what it may do and asks, `esc` puts it off until the next version. Trotzdem looks once a day and when you open Plugins in the settings, and "Look for a new version" does it at once; nothing is installed without your yes.
 - When you remove it, you choose whether the tasks you haven't changed stay.
 
 A plugin runs apart from everything else. It can't read your notes, your files or your sign-in, and reaches only the servers it named. It does get what you choose in its own settings, including names of projects, areas, tags and people, and could send that to those servers. It also acts there as you, so add only plugins you trust.
