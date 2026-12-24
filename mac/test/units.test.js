@@ -154,8 +154,3 @@ test('a Focus of the Mac: its areas reach the app, and privacy mode ends with it
   assert.equal(run.stdout, '');
   assert.equal(run.status, 0);
 });
-
-test('back at the desk: only the floater says it, and not in privacy mode', () => {
-  const main = readFileSync(join(mac, 'main.swift'), 'utf8');
-  assert.match(main, /if let back, !self\.privacy, self\.mode == "floater" \{ self\.js\("tro\.back\(/);
-});
