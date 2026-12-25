@@ -1,5 +1,5 @@
 // Every command of the full window: its key, its name, when it makes sense, and what the key list says. The key handler,
-// the hint bar, the key list (?) and the menu (⌘K) read it here; web/app.js runs them (RUN) and gives the context:
+// the hint bar, the key list (?) and the command palette (⌘K) read it here; web/app.js runs them (RUN) and gives the context:
 // { items: the tasks the keys change, item: the selected one, marked: several, screen, filter, group, active, link, undo,
 //   links: how many the selected task has, at: the one highlighted ({ name }),
 //   slack, obsidian, native, github, floaterTop3, today, areas: [[key, name]], suggestions: [{ key, label }], hotkeys, reviewsDue,
@@ -29,9 +29,9 @@ const over = (c) => all(c, (t) => t.done);
 const isBack = (t) => Boolean(t?.news || t?.ask);
 const inReview = (c) => Object.values(REVIEW_KEYS).includes(c.screen);
 
-// keys: what the page listens to (e.key, with ⌘ and ⇧⌘ in front); key: how it is written; name: in the menu, where a name
+// keys: what the page listens to (e.key, with ⌘ and ⇧⌘ in front); key: how it is written; name: in the command palette, where a name
 // with … asks for more; hint: in the hint bar; words: what else people type for it; when: it makes sense now; one: for
-// one task, not several; menu: false: not in the menu; native: the Mac app does it.
+// one task, not several; menu: false: not in the command palette; native: the Mac app does it.
 export const COMMANDS = [
   { id: 'activate', group: 'task', keys: ['Enter'], key: (c) => (c.at ? null : '⏎'), name: 'Work on this', hint: (c) => (!c.marked && c.item?.active ? 'pause' : 'work on'), words: 'start active begin', one: true, when: (c) => one(c) && !c.item.active },
   { id: 'pause', group: 'task', keys: ['.'], key: (c) => (one(c) && c.item.active && !c.at ? '⏎ .' : '.'), also: ['⏎', '.'], name: 'Pause', hint: 'pause', words: 'stop break', when: (c) => Boolean(c.active) },
@@ -102,7 +102,7 @@ export const COMMANDS = [
   { id: 'privacy', group: 'app', hotkey: 'privacy', name: 'Privacy: hide the floater and the task in the menu bar', words: 'private presentation screen sharing', native: true },
   { id: 'folder', group: 'app', name: 'Choose the notes folder…', words: 'vault directory', native: true },
   { id: 'keys', group: 'app', keys: ['?'], key: '?', name: 'All keys', hint: 'keys', words: 'help shortcuts keyboard', when: () => true },
-  { id: 'commands', keys: ['⌘k'], key: '⌘K', hint: 'find anything', menu: false },
+  { id: 'commands', keys: ['⌘k'], key: '⌘K', hint: 'command palette', menu: false },
   { id: 'changelog', group: 'app', name: 'What’s new', words: 'whats new changelog release notes version history changes', when: (c) => Boolean(c.updates) },
   { id: 'policy', group: 'app', name: 'Privacy policy', when: () => true },
   { id: 'settingsGeneral', group: 'app', after: true, name: 'Settings: General', words: 'folder areas window', when: () => true },
@@ -224,7 +224,7 @@ export function rate(typed, r) {
   return { score: Math.max(byKey, byWord, r.of ? Math.floor(hit?.score ?? 0) - 5 : hit?.score ?? 0) - (r.after ? 5 : 0), at: hit?.at ?? [] };
 }
 
-// What the menu lists for what was typed, best first, each with `at`: the letters that matched. Without anything typed: the
+// What the command palette lists for what was typed, best first, each with `at`: the letters that matched. Without anything typed: the
 // last used that make sense now, then the others in their groups.
 export function find(typed, c, recent = []) {
   const commands = commandsFor(c);
@@ -288,7 +288,7 @@ export const HELP = [
   { group: 'task', id: 'link', text: ({ slack }) => `Open mail, ${slack ? 'Slack, ' : ''}web or GitHub link` },
   { group: 'task', keys: 'merged approved 2 comments', text: 'Waiting task returned after a GitHub update' },
   { group: 'task', keys: '⌫', text: 'Clear value in date, repeat, priority or area' },
-  { group: 'find', id: 'commands', text: 'Find any command or setting by name' },
+  { group: 'find', id: 'commands', text: 'Open the command palette to find any command or setting' },
   { group: 'find', id: 'new', text: 'Add new task' },
   { group: 'find', id: 'find', text: 'Search current list' },
   { group: 'find', id: 'filter', text: 'Filter by area, project, tag or person' },
@@ -353,9 +353,9 @@ export function keyList(typed, c) {
   }).filter((r) => r.score > 0).sort((a, b) => b.score - a.score);
 }
 
-// The hint bar: { key, label } of the menu, which finds everything (first: it stands out), then three keys that always stay in
-// their place, three that fit the task and the view, and how to get back. The others are in the menu, the key list as well.
-export const hintBar = (c) => [{ key: BY_ID.get('commands').key, label: hintOf('commands', c), first: true }, ...keysFor(c)];
+// The hint bar: { key, label } of three keys that always stay in their place, three that fit the task and the view, how to get
+// back, and last the command palette, which has the others, as the key list does.
+export const hintBar = (c) => [...keysFor(c), { key: BY_ID.get('commands').key, label: hintOf('commands', c) }];
 function keysFor(c) {
   const h = (id) => ({ key: text(BY_ID.get(id).key, c), label: hintOf(id, c) });
   const last = c.back ? [{ key: 'esc', label: c.back }] : [];

@@ -207,7 +207,7 @@ export const above = (page, s) => (tabOf(page) === page ? null : { page: tabOf(p
 
 const words = (text) => (text ?? '').replace(/[^\p{L}\p{N}]+/gu, ' ');
 
-// The settings that fit what was typed, best first, matched as in the menu of commands: by the label, else by the words of
+// The settings that fit what was typed, best first, matched as in the command palette: by the label, else by the words of
 // the page, the section and what is said about it. at: the letters of the label; by: what matched (label, place or note).
 export function search(typed, s) {
   if (!typed.trim()) return [];
@@ -220,7 +220,7 @@ export function search(typed, s) {
   }).sort((a, b) => b.score - a.score);
 }
 
-// The settings among the commands (⌘K), after them: those whose name fits, but for what is a command there already.
+// The settings in the command palette (⌘K), after the commands: those whose name fits, but for what is a command there already.
 const COMMANDS_TOO = ['link:', 'update:now', 'update:install', 'github:check'];
 export function asCommands(typed, s) {
   const place = 'Settings: ';

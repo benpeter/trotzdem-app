@@ -85,7 +85,7 @@ const state = {
   shown: [],
   prompt: null,
   chord: null,
-  // The menu of commands (⌘K): { sel, list, focus: what had the keyboard }.
+  // The command palette (⌘K): { sel, list, focus: what had the keyboard }.
   commands: null,
   hotkeys: null,
   vaultName: 'vault',
@@ -436,7 +436,7 @@ const deleteStrip = (sel) => (sel && deleting.asked() ? `<div class="suggest ask
 function deleteTasks({ key, repeat = false }) {
   const items = targets();
   if (!items.length) return null;
-  // From the menu (⌘K) it always asks.
+  // From the command palette (⌘K) it always asks.
   if (key !== 'Backspace') deleting.ask(deleteKey());
   else if (deleting.press(deleteKey(), repeat) === 'delete') return actOn(items, 'delete');
   render();
@@ -748,8 +748,9 @@ function hints() {
   if (p) return hintLine(...choose, k('⏎', 'save'), k('esc', 'cancel'));
   if (deleting.asked()) return hintLine(k('⌫', targets().length > 1 ? `delete ${targets().length} tasks` : 'delete'), k('esc', 'keep'));
   const where = state.marked ? [lead(`${targets().length} tasks`)] : onScreen() ? [lead(SCREENS[state.screen])] : [];
-  const [menu, ...keys] = hintBar(commandContext());
-  return `<button type="button" class="menu" tabindex="-1">${k(menu.key, menu.label)}</button>${hintLine(...where, ...keys.map(({ key, label }) => k(key, label)))}`;
+  const bar = hintBar(commandContext()).map(({ key, label }) => k(key, label));
+  const palette = bar.pop();
+  return `${hintLine(...where, ...bar)}<button type="button" class="menu" tabindex="-1">${palette}</button>`;
 }
 
 // Scrolls to what is selected, when that changed or a key was pressed; what comes in meanwhile leaves the list where the
@@ -1834,7 +1835,7 @@ async function tour(step) {
     handleError(e);
   }
 }
-const FIRST = '<div class="first"><h1>No tasks here yet</h1><p>Five small tasks can show you how Trotzdem works, and you can remove them all at once. Press ⌘K anytime to find any command or setting.</p>'
+const FIRST = '<div class="first"><h1>No tasks here yet</h1><p>Five small tasks can show you how Trotzdem works, and you can remove them all at once. Press ⌘K anytime: the command palette finds any command or setting.</p>'
   + '<button data-tour="start">Show me how it works <b>⏎</b></button><button data-tour="skip">Start empty <b>esc</b></button></div>';
 // What an empty home view says.
 function emptyHome({ now, next, later, wf, inbox }) {
@@ -2783,7 +2784,7 @@ document.addEventListener('keydown', async (e) => {
   else await RUN[id](e);
 });
 
-// The menu of all commands (⌘K), and with { keys: true } the list of all keys (?): one card, one way to type and choose.
+// The command palette (⌘K), and with { keys: true } the list of all keys (?): one card, one way to type and choose.
 // It lies over the window and changes nothing under it until one runs.
 const RECENT = 5;
 const recentCommands = () => JSON.parse(localStorage.getItem('tro.recent') ?? '[]');
@@ -2833,7 +2834,7 @@ function openCommands({ keys = false } = {}) {
   }
   el.commandInput.value = '';
   el.commandInput.placeholder = keys ? 'Find a key' : 'Type what you want to do';
-  el.commands.setAttribute('aria-label', keys ? 'All keys' : 'Commands');
+  for (const x of [el.commands, el.commandList]) x.setAttribute('aria-label', keys ? 'All keys' : 'Command palette');
   el.commands.classList.toggle('keys', keys);
   el.commands.hidden = false;
   renderCommands();
@@ -2884,7 +2885,7 @@ function renderCommands() {
     const name = `<span class="name">${lit(m.keys ? r.text : r.name, r.at)}</span>`;
     html += `<div role="option" id="command-${i}" data-n="${i}" aria-selected="false"${r.id ? '' : ' aria-disabled="true"'}>${m.keys ? key + name : name + key}</div>`;
   });
-  if (m.keys && grouped) html = `<p class="intro">No need to learn these. <b>⌘K</b> finds everything by name.</p>${html}`;
+  if (m.keys && grouped) html = `<p class="intro">No need to learn these. The command palette (<b>⌘K</b>) finds commands and settings by name.</p>${html}`;
   el.commandList.innerHTML = html ? html + (group ? '</div>' : '') : `<div class="none">${m.keys ? 'No key' : 'No command'} matches</div>`;
   showCommand();
 }
@@ -2931,7 +2932,7 @@ el.commandInput.addEventListener('input', filterCommands);
 el.commandInput.addEventListener('keydown', async (e) => {
   const m = state.commands;
   if (!m || e.isComposing) return;
-  // Nothing typed here reaches the list; ⌘K itself goes on to the page's own handler, which closes the menu.
+  // Nothing typed here reaches the list; ⌘K itself goes on to the page's own handler, which closes the palette.
   if (commandOf(e) !== 'commands') e.stopPropagation();
   const empty = !el.commandInput.value;
   if (e.key === 'Escape' && m.keys && !empty) {

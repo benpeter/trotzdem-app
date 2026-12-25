@@ -125,7 +125,7 @@ How much the floater's background covers what is behind it is `--floater-tint` i
 
 In a folder that has no task at all, Trotzdem offers five small tasks that each teach a key. `⏎` ("Show me how it works")
 writes them into the inbox note, `esc` ("Start empty") leaves the folder as it is; it asks once per folder. Doing what one
-says ticks it off, on that task or on another one. "Remove them all" under the list, or "Remove the first tasks" in `⌘K`,
+says ticks it off, on that task or on another one. "Remove them all" under the list, or "Remove the first tasks" in the command palette (`⌘K`),
 takes them out of the note again, the done ones too. `⌘Z` brings them back.
 
 ## The list
@@ -145,9 +145,10 @@ two days, a hint of it within the week, grey after that.
 
 The counters top right say in red which reviews are due (daily if not done today, weekly after 7
 days, monthly after 30), once there is something to review: a review you never did waits until a task in it is as old as
-that. The hint bar at the bottom starts with `⌘K`, which finds every command and setting, then has `⏎`, `x` and
+that. The hint bar at the bottom has `⏎`, `x` and
 `n` always in the same place, then three keys that fit the selected task (tier and area in the inbox, `d` and `s` on an
-overdue one, `l` on one with a link; `r` while a review is due), and `esc` where there is a way back.
+overdue one, `l` on one with a link; `r` while a review is due), and `esc` where there is a way back. The last key is
+`⌘K`, the command palette, which finds every command and setting; a click on it works too.
 `?` lists every key (below). After a key that asks for a second one, it shows those in full.
 
 | Key | Does |
@@ -188,7 +189,7 @@ overdue one, `l` on one with a link; `r` while a review is due), and `esc` where
 | `⌘C` | copy the task's text |
 | `⇧⌘C` | copy a link to the task (below) |
 | `⌘Z` | undo |
-| `⌘K` | all commands (below) |
+| `⌘K` | the command palette (below) |
 | `⌘,` | settings: type to find one; `⌘1`, `⌘2` … and `tab` change the page |
 | `⌘+` `⌘−` `⌘0` | larger text, smaller, back to normal (below) |
 | `⌘M` `⌘W` | minimize to the floater |
@@ -244,7 +245,7 @@ undo step of its own. The next occurrence of a repeating task starts without it.
 
 When you snooze a task for the third time (`s`), Trotzdem asks once what the first small step is. `⏎` saves it, `esc` or `↓` skips, and it
 closes by itself like "Where was I". `-` in the empty line offers to give the task up, and `-` again cancels it. The step shows under the task
-in the list, and in the floater while you work on it, until you save where you stopped instead. "First small step…" in `⌘K` changes it at any
+in the list, and in the floater while you work on it, until you save where you stopped instead. "First small step…" in the command palette (`⌘K`) changes it at any
 time; emptied, the step is done. `⌘,` › Tasks turns the question off.
 
 In your note it is a bullet under the task, `- 👣 find the key`, in the same place as where you stopped. Waiting tasks aren't
@@ -256,7 +257,7 @@ gets a block id (`^tro-…`), so the count stays with it when you edit or move i
 `⇧X` also shows what you finished today, struck through where it was in the list, in the inbox and in All tasks. What had no place in the list
 is at its end. `x` on one opens it again; one that repeats stays done, as the next one is there already. `⇧X` again hides them, and the next day starts without.
 
-`r` `x`, or "What did I get done?" in `⌘K`, lists finished tasks by day: `1` today, `2` this week, `3` last week, `4` the last 30 days. `g` groups them
+`r` `x`, or "What did I get done?" in the command palette (`⌘K`), lists finished tasks by day: `1` today, `2` this week, `3` last week, `4` the last 30 days. `g` groups them
 by project, person, area or tag, `/` and `⌘F` narrow them, and `⌘C` copies the list as text without tags, or the tasks you selected. It goes by the
 date behind `✅`; cancelled tasks aren't in it.
 
@@ -308,9 +309,9 @@ it. `w` sends it on and asks again until when, so `w` `w` `w` goes through sever
 Start dates from before you first ran this version don't count, so waiting tasks you snoozed long ago stay where they
 are. A task that repeats by its start date alone doesn't ask either: it needs that date for the next one.
 
-## All commands
+## The command palette
 
-`⌘K` opens a menu of everything Trotzdem can do, each with its key: also what has none, like "Check GitHub now",
+`⌘K` opens the command palette: everything Trotzdem can do, each with its key, also what has none, like "Check GitHub now",
 "Choose the notes folder…" or "Privacy policy". It says at the top which task the commands act on, or how many.
 Type part of a name or its first letters ("kw" finds Keep waiting), the key itself, or another word for it ("defer",
 "font"); `↑` `↓` choose, `⏎` runs, `esc` or `⌘K` closes and leaves everything as it was. Second steps are found directly: "due
@@ -458,7 +459,7 @@ starts soon comes below, with its time. A task with a start date to come stays h
 - **Notification**: one per meeting, "Weekly with Mira: 3 things", without a sound. None once the meeting runs.
 - **Nobody in it known yet**: before the meeting, the small window and the menu bar say "Weekly: who is who?", and the notification
   asks whether you have tasks for these people. A click opens the list with the question selected.
-- `esc` on one of these tasks, or on the question, puts the meeting away for this time, as does "Put the meeting away" in `⌘K`.
+- `esc` on one of these tasks, or on the question, puts the meeting away for this time, as does "Put the meeting away" in the command palette (`⌘K`).
 - **Privacy mode** (`⌥⌘P`) keeps all of this out of the menu bar. The notification then says only how much there is: "3 things for
   your next meeting", or "Do you have tasks for the people in it?" without the title. Turning it on
   also removes those with names that are still in Notification Centre.
@@ -629,7 +630,7 @@ turns privacy on for as long as the Focus lasts, unless you change it yourself m
 
 The list, the inbox and all tasks then say "Focus: work" at the top. Tasks without an area always show, and so do the task you are
 working on and those for a meeting. Reviews and what you got done stay whole. `esc` shows all areas until the Focus changes;
-`⌘K` has that too, and the way back.
+the command palette (`⌘K`) has that too, and the way back.
 
 ## Reviews
 
@@ -669,7 +670,7 @@ from Hugging Face into `~/Library/Caches/TRO/models` when you choose it with `�
 the task says how far the download is.
 
 `⌘,` opens the settings, on the page you were on last. There are six pages: General, Tasks, Meetings, Reminders, GitHub and Shortcuts,
-with `⌘1`, `⌘2` and so on, `tab` for the next one, or "Settings: GitHub" and the others in `⌘K`. The field on top finds a setting by its
+with `⌘1`, `⌘2` and so on, `tab` for the next one, or "Settings: GitHub" and the others in the command palette (`⌘K`). The field on top finds a setting by its
 name, its page or what is said about it, also one that waits for a switch; `⏎` then shows it on its page. `↑` `↓` go to the settings
 and back up into the field.
 

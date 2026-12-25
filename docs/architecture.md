@@ -99,7 +99,7 @@ models stay on the Mac.
 and the mail or Slack icon), for `→` `←` and for the frame `web/app.js` draws. A state icon and the reference behind it are one.
 
 `web/commands.js` has every command of the full window once: its key, its name, when it makes sense, other words for it
-and what the key list says. The key handler, the hint bar, the key list (`?`) and the menu of `⌘K` read it; the last two are one card in the page; `RUN` in `web/app.js` does
+and what the key list says. The key handler, the hint bar, the key list (`?`) and the command palette (`⌘K`) read it; the last two are one card in the page; `RUN` in `web/app.js` does
 the work, and `Controller.command` in `mac/main.swift` what only the app can. A test fails when a key has no entry.
 
 `core/quick.js` reads a new task typed in one go: what is sure, what is only offered, and what stays text. It also has the signs the
@@ -311,6 +311,6 @@ has a meeting with at that time is shown as that meeting.
 ## Settings
 
 `web/settings.js` has the list of settings: the page of each, what is said about it, and the search over them, which matches
-as the menu of commands does. It gets what the Mac app and the gateway said so far, so an edition that lacks something has no
+as the command palette does. It gets what the Mac app and the gateway said so far, so an edition that lacks something has no
 row for it. What waits for a switch is found with `needs`, what to turn on first. `web/app.js` draws the rows and changes the
 values.

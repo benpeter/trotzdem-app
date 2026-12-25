@@ -247,7 +247,8 @@ test('the command palette is the last key wherever the bar has it, and looks lik
 
 test('it is called the command palette everywhere', () => {
   for (const file of ['web/index.html', 'web/app.js', 'web/commands.js', 'web/settings.js', 'mac/main.swift', 'README.md', 'docs/architecture.md', 'fastlane/metadata/en-US/description.txt']) {
-    assert.doesNotMatch(read(file), /find anything|finds everything|menu of (all )?commands|menu of `⌘K`|"Commands…"|aria-label="Commands"|'Commands'/i, file);
+    assert.doesNotMatch(read(file), /find anything|finds everything|menu of (all )?commands|menu of `⌘K`|"Commands…"|aria-label="Commands"/i, file);
+    assert.doesNotMatch(read(file), /'Commands'/, file);
     // Named each time, not only by its key.
     for (const line of read(file).split('\n')) assert.doesNotMatch(line, /in `⌘K`/, file);
   }
