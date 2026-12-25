@@ -744,7 +744,7 @@ function renderList() {
   else if (inInbox() && !list.length) html += '<div class="empty-list">Inbox zero. <b>esc</b> goes back.</div>';
   else if (inDone() && !list.length) html += `<div class="empty-list">${nothingIn(state.period)}</div>`;
   else if (inReview() && !list.length) html += '<div class="empty-list">Nothing to review. <b>⌘⏎</b> marks it done.</div>';
-  else if (list.length === (v.active ? 1 : 0)) html += offered() ? '' : `<div class="empty-list">${emptyHome(v.counts)}</div>`;
+  else if (!onScreen() && list.length === (v.active ? 1 : 0)) html += offered() ? '' : `<div class="empty-list">${emptyHome(v.counts)}</div>`;
   if (!onScreen() && v.tour?.left?.length) html += '<div class="empty-list">These first tasks show the keys. <button data-tour="end">Remove them all</button></div>';
   el.list.innerHTML = html;
   fitRows();
