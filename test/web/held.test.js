@@ -102,7 +102,7 @@ test('it ends with the task, and with the list', () => {
 });
 
 test('done, cancel, delete, work on and the order of pins act at once; tab is ↓ in the list', () => {
-  assert.match(js, /const AT_ONCE = \['done', 'cancel', 'delete', 'activate', 'pause', 'reopen', 'stay', 'pinUp', 'pinDown'\]/);
+  assert.match(js, /const AT_ONCE = \['done', 'cancel', 'delete', 'activate', 'pause', 'reopen', 'stay', 'pinUp', 'pinDown', 'move'\]/);
   assert.deepEqual([BY_KEY.get('Tab'), BY_KEY.get('⇧Tab')], ['down', 'up']);
   assert.equal(BY_KEY.get('⌘ArrowLeft'), 'before');
 });

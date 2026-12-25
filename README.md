@@ -172,8 +172,8 @@ A task of today's top 3 has a small podium in front of its text, in every list, 
 | `.` | pause, so nothing is active; asks where you stopped |
 | `p` | pin on or off; pinned tasks sit above the top 3 |
 | `⇧O` `⇧P` | move a pinned task up or down |
-| `x` / `-` | done / cancel: the line stays in the note, ticked or marked as cancelled (`⌘Z` undoes) |
-| `⌫` | delete: the line goes from the note, with where you stopped. It asks first, and `⌫` again does it; any other key keeps the task. Other lines under it stay, one level up; a repeating task goes without a next one (`⌘Z` brings it all back) |
+| `x` / `-` | done / cancel: the line stays in the note, ticked or marked as cancelled (`⌘Z` undoes). With open [subtasks](#subtasks) it asks first, and the same key again takes them along |
+| `⌫` | delete: the line goes from the note, with where you stopped. It asks first, and `⌫` again does it; any other key keeps the task. Its open subtasks go too; other lines under it stay, one level up; a repeating task goes without a next one (`⌘Z` brings it all back) |
 | `t` | top 3 on or off |
 | `1` `2` `3` | tier `#now`, `#next`, `#later` |
 | `d` then `t` `1`–`9` `w` `m` `e` `⌫` | due today, in n days (`1` is tomorrow; the hints name the days for `1`–`4`), next Monday, in 4 weeks, type a date, clear |
@@ -186,6 +186,8 @@ A task of today's top 3 has a small podium in front of its text, in every list, 
 | `@` | a person: the tags with `#agenda/` typed, so the names in use complete |
 | `w` then `1`–`9` `m` `e`, or any other key | waiting for on or off, then [until when](#waiting-for), if you like; on a task that is back from waiting: keep waiting |
 | `e` | edit the title: the text without tags, dates and link targets. `tab` switches to the whole line and back; links keep their target, tags stay where they are |
+| `b` | break the task down: a [subtask](#subtasks), and after `⏎` the next one; `esc` or an empty line ends it |
+| `m` | move the task under another one, in any note, or a subtask to the top level ([below](#subtasks)) |
 | `n` | new task in the inbox, [typed in one go](#a-task-in-one-go) if you like: `Buy bread fri @mira +kitchen`; `⌘⏎` adds it and starts it |
 | `o` `⌘⏎` | open the highlighted link; without one the note the task is in: in Obsidian if the folder is a vault of it (at the task's line with its Advanced URI plugin), else in the app your Mac opens Markdown files with. In a review `⌘⏎` finishes it |
 | `/` | search the list you see (below) |
@@ -261,6 +263,32 @@ time; emptied, the step is done. `⌘,` › Tasks turns the question off.
 In your note it is a bullet under the task, `- 👣 find the key`, in the same place as where you stopped. Waiting tasks aren't
 asked about, and neither are several snoozed at once. Pressing the same day again doesn't count as another snooze. How often a task was snoozed is kept on this Mac, not in your notes; with the second snooze a task
 gets a block id (`^tro-…`), so the count stays with it when you edit or move it.
+
+### Subtasks
+
+A task on an indented line under another one is its subtask, as in Obsidian:
+
+```markdown
+- [ ] Plan the summer party #now #p/party
+  - [x] Pick a day ✅ 2026-06-01
+  - [ ] Find a room
+  - [ ] Order the cake 📅 2026-06-12
+```
+
+In the lists the open subtasks stand indented under their parent, which says how many are done: `1/3`. A subtask takes its tier, area and
+project from the parent where it has none itself; that is for showing and filtering, and nothing is added to your note. It also stands
+by itself, with the parent's name in grey, when it is due, pinned or in the top 3, or has another tier than its parent. While you work
+on a task, its open subtasks are right below it. A subtask is no inbox item, and counts in the title line only with a tier of its own.
+
+`b` adds a subtask at the end, indented the way the note does it; days, people and projects work as in a [new task](#a-task-in-one-go). `⏎` saves it and is ready for
+the next, `esc` or an empty line ends it.
+
+`m` asks what the task goes under: type words of an open task, `↓` chooses. For a subtask the first choice is "To the top level", so
+`m` `⏎` takes it out; it then stands below its former parent's lines and keeps the tier, area and project it had from there. Everything under a task moves
+along, also into another note, and pins and links to it follow. `⌘Z` puts it all back in one step.
+
+`x` or `-` on a task with open subtasks asks first, and the same key again finishes or cancels them too; `esc` leaves everything as it is. A repeating task
+comes back without its subtasks: they stay with the finished one. A task from GitHub or a plugin that has subtasks stays when nobody waits for it any more.
 
 ### What is done
 

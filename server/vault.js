@@ -111,7 +111,7 @@ export class Vault extends EventEmitter {
   // The folders that name an area (core/rules.js), from the settings.
   setFolders(folders) {
     this.folders = folders;
-    for (const [path, text] of this.texts) this.files.set(path, parseFile(path, text, folders));
+    for (const [path, text] of this.texts) this.files.set(path, parseFile(path, text, folders, this.statusTypes));
     this.cache = null;
     this.all = null;
     this.emit('change', null);
@@ -151,7 +151,7 @@ export class Vault extends EventEmitter {
   less(path, text) {
     const known = this.texts.get(path);
     if (known === undefined || text === known) return false;
-    return text === null || text.length < known.length || parseFile(path, text, this.folders).tasks.length < this.files.get(path).tasks.length;
+    return text === null || text.length < known.length || parseFile(path, text, this.folders, this.statusTypes).tasks.length < this.files.get(path).tasks.length;
   }
 
   // The file once it is all there. Another app that saves a note empties it first, and a sync may take it away for a moment,
@@ -196,7 +196,7 @@ export class Vault extends EventEmitter {
       this.files.delete(path);
       this.texts.delete(path);
     } else {
-      this.files.set(path, parseFile(path, text, this.folders));
+      this.files.set(path, parseFile(path, text, this.folders, this.statusTypes));
       this.texts.set(path, text);
     }
     this.cache = null;

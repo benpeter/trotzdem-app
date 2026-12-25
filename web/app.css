@@ -209,6 +209,10 @@ html[data-mode="full"] #floater, html[data-mode="floater"] #full { display: none
   border-radius: 8px;
 }
 
+/* A subtask, under its parent. */
+.row[style*='--depth'] .suggest { left: calc(26px + 20px * min(var(--depth), 4)); }
+.row[style*='--depth'] { padding-left: calc(8px + 20px * min(var(--depth), 4)); }
+.of { margin-left: 0.5em; color: var(--muted); font-size: 12px; font-weight: 400; }
 .row.sel { background: var(--sel); }
 
 /* Several tasks selected: one shaded block, and the row the keys move from keeps an accent. */

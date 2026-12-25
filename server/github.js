@@ -62,6 +62,8 @@ export async function openState(file) {
   }
   // The first builds of 1.2 knew merged and closed only.
   for (const [line, x] of Object.entries(state.back)) if (typeof x === 'string') state.back[line] = { done: x };
+  // Up to 1.7 with the indentation.
+  for (const part of ['back', 'asleep']) state[part] = Object.fromEntries(Object.entries(state[part]).map(([line, x]) => [line.trimStart(), x]));
   const write = async () => {
     await mkdir(dirname(file), { recursive: true });
     await writeFile(`${file}.new`, JSON.stringify(state));
@@ -78,8 +80,8 @@ export async function openState(file) {
 
 const repoOf = (key) => key.slice(0, key.indexOf('#'));
 const ownerOf = (key) => key.slice(0, key.indexOf('/'));
-// A task as it was: a block id, which a link or a pin adds, is no change to it.
-const lineOf = (t) => t.raw.replace(/ \^[a-zA-Z0-9-]+\s*$/, '');
+// A task as it was: a block id, which a link or a pin adds, is no change to it, nor is another place among the tasks.
+const lineOf = (t) => t.raw.trimStart().replace(/ \^[a-zA-Z0-9-]+\s*$/, '');
 
 // tasks: () => the open tasks; settings: () => { enabled, every, away, cli, accounts: [{ id, login }] }; save: (patch) => kept.
 // keychain: { get(id), set(id, token), remove(id) }, or null without the Mac app; cli: the accounts of GitHub CLI

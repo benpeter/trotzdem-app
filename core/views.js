@@ -10,13 +10,17 @@ export const WF_TAG = '#wf';
 export const TIERS = ['now', 'next', 'later'];
 
 const HUB_RE = /^https?:\/\/(?:[\w-]+\.)?github\.com\//i;
-const tierOf = (t) => TIERS.find((x) => t.tags.includes(`#${x}`)) ?? null;
+// A subtask takes from its parent what it lacks (core/file.js).
+const ownTier = (t) => TIERS.find((x) => t.tags.includes(`#${x}`)) ?? null;
+const tierOf = (t) => ownTier(t) ?? t.inherited?.tier ?? null;
+const waits = (t) => t.tags.includes(WF_TAG) || Boolean(t.inherited?.wf);
 // Unprocessed in TRO terms: no tier and not waiting for.
-export const isInbox = (t) => !tierOf(t) && !t.tags.includes(WF_TAG);
+export const isInbox = (t) => !tierOf(t) && !waits(t);
 // Tags that keys of their own manage; the rest are free tags.
 const RESERVED = new Set([...TIERS.map((x) => `#${x}`), TOP3_TAG, ACTIVE_TAG, WF_TAG]);
 export const isFreeTag = (tag) => !RESERVED.has(tag) && !tag.startsWith('#a/') && !tag.startsWith('#p/');
-export const areaOf = (t) => t.tags.find((x) => x.startsWith('#a/'))?.slice(3) ?? t.folderArea ?? null;
+export const areaOf = (t) => t.tags.find((x) => x.startsWith('#a/'))?.slice(3) ?? t.inherited?.area ?? t.folderArea ?? null;
+const projectsOf = (t) => (t.inherited?.project ? [...t.tags, `#p/${t.inherited.project}`] : t.tags).filter((x) => x.startsWith('#p/'));
 
 // What a macOS Focus shows: the tasks of its areas, or of all but them. One without an area shows in each, so none is lost.
 export function inFocus(t, focus) {
@@ -31,7 +35,7 @@ const under = (tag, prefix) => tag === prefix || tag.startsWith(`${prefix}/`);
 export function matchesFilter(t, { area, project, tag, q, focus, gitTag } = {}) {
   if (!inFocus(t, focus)) return false;
   if (area && areaOf(t) !== area) return false;
-  if (project && !t.tags.some((x) => under(x, `#p/${project}`))) return false;
+  if (project && !projectsOf(t).some((x) => under(x, `#p/${project}`))) return false;
   const git = gitTag?.(t) ?? '';
   if (tag && ![...t.tags, git].some((x) => under(x, tag))) return false;
   const hay = `${t.description} ${git} ${t.path}`.toLowerCase();
@@ -49,7 +53,7 @@ export function facets(tasks, gitTag = null) {
   const each = (pick) => tasks.flatMap((t) => [...new Set(pick(t))]);
   return {
     areas: count(each((t) => [areaOf(t)].filter(Boolean))),
-    projects: count(each((t) => t.tags.filter((x) => x.startsWith('#p/')).map((x) => x.slice(3)))),
+    projects: count(each((t) => projectsOf(t).map((x) => x.slice(3)))),
     tags: count(each((t) => t.tags.filter(isFreeTag))),
     ...(gitTag && { git: count(each((t) => [gitTag(t)].filter(Boolean))) }),
   };
@@ -84,7 +88,7 @@ const byDue = (a, b) => {
 // github: the states of a task's GitHub links and whether it is back from waiting (server/github.js), when that is on.
 export function toItem(t, today, { pinned = false, github = null, sources = null, repos, asks = null } = {}) {
   const { text, links, web } = githubText(t, repos);
-  const area = t.tags.find((x) => x.startsWith('#a/'))?.slice(3) ?? null;
+  const area = t.tags.find((x) => x.startsWith('#a/'))?.slice(3) ?? t.inherited?.area ?? null;
   return {
     id: t.id,
     path: t.path,
@@ -98,7 +102,14 @@ export function toItem(t, today, { pinned = false, github = null, sources = null
     tier: tierOf(t),
     area,
     areaGuess: area ? null : t.folderArea ?? null,
-    project: t.tags.find((x) => x.startsWith('#p/'))?.slice(3) ?? null,
+    project: projectsOf(t)[0]?.slice(3) ?? null,
+    // depth: how far it is indented under its parent here; of: its parent's name, where it stands by itself.
+    parents: t.parents ?? [],
+    parent: t.parent ?? null,
+    depth: 0,
+    of: t.parent?.text ?? null,
+    inherited: t.inherited ?? null,
+    subs: t.subs ? { ...t.subs, open: t.subs.open.length } : null,
     labels: t.tags.filter(isFreeTag),
     agenda: t.tags.filter((x) => x.startsWith('#agenda/')).map((x) => x.slice(8)),
     active: t.tags.includes(ACTIVE_TAG),
@@ -141,6 +152,46 @@ export const finished = (t) => ({ ...t, finished: true, tags: t.tags.filter((x) 
 const inOrder = (a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : a.line - b.line);
 const withDone = (tasks, done, filter) => (done.length ? [...tasks, ...done.filter((t) => matchesFilter(t, filter))].sort(inOrder) : tasks);
 
+// Subtasks in the lists: each stands indented under its parent, and where it has a place of its own there too, with its
+// parent's name. Nobody stands twice in one section.
+// sections: { id, tasks } with the tasks each rule put there, subtasks too; pool: the tasks that may stand under a parent;
+// known: the ones a parent can be of; stands(t, section, parent): whether it has a place of its own, though its parent is known.
+// Tasks and items (toItem) alike: they have id, line and parents. Returns the sections with rows { t, depth, of }.
+export function nest(sections, { pool, known, stands }) {
+  const have = new Map(pool.map((t) => [t.id, t]));
+  const parents = new Map(known.map((t) => [t.id, t]));
+  const kids = new Map();
+  for (const t of [...have.values()].sort((a, b) => a.line - b.line)) {
+    const up = t.parents?.find((id) => have.has(id));
+    if (up) kids.set(up, [...(kids.get(up) ?? []), t]);
+  }
+  return sections.map((s) => {
+    const own = s.tasks.filter((t) => {
+      const up = t.parents?.map((id) => parents.get(id)).find(Boolean);
+      return !up || stands(t, s, up);
+    });
+    const here = new Set(own.map((t) => t.id));
+    const rows = [];
+    const add = (t, depth) => {
+      rows.push({ t, depth, of: depth || !t.parent ? null : t.parent.text });
+      for (const x of kids.get(t.id) ?? []) add(x, depth + 1);
+    };
+    for (const t of own) if (!t.parents?.some((id) => here.has(id))) add(t, 0);
+    return { ...s, rows };
+  });
+}
+
+// Where a task belongs by its tier, whatever else it has.
+const placeOf = (t) => (t.tags.includes(WF_TAG) ? 'wf' : ownTier(t) ?? (t.inherited?.wf ? 'wf' : tierOf(t) ?? 'inbox'));
+// The sections of a view as items, subtasks under their parents. claims: the sections where a subtask has a place of its own;
+// so it has with a tier other than its parent's, and when the filter leaves the parent out.
+function settled(sections, { pool, all, item, filter = {}, claims = [] }) {
+  const stands = (t, s, up) => Boolean(s.meeting) || claims.includes(s.id) || placeOf(t) !== placeOf(up) || !matchesFilter(up, filter);
+  return nest(waitingLast(sections), { pool, known: [...pool, ...all], stands })
+    .map(({ rows, ...s }) => ({ ...s, tasks: rows.map(({ t, depth, of }) => ({ ...item(t), depth, of, ...(depth ? {} : s.more?.(t)) })) }))
+    .filter((s) => s.tasks.length).map(({ more, ...s }) => s);
+}
+
 // Ids are lines, so a line that comes or goes moves the tasks below it: the id a row has now, found by
 // its line text. before, after: the rows of the last view and of this one.
 export function movedId(id, before, after) {
@@ -159,7 +210,8 @@ export function focusView(all, today, { pins = [], filter = {}, github = null, s
   const back = (t) => Boolean(github?.back(t)) || asksAgain(t, today, asks);
   // Pinned tasks show even before their start date: pinning says "keep this in view". So do those that are back.
   const listed = withDone(tasks, done, filter);
-  let pool = listed.filter((t) => t !== active && (started(t, today) || pinned.includes(t) || back(t)));
+  const showing = listed.filter((t) => started(t, today) || pinned.includes(t) || back(t));
+  let pool = showing.filter((t) => t !== active);
   const take = (pred, sort) => {
     const hit = pool.filter(pred).sort(sort);
     pool = pool.filter((t) => !hit.includes(t));
@@ -175,7 +227,7 @@ export function focusView(all, today, { pins = [], filter = {}, github = null, s
   const overdue = take((t) => t.due && t.due < today, byDate);
   const dueToday = take((t) => t.due === today || back(t), byPriority);
   // Waiting for: someone else's move that has no place above.
-  const waiting = take((t) => t.tags.includes(WF_TAG), (a, b) => byPriority(a, b) || byDue(a, b));
+  const waiting = take((t) => waits(t), (a, b) => byPriority(a, b) || byDue(a, b));
   const now = take((t) => tierOf(t) === 'now', (a, b) => byPriority(a, b) || byDue(a, b));
   const sections = [
     ...met,
@@ -189,18 +241,27 @@ export function focusView(all, today, { pins = [], filter = {}, github = null, s
   // Finished ones that had no place here: from the inbox, or for later.
   const placed = new Set(sections.flatMap((s) => s.tasks));
   sections.push({ id: 'done', title: 'Done today', tasks: listed.filter((t) => t.finished && !placed.has(t)) });
-  const shown = sections.filter((s) => s.tasks.length).map((s) => ({ ...s, tasks: s.tasks.map(item) }));
-
-  return { today, active: active && item(active), sections: waitingLast(shown), counts: countsOf(tasks) };
+  // The task under way stands over the list; what is left to do of it comes right below.
+  if (active) {
+    const near = new Set([...showing, active].map((t) => t.id));
+    sections.unshift({ id: 'subtasks', title: 'Subtasks', tasks: showing.filter((t) => t.parents?.find((id) => near.has(id)) === active.id), more: () => ({ of: null }) });
+  }
+  const known = [...all, ...listed];
+  const shown = settled(sections, { pool: showing.filter((t) => t !== active || t.parents?.length), all: known, item, filter, claims: ['subtasks', 'pinned', 'top3', 'overdue', 'today'] });
+  return { today, active: active && item(active), sections: shown, counts: countsOf(tasks, all) };
 }
 
-function countsOf(tasks) {
+// A subtask counts with its parent, unless it has a tier of its own.
+function countsOf(tasks, all) {
+  const known = new Set(all.map((t) => t.id));
+  const isSub = (t) => Boolean(t.parents?.some((id) => known.has(id)));
+  const tier = (t) => (isSub(t) ? ownTier(t) : tierOf(t));
   const count = (pred) => tasks.filter(pred).length;
   return {
-    now: count((t) => tierOf(t) === 'now'),
-    next: count((t) => tierOf(t) === 'next'),
-    later: count((t) => tierOf(t) === 'later'),
-    inbox: count(isInbox),
+    now: count((t) => tier(t) === 'now'),
+    next: count((t) => tier(t) === 'next'),
+    later: count((t) => tier(t) === 'later'),
+    inbox: count((t) => isInbox(t) && !isSub(t)),
     wf: count((t) => t.tags.includes(WF_TAG)),
   };
 }
@@ -212,16 +273,17 @@ export function inboxView(all, today, { pins = [], filter = {}, github = null, s
   const pinned = resolvePins(pins, all);
   const item = (t) => toItem(t, today, { pinned: pinned.includes(t), github, sources, repos, asks });
   const files = new Map();
-  for (const t of withDone(tasks, done, filter).filter(isInbox)) files.set(t.path, [...(files.get(t.path) ?? []), t]);
+  const listed = withDone(tasks, done, filter);
+  for (const t of listed.filter(isInbox)) files.set(t.path, [...(files.get(t.path) ?? []), t]);
   const oldest = (list) => list.map((t) => t.created ?? '').sort()[0];
   const sections = [...files.entries()]
     .sort(([pa, a], [pb, b]) => oldest(a).localeCompare(oldest(b)) || pa.localeCompare(pb))
     .map(([path, list]) => ({
       id: path,
       title: path.split('/').pop().replace(/\.md$/, ''),
-      tasks: list.sort((a, b) => a.line - b.line).map(item),
+      tasks: list.sort((a, b) => a.line - b.line),
     }));
-  return { today, active: active && item(active), sections, counts: countsOf(tasks) };
+  return { today, active: active && item(active), sections: settled(sections, { pool: listed, all, item, filter }), counts: countsOf(tasks, all) };
 }
 
 // Every open task, the active and deferred ones too: by tier, then waiting for and the inbox.
@@ -230,15 +292,14 @@ export function allView(all, today, { pins = [], filter = {}, github = null, sou
   const tasks = all.filter((t) => matchesFilter(t, filter));
   const pinned = resolvePins(pins, all);
   const item = (t) => toItem(t, today, { pinned: pinned.includes(t), github, sources, repos, asks });
-  const waiting = (t) => t.tags.includes(WF_TAG);
   const listed = withDone(tasks, done, filter);
-  const of = (pred) => listed.filter(pred).sort((a, b) => byPriority(a, b) || byDue(a, b)).map(item);
+  const of = (pred) => listed.filter(pred).sort((a, b) => byPriority(a, b) || byDue(a, b));
   const sections = [
-    ...TIERS.map((tier) => ({ id: tier, title: cap(tier), tasks: of((t) => tierOf(t) === tier && !waiting(t)) })),
+    ...TIERS.map((tier) => ({ id: tier, title: cap(tier), tasks: of((t) => tierOf(t) === tier && !waits(t)) })),
     { id: 'inbox', title: 'Inbox', tasks: of(isInbox) },
-    { id: 'waiting', title: 'Waiting for', tasks: of(waiting) },
-  ].filter((s) => s.tasks.length);
-  return { today, active: active && item(active), sections, counts: countsOf(tasks) };
+    { id: 'waiting', title: 'Waiting for', tasks: of(waits) },
+  ];
+  return { today, active: active && item(active), sections: settled(sections, { pool: listed, all, item, filter }), counts: countsOf(tasks, all) };
 }
 
 const cap = (s) => s[0].toUpperCase() + s.slice(1);
@@ -254,23 +315,23 @@ export const reviewsDue = (last, today, tasks = null) => REVIEWS.filter((k) => {
   if (last[k] && !late(last[k])) return false;
   if (!tasks) return true;
   const old = last[k] ? tasks : tasks.filter((t) => !t.created || late(t.created));
-  return REVIEW_BUILDERS[k](old, today, (t) => t).sections.some((s) => s.tasks.length);
+  return REVIEW_BUILDERS[k](old, today).sections.some((s) => s.tasks.length);
 });
 
-function byArea(list, item) {
+function byArea(list) {
   const groups = new Map();
   for (const t of list) groups.set(areaOf(t), [...(groups.get(areaOf(t)) ?? []), t]);
   return [...groups.entries()]
     .sort(([a], [b]) => (a === null) - (b === null) || (a ?? '').localeCompare(b ?? ''))
-    .map(([area, ts]) => ({ id: `area:${area ?? ''}`, title: area ?? 'No area', tasks: ts.map(item) }));
+    .map(([area, ts]) => ({ id: `area:${area ?? ''}`, title: area ?? 'No area', tasks: ts }));
 }
 
-function dailyReview(tasks, today, item) {
+function dailyReview(tasks, today) {
   let pool = tasks.filter((t) => tierOf(t) === 'now');
   const take = (pred) => {
     const hit = pool.filter(pred).sort((a, b) => byPriority(a, b) || byDue(a, b));
     pool = pool.filter((t) => !hit.includes(t));
-    return hit.map(item);
+    return hit;
   };
   const deferred = take((t) => !started(t, today));
   const week = addDays(today, 7);
@@ -292,11 +353,13 @@ function dailyReview(tasks, today, item) {
 export const OLD_DAYS = 90;
 export function oldTasks(tasks, today, { pinned = [] } = {}) {
   const dated = (t) => [t.due, t.start, t.scheduled].some((d) => d && d >= today);
-  return tasks.filter((t) => t.created && dayDiff(today, t.created) > OLD_DAYS && !dated(t) && !t.recurrence && !pinned.includes(t)
+  // One under an open task is that one's matter.
+  const known = new Set(tasks.map((t) => t.id));
+  return tasks.filter((t) => !t.parents?.some((id) => known.has(id)) && t.created && dayDiff(today, t.created) > OLD_DAYS && !dated(t) && !t.recurrence && !pinned.includes(t)
     && !t.tags.includes(ACTIVE_TAG) && !t.tags.includes(TOP3_TAG)).sort((a, b) => a.created.localeCompare(b.created));
 }
 
-function weeklyReview(every, today, item, old = []) {
+function weeklyReview(every, today, old = []) {
   const tasks = every.filter((t) => !old.includes(t));
   const next = tasks.filter((t) => tierOf(t) === 'next');
   const shown = next.filter((t) => started(t, today));
@@ -308,19 +371,19 @@ function weeklyReview(every, today, item, old = []) {
   if (next.length > shown.length) notes.push(`${next.length - shown.length} #next deferred, not shown`);
   if (areas.size) notes.push(`No #now in: ${[...areas].sort().join(', ')}`);
   return {
-    sections: [{ id: 'letgo', title: 'Old tasks: keep, do or let go', tasks: old.map((t) => ({ ...item(t), age: dayDiff(today, t.created) })) },
-      ...byArea(shown, item), { id: 'stale', title: 'On #now for over a week', tasks: stale.map(item) }],
+    sections: [{ id: 'letgo', title: 'Old tasks: keep, do or let go', tasks: old, more: (t) => ({ age: dayDiff(today, t.created) }) },
+      ...byArea(shown), { id: 'stale', title: 'On #now for over a week', tasks: stale }],
     notes,
   };
 }
 
-function monthlyReview(tasks, today, item) {
-  return { sections: byArea(tasks.filter((t) => tierOf(t) === 'later'), item), notes: [] };
+function monthlyReview(tasks) {
+  return { sections: byArea(tasks.filter((t) => tierOf(t) === 'later')), notes: [] };
 }
 
 // Waiting-for tasks go to the bottom of their section, in the section's order; pins keep theirs.
 function waitingLast(sections) {
-  return sections.map((s) => (s.id === 'pinned' ? s : { ...s, tasks: [...s.tasks].sort((a, b) => a.wf - b.wf) }));
+  return sections.map((s) => (s.id === 'pinned' ? s : { ...s, tasks: [...s.tasks].sort((a, b) => waits(a) - waits(b)) }));
 }
 
 const REVIEW_BUILDERS = { daily: dailyReview, weekly: weeklyReview, monthly: monthlyReview };
@@ -349,7 +412,7 @@ const GROUPERS = {
 
 export function groupView(v, by, today) {
   if (!by) return v;
-  const items = v.sections.flatMap((s) => s.tasks);
+  const items = [...new Map(v.sections.flatMap((s) => s.tasks).map((t) => [t.id, t])).values()];
   // Pins first, waiting-for tasks last, the rest in the order they came.
   const rank = (t) => (t.pinned ? 0 : t.wf ? 2 : 1);
   const settle = (list) => [...list].sort((a, b) => rank(a) - rank(b));
@@ -368,7 +431,14 @@ export function groupView(v, by, today) {
       .sort(([a], [b]) => (a === null) - (b === null) || (a ?? '').localeCompare(b ?? ''))
       .map(([key, list]) => ({ id: `group:${by}:${key ?? ''}`, title: key ?? none, tasks: settle(list) }));
   }
-  return { ...v, sections: sections.filter((s) => s.tasks.length), group: by };
+  // A subtask without a date, an area… of its own stands with its parent.
+  const last = by === 'due' ? 'group:due:none' : `group:${by}:`;
+  return {
+    ...v,
+    sections: nest(sections.filter((s) => s.tasks.length), { pool: items, known: items, stands: (t, s) => s.id !== last && !(by in (t.inherited ?? {}) && t.inherited[by]) })
+      .map(({ rows, ...s }) => ({ ...s, tasks: rows.map(({ t, depth, of }) => ({ ...t, depth, of })) })).filter((s) => s.tasks.length),
+    group: by,
+  };
 }
 
 // old: which old tasks the weekly one asks about (server/memory.js).
@@ -377,12 +447,12 @@ export function reviewView(kind, all, today, { pins = [], filter = {}, github = 
   const tasks = all.filter((t) => matchesFilter(t, filter));
   const pinned = resolvePins(pins, all);
   const item = (t) => toItem(t, today, { pinned: pinned.includes(t), github, sources, repos, asks });
-  const { sections, notes } = REVIEW_BUILDERS[kind](tasks, today, item, kind === 'weekly' ? oldTasks(tasks, today, { pinned }).filter(old) : []);
+  const { sections, notes } = REVIEW_BUILDERS[kind](tasks, today, kind === 'weekly' ? oldTasks(tasks, today, { pinned }).filter(old) : []);
   return {
     today,
     active: active && item(active),
-    sections: waitingLast(sections).filter((s) => s.tasks.length),
-    counts: countsOf(tasks),
+    sections: settled(sections, { pool: tasks, all, item, filter, claims: kind === 'daily' ? ['overdue', 'today', 'week', 'later'] : [] }),
+    counts: countsOf(tasks, all),
     review: { kind, notes },
   };
 }
@@ -406,5 +476,5 @@ export function doneView(done, all, today, { period = 'week', filter = {}, githu
   const near = { [today]: 'Today, ', [addDays(today, -1)]: 'Yesterday, ' };
   const sections = [...days.keys()].sort().reverse().map((day) => ({ id: `done:${day}`, title: `${near[day] ?? ''}${dayLabel(day)}`, tasks: days.get(day) }));
   const active = all.find((t) => t.tags.includes(ACTIVE_TAG)) ?? null;
-  return { today, active: active && toItem(active, today, { github, sources, repos }), sections, counts: countsOf(all), done: { period, count: n } };
+  return { today, active: active && toItem(active, today, { github, sources, repos }), sections, counts: countsOf(all, all), done: { period, count: n } };
 }

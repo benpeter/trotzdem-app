@@ -143,3 +143,26 @@ test('a subtask that gets a tier is no inbox item that was processed: it keeps w
   await s.act('Room', 'tier', 'next');
   assert.equal((await s.file('Areas/Home/a.md'))[1], '  - [ ] Room #next');
 });
+
+test('a repeating task leaves its subtasks with the finished one, also when the next is written below', async () => {
+  const note = ['- [ ] Clean #now 🔁 every week 📅 2026-12-16', '  - 👣 the bath', '  - [ ] Hall', '    a note', '- [ ] Bread'];
+  const next = `- [ ] Clean #now 🔁 every week 📅 2026-12-23 ➕ ${today}`;
+  const over = [`- [x] Clean #now 🔁 every week 📅 2026-12-16 ✅ ${today}`, '  - 👣 the bath', `  - [x] Hall ✅ ${today}`, '    a note'];
+  for (const below of [false, true]) {
+    const s = await setup({ 'a.md': note });
+    s.vault.recurrence = { recurrenceOnNextLine: below };
+    await s.call('POST', '/api/act', { items: [s.ref('Clean')], action: 'done', subs: true });
+    assert.deepEqual(await s.file('a.md'), [...(below ? [...over, next] : [next, ...over]), '- [ ] Bread']);
+    await s.undo();
+    assert.deepEqual(await s.file('a.md'), note);
+  }
+});
+
+test('a task that goes when it is done (🏁) leaves its open subtasks one level up, not under the task above it', async () => {
+  const note = ['- [ ] Bread', '- [ ] Clean 🏁 delete', '  - 👣 the bath', '  - [ ] Hall', '    - [ ] Mirror'];
+  const s = await setup({ 'a.md': note });
+  await s.act('Clean', 'done');
+  assert.deepEqual(await s.file('a.md'), ['- [ ] Bread', '- [ ] Hall', '  - [ ] Mirror']);
+  await s.undo();
+  assert.deepEqual(await s.file('a.md'), note);
+});

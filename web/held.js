@@ -23,9 +23,21 @@ export function keepPlace(was, sections, held) {
     const place = (x) => (x ? tasks.findIndex((y) => y.id === idNow(x)) : -1);
     const above = section.tasks.slice(0, i).findLast((x) => place(x) >= 0);
     const below = section.tasks.slice(i + 1).find((x) => place(x) >= 0);
-    tasks.splice(above ? place(above) + 1 : below ? place(below) : i, 0, { ...h.now, ...(t.age ? { age: t.age } : {}) });
+    tasks.splice(above ? place(above) + 1 : below ? place(below) : i, 0, { ...h.now, ...(t.age ? { age: t.age } : {}), ...(t.depth === undefined ? {} : { depth: t.depth, of: t.of }) });
   }));
   return out.filter((s) => s.tasks.length);
+}
+
+// These tasks with the subtasks that stand under them in the list, so a parent keeps its place with all of them.
+export function withSubtasks(items, sections) {
+  const all = new Map(items.map((t) => [t.id, t]));
+  for (const { tasks } of sections) {
+    for (const t of items) {
+      const from = tasks.findIndex((x) => x.id === t.id);
+      for (let i = from + 1; from >= 0 && tasks[i]?.depth > (tasks[from].depth ?? 0); i += 1) if (!all.has(tasks[i].id)) all.set(tasks[i].id, tasks[i]);
+    }
+  }
+  return [...all.values()];
 }
 
 // list: which list it is; in another one nothing is held.

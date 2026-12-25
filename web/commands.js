@@ -58,6 +58,8 @@ export const COMMANDS = [
   { id: 'pinUp', group: 'task', keys: ['O'], key: '⇧O', name: 'Move the pin up', one: true, when: (c) => one(c) && c.item.pinned },
   { id: 'pinDown', group: 'task', keys: ['P'], key: '⇧P', name: 'Move the pin down', one: true, when: (c) => one(c) && c.item.pinned },
   { id: 'edit', group: 'task', keys: ['e'], key: 'e', name: 'Edit…', hint: 'edit', words: 'rename title text change', one: true, when: one },
+  { id: 'breakDown', group: 'task', keys: ['b'], key: 'b', name: 'Break down into subtasks…', hint: 'break down', words: 'subtask add split child nested', one: true, when: one },
+  { id: 'move', group: 'task', keys: ['m'], key: 'm', name: 'Move under another task…', hint: 'move', words: 'subtask parent top level nest note', when: some },
   { id: 'link', group: 'task', after: (c) => Boolean(c.at), keys: ['l'], key: 'l', name: 'Open the link', hint: 'link', words: 'mail web url PR pull request issue', one: true, when: (c) => one(c) && Boolean(c.link) },
   { id: 'note', group: 'task', keys: ['o'], key: (c) => (inReview(c) ? 'o' : 'o ⌘⏎'), also: ['o', '⌘⏎'], name: (c) => (c.at ? `Open ${c.at.name}` : c.obsidian ? 'Open in Obsidian' : 'Open the note'), hint: (c) => (c.obsidian ? 'Obsidian' : 'note'), words: 'file markdown', one: true, when: one },
   { id: 'linkNext', group: 'task', keys: ['ArrowRight'], key: '→', name: (c) => (c.at ? 'Next link' : 'First link'), words: 'highlight', when: (c) => one(c) && c.links > 0 },
@@ -240,12 +242,24 @@ export function find(typed, c, recent = []) {
     .map((r) => ({ ...r, score: r.score + (recent.includes(r.id) ? 0.5 : 0) })).sort((a, b) => b.score - a.score);
 }
 
+// The open subtasks that are not selected themselves, however deep.
+const outer = (tasks) => tasks.filter((t) => !t.parents?.some((id) => tasks.some((x) => x.id === id)));
+const openUnder = (tasks) => outer(tasks).reduce((n, t) => n + (t.subs?.open ?? 0), 0) - (tasks.length - outer(tasks).length);
+const openWords = (n) => (n > 1 ? `${n} open subtasks` : 'open subtask');
+// What x or - again does, after "x again": null when nothing is open under them, so nothing is asked.
+export function endQuestion(action, tasks) {
+  const n = openUnder(tasks);
+  return n > 0 ? `${action === 'done' ? 'finishes' : 'cancels'} ${tasks.length > 1 ? 'their' : 'its'} ${openWords(n)} too` : null;
+}
+
 // What ⌫ again does, after "⌫ again".
 export function deleteQuestion(tasks) {
   const several = tasks.length > 1;
   const repeats = tasks.filter((t) => t.recurring).length;
-  const under = tasks.reduce((n, t) => n + (t.under ?? 0), 0);
-  return `deletes ${several ? `${tasks.length} tasks` : 'this task'}${tasks.some((t) => t.where) ? ' and where you stopped' : ''}`
+  const under = outer(tasks).reduce((n, t) => n + (t.under ?? 0) - (t.subs?.lines ?? 0), 0);
+  const subs = openUnder(tasks);
+  const what = [several ? `${tasks.length} tasks` : 'this task', ...(subs ? [`${several ? 'their' : 'its'} ${openWords(subs)}`] : []), ...(tasks.some((t) => t.where) ? ['where you stopped'] : [])];
+  return `deletes ${what.slice(0, -1).join(', ')}${what.length > 1 ? ' and ' : ''}${what.at(-1)}`
     + (repeats ? `, also ${several ? `the repeats of ${repeats}` : 'its repeats'}` : '')
     + (under ? `; the ${under > 1 ? `${under} lines` : 'line'} under ${several ? 'them' : 'it'} ${under > 1 ? 'stay' : 'stays'}, one level up` : '');
 }
@@ -283,6 +297,8 @@ export const HELP = [
   { group: 'task', keys: '⌘N', text: 'Create new area, project, tag or person' },
   { group: 'task', id: 'wait', text: 'Mark waiting for, optionally until a date' },
   { group: 'task', id: 'edit', text: 'Edit task title' },
+  { group: 'task', id: 'breakDown', text: 'Break task down into subtasks' },
+  { group: 'task', id: 'move', text: 'Move task under another, or to the top level' },
   { group: 'task', id: 'copy', text: 'Copy task text' },
   { group: 'task', id: 'copyLink', text: 'Copy link to task' },
   { group: 'task', id: 'undo', text: 'Undo last change' },
@@ -372,7 +388,7 @@ function keysFor(c) {
     return { key: to.map(([, key]) => key).join(' '), label: to.map(([name]) => name).join(', ') };
   };
   if (c.tour === 'offer' && c.screen === 'focus') return [{ key: '⏎', label: 'show me how it works' }, h('new')];
-  if (c.marked && !over(c)) return ['done', 'due', 'start', 'wait', tiers(), 'area', 'top3', 'project', 'tags', 'priority', 'cancel', 'delete'].map(h);
+  if (c.marked && !over(c)) return ['done', 'due', 'start', 'wait', tiers(), 'area', 'top3', 'project', 'tags', 'priority', 'move', 'cancel', 'delete'].map(h);
   const t = c.item;
   if (c.screen === 'done') {
     return [...Object.entries(PERIOD_KEYS).map(([key, period]) => ({ key, label: PERIOD_LABELS[period] })), h('group'), ...(t ? [{ key: '⌘C', label: 'copy the list' }, h('done')] : []), h('find')];
@@ -394,9 +410,9 @@ function keysFor(c) {
   // The name of a link has only letters, digits and signs of an address.
   if (c.at) return [{ key: '⏎ o', label: `open ${c.at.name}` }, 'done', 'new', ...(c.links > 1 ? [{ key: '← →', label: 'links' }] : []), 'due', 'start', 'wait'].map(h);
   const link = c.link ? ['link'] : [];
-  const more = ['edit', 'area', 'project', 'tags', 'person', 'priority', 'repeat', 'pin', 'note', 'cancel', 'delete'];
+  const more = ['edit', 'breakDown', 'move', 'area', 'project', 'tags', 'person', 'priority', 'repeat', 'pin', 'note', 'cancel', 'delete'];
   const byScreen = {
-    inbox: [tiers(), 'area', ...link, 'due', 'start', 'wait', 'top3', 'done', 'delete', 'activate', 'project', 'tags', 'person', 'edit', 'new'],
+    inbox: [tiers(), 'area', ...link, 'due', 'start', 'wait', 'top3', 'done', 'delete', 'activate', 'project', 'tags', 'person', 'edit', 'breakDown', 'move', 'new'],
     all: ['activate', 'done', ...link, 'note', tiers(), 'top3', 'start', 'due', 'wait', 'find', 'filter', 'group', 'new', ...more],
     daily: [{ key: 'j', label: 'keep' }, 'top3', 'start', 'due', 'done', tiers(t.tier), 'finish', 'wait', ...link, ...more],
     weekly: [{ key: 'j', label: 'keep' }, tiers(t.tier), 'done', 'due', 'start', 'finish', 'cancel', 'wait', ...link, ...more],
