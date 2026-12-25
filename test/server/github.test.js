@@ -8,6 +8,7 @@ import { createApi } from '../../server/api.js';
 import { createGithub, openState } from '../../server/github.js';
 import { openSettings } from '../../server/settings.js';
 import { comment, fakeGithub, issue, merged, pr } from './fake-github.js';
+import { halfSaved } from './half-saved.js';
 
 const PRIYA = 'ghp_priya0000000000000000000000000000000';
 const OSKAR = 'github_pat_oskar000000000000000000000000';
@@ -801,4 +802,14 @@ test('rules that can not be read are no refusal: the account works, the rest is 
   s.fake.nodes['acme/web#1'].baseRef.refUpdateRule = null;
   await s.later(5);
   assert.deepEqual([(await s.find('Header')).back, (await s.find('Header')).refs[0].review], [null, null]);
+});
+
+test('a waiting task that is back stays back when another app saves its note', async (t) => {
+  const s = await setup(t, `- [ ] Header ${link('acme/web#1')} #now #wf 🛫 2026-12-20\n`, { nodes: { 'acme/web#1': pr() }, tokens: { [PRIYA]: reads('acme/web') } });
+  s.fake.nodes['acme/web#1'] = pr({ state: 'MERGED', closedAt: '2026-12-15T09:04:00Z' });
+  await s.later(5);
+  assert.equal((await s.find('Header')).back, 'merged');
+  s.clock.now += 60_000;
+  await halfSaved(s.vault, 'a.md', () => {});
+  assert.equal((await s.find('Header')).back, 'merged');
 });

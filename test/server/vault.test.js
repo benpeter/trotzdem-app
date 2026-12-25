@@ -1,9 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readFile, rename, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { scanVault, Vault } from '../../server/vault.js';
+import { halfSaved } from './half-saved.js';
 
 async function fixture(files) {
   const root = await mkdtemp(join(tmpdir(), 'tro-vault-'));
@@ -103,6 +105,72 @@ test('changes made outside are picked up and announced, even right after watch s
     await writeFile(join(root, 'a.md'), `- [ ] a\n- [ ] b${i}`);
     await changed;
   }
+});
+
+test('a note that another app has only emptied or half written yet keeps its tasks until all of it is there', async () => {
+  const text = '- [ ] Call Priya\n- [ ] Book the car\n- [ ] Ask Leo\n';
+  for (const first of [0, 1, 25, 40]) {
+    const v = new Vault(await fixture({ 'a.md': text }));
+    await v.load();
+    const seen = [];
+    v.on('change', () => seen.push(v.tasks().length));
+    await halfSaved(v, 'a.md', async () => assert.equal(v.tasks().length, 3), { first, text: `${text}- [ ] Pay Oskar\n` });
+    assert.deepEqual([first, seen], [first, [4]]);
+  }
+});
+
+test('a note that is gone and there again keeps its tasks', async () => {
+  const root = await fixture({ 'a.md': '- [ ] a\n' });
+  const v = new Vault(root, { pauses: { shorter: 60_000, gone: 60_000 } });
+  await v.load();
+  const seen = [];
+  v.on('change', () => seen.push(v.tasks().length));
+  await rename(join(root, 'a.md'), join(root, 'a.tmp'));
+  const looking = v.rescan();
+  await sleep(60);
+  assert.equal(v.tasks().length, 1);
+  await rename(join(root, 'a.tmp'), join(root, 'a.md'));
+  await looking;
+  assert.deepEqual([v.tasks().length, seen], [1, []]);
+});
+
+test('what stays shorter, empty or gone counts after a moment, and a note that moved at once', async () => {
+  const root = await fixture({ 'a.md': '- [ ] a\n- [ ] b\n', 'b.md': '- [ ] c\n', 'c.md': '- [ ] d\n', 'd.md': '- [ ] e\n' });
+  const v = new Vault(root, { pauses: { shorter: 100, gone: 200 } });
+  await v.load();
+  await writeFile(join(root, 'a.md'), '- [ ] a\n');
+  await writeFile(join(root, 'b.md'), '');
+  await rm(join(root, 'c.md'));
+  await v.rescan();
+  assert.deepEqual(v.tasks().map((x) => x.description), ['a', 'e']);
+  const slow = new Vault(root, { pauses: { shorter: 100, gone: 60_000 } });
+  await slow.load();
+  await rename(join(root, 'd.md'), join(root, 'e.md'));
+  await slow.rescan();
+  assert.deepEqual(slow.tasks().map((x) => x.id), ['a.md:0', 'e.md:0']);
+});
+
+test('a write waits for a note another app is saving, and loses neither', async () => {
+  const text = '- [ ] Call Priya\n- [ ] Book the car\n- [ ] Ask Leo\n';
+  const added = new Vault(await fixture({ 'a.md': text }));
+  await added.load();
+  let writing;
+  await halfSaved(added, 'a.md', async () => { writing = added.append('a.md', '- [ ] Pay Oskar'); await sleep(60); });
+  await writing;
+  assert.equal(await readFile(join(added.root, 'a.md'), 'utf8'), `${text}- [ ] Pay Oskar\n`);
+  const edited = new Vault(await fixture({ 'a.md': text }));
+  await edited.load();
+  await halfSaved(edited, 'a.md', async () => { writing = edited.edit('a.md:0', '- [ ] Call Priya', (l) => `${l} #now`); await sleep(60); }, { first: 25 });
+  await writing;
+  assert.equal(await readFile(join(edited.root, 'a.md'), 'utf8'), text.replace('Priya', 'Priya #now'));
+});
+
+test('what Trotzdem writes itself counts at once, shorter or not', async () => {
+  const root = await fixture({ 'a.md': '- [ ] a\n- [ ] b\n' });
+  const v = new Vault(root, { pauses: { shorter: 60_000, gone: 60_000 } });
+  await v.load();
+  await v.replace('a.md', 1, ['- [ ] b'], []);
+  assert.equal(v.tasks().length, 1);
 });
 
 test('rescan finds new, changed and deleted files without a watcher', async () => {

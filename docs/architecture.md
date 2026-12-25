@@ -33,7 +33,9 @@ run in Node, in the browser (the web UI imports `dates.js`, `hotkeys.js`, `links
 Worker.
 
 `server/vault.js` keeps an index of every markdown file, refreshed by a recursive file watcher and
-an mtime rescan every minute (FSEvents can drop events). Writes go through a queue: read the file,
+an mtime rescan every minute (FSEvents can drop events). A note that is suddenly shorter, has fewer tasks, or is empty or gone may be one another app
+is just saving or a sync is moving: that counts only once it stays so for 0.3 s, or 2 s when empty or gone. What Trotzdem
+writes itself counts at once. Writes go through a queue and wait for such a note too: read the file,
 check the lines still match what the caller saw, replace them, write. Each write returns a patch that
 undo applies in reverse. A pin changes two files (a block id on the task line, a link in the pins
 note), so it is two patches that undo together.

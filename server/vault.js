@@ -4,11 +4,14 @@ import { EventEmitter } from 'node:events';
 import { existsSync, watch } from 'node:fs';
 import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { dirname, join, relative, sep } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { parseFile } from '../core/file.js';
 import { mergeRepos, reposIn } from '../core/mentions.js';
 import { isTroTask, statusTypesFromSettings, DEFAULT_STATUS_TYPES } from '../core/rules.js';
 
 const CHECKBOX_RE = /^[\s>]*(?:[-*+]|\d+[.)]) +\[.\]/mu;
+// How long a note must stay shorter, or empty or gone, before that counts (settled), in ms.
+const PAUSES = { shorter: 300, gone: 2000 };
 const hidden = (path) => path.split('/').some((p) => p.startsWith('.'));
 
 async function* walk(root, dir = root) {
@@ -58,11 +61,13 @@ function placeOf(pieces, { line, around }) {
 }
 
 export class Vault extends EventEmitter {
-  constructor(root, { rescanMs = 60_000, folders = {} } = {}) {
+  constructor(root, { rescanMs = 60_000, folders = {}, pauses = PAUSES } = {}) {
     super();
     this.root = root;
     this.folders = folders;
     this.rescanMs = rescanMs;
+    this.pauses = pauses;
+    this.looking = new Map();
     this.mtimes = new Map();
     this.files = new Map();
     this.texts = new Map();
@@ -130,17 +135,61 @@ export class Vault extends EventEmitter {
     return this.known;
   }
 
-  async refresh(path, { quiet = false } = {}) {
-    let text = null;
+  // The file as it is right now; text and mtime are null when there is none.
+  async look(path) {
     try {
       const file = join(this.root, path);
-      this.mtimes.set(path, (await stat(file)).mtimeMs);
-      text = await readFile(file, 'utf8');
+      const { mtimeMs } = await stat(file);
+      return { text: await readFile(file, 'utf8'), mtime: mtimeMs };
     } catch (e) {
       if (e.code !== 'ENOENT') throw e;
-      this.mtimes.delete(path);
+      return { text: null, mtime: null };
     }
-    if (text === this.texts.get(path) && (text !== null || !this.files.has(path))) return;
+  }
+
+  // Less than the last time: gone, shorter, or with fewer tasks.
+  less(path, text) {
+    const known = this.texts.get(path);
+    if (known === undefined || text === known) return false;
+    return text === null || text.length < known.length || parseFile(path, text, this.folders).tasks.length < this.files.get(path).tasks.length;
+  }
+
+  // The file once it is all there. Another app that saves a note empties it first, and a sync may take it away for a moment,
+  // so less than the last time counts only when it stays that way. A note that is in another place by now has moved.
+  async settled(path) {
+    let seen = await this.look(path);
+    let since = Date.now();
+    const moved = () => seen.text === null && [...this.texts].some(([p, text]) => p !== path && text === this.texts.get(path));
+    while (this.less(path, seen.text) && !moved()) {
+      const left = since + (seen.text?.trim() ? this.pauses.shorter : this.pauses.gone) - Date.now();
+      if (left <= 0) break;
+      await sleep(Math.min(left, 100));
+      const next = await this.look(path);
+      if (next.text !== seen.text) since = Date.now();
+      seen = next;
+    }
+    return seen;
+  }
+
+  // One look at a note after the other, so an older one never comes last.
+  refresh(path, options) {
+    const mine = (this.looking.get(path) ?? Promise.resolve()).catch(() => {}).then(async () => {
+      let known;
+      let seen;
+      do {
+        known = this.texts.get(path);
+        seen = await this.settled(path);
+      } while (this.texts.get(path) !== known); // written here meanwhile
+      this.take(path, seen, options);
+    }).finally(() => { if (this.looking.get(path) === mine) this.looking.delete(path); });
+    this.looking.set(path, mine);
+    return mine;
+  }
+
+  take(path, { text, mtime }, { quiet = false } = {}) {
+    if (text === null) this.mtimes.delete(path);
+    else this.mtimes.set(path, mtime);
+    if (text === (this.texts.get(path) ?? null)) return;
     this.named.delete(path);
     this.known = null;
     if (text === null) {
@@ -158,12 +207,14 @@ export class Vault extends EventEmitter {
   // Safety net for file events FSEvents drops (e.g. right after the watch starts).
   async rescan() {
     const seen = new Set();
+    const looks = [];
     for await (const path of walk(this.root)) {
       seen.add(path);
       const mtime = await stat(join(this.root, path)).then((s) => s.mtimeMs, () => null);
-      if (mtime !== this.mtimes.get(path)) await this.refresh(path);
+      if (mtime !== this.mtimes.get(path)) looks.push(this.refresh(path));
     }
-    for (const path of [...this.files.keys()].filter((p) => !seen.has(p))) await this.refresh(path);
+    for (const path of this.files.keys()) if (!seen.has(path)) looks.push(this.refresh(path));
+    await Promise.all(looks);
   }
 
   watch() {
@@ -199,17 +250,17 @@ export class Vault extends EventEmitter {
   async write(path, pieces) {
     const file = join(this.root, path);
     await mkdir(dirname(file), { recursive: true });
-    await writeFile(file, pieces.join(''));
-    await this.refresh(path);
+    const text = pieces.join('');
+    await writeFile(file, text);
+    // What was written here counts at once.
+    const seen = await this.look(path);
+    if (seen.text === text) this.take(path, seen);
+    else await this.refresh(path);
   }
 
+  // For a write: never what another app has only half saved.
   async read(path) {
-    try {
-      return await readFile(join(this.root, path), 'utf8');
-    } catch (e) {
-      if (e.code === 'ENOENT') return '';
-      throw e;
-    }
+    return (await this.settled(path)).text ?? '';
   }
 
   // fn(line, {path}) returns the new line, or several lines, or none.

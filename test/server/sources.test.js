@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { Vault } from '../../server/vault.js';
 import { createApi } from '../../server/api.js';
 import { createSources, openOffers } from '../../server/sources.js';
+import { halfSaved } from './half-saved.js';
 
 const URL = 'https://acme.test/t/1';
 const item = (x) => ({ id: 'r1', key: 'acme/web#1', url: URL, name: 'acme/web#1', title: 'Fix the header', lead: 'Review', ...x });
@@ -133,4 +134,17 @@ test('what still waits for an answer is named, so a source asks only about that'
   await s.act('done');
   await s.take([]);
   assert.deepEqual(s.sources.live('hub'), []);
+});
+
+test('while another app saves the inbox no task is made twice, and one nobody waits for goes', async () => {
+  const mine = `- [ ] Look at [it](${URL}) #now\n`;
+  const s = await setup(mine);
+  await halfSaved(s.vault, 'Inbox.md', () => s.take([item()]));
+  assert.equal(await s.file(), mine);
+  const other = await setup('- [ ] Mine #now\n');
+  await other.take([item()]);
+  await halfSaved(other.vault, 'Inbox.md', () => { other.gone = other.take([], [{ id: 'r1', word: 'merged' }]); });
+  await other.gone;
+  await other.take([], [{ id: 'r1', word: 'merged' }]);
+  assert.equal(await other.file(), '- [ ] Mine #now\n');
 });
