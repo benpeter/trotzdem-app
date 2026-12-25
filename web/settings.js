@@ -121,6 +121,7 @@ export function settingRows(s, { all = false } = {}) {
     else add('general', 'update', 'now', 'Look for a new version of Trotzdem now', { section, act: true, note: 'updates' });
   } else if (g?.updates) add('general', 'update', 'version', 'Version', { section: 'Updates', act: true, note: 'updates' });
   if (s.collapseDelay !== null) add('general', 'delay', 'collapseDelay', 'Shrink to the floater', { section: 'Window', note: 'delay' });
+  add('general', 'keysAt', 'keysAt', 'Bar with the keys', { section: 'Window', find: 'hints position' });
 
   for (const [key, label] of OPTIONS) add('tasks', 'toggle', key, label);
   if (g) {

@@ -1,0 +1,62 @@
+// A task that was changed keeps its place in the list until the cursor goes to another row, though it belongs elsewhere by
+// now or left the list altogether. The gateway says where things are and how the task looks (`held` in its answer).
+import { movedId } from '../core/views.js';
+
+// was: the sections shown until now; sections: those of the gateway; held: [{ was: the id it had there, now: how it is }].
+// Each stands below the row that was above it, wherever that is by now.
+export function keepPlace(was, sections, held) {
+  const before = was.flatMap((s) => s.tasks);
+  const after = [...sections.flatMap((s) => s.tasks), ...held.map((h) => h.now)];
+  const idNow = (t) => held.find((h) => h.was === t.id)?.now.id ?? movedId(t.id, before, after);
+  const away = new Set(held.map((h) => h.now.id));
+  const out = sections.map((s) => ({ ...s, tasks: s.tasks.filter((t) => !away.has(t.id)) }));
+  const at = (s) => out.findIndex((x) => x.id === s?.id);
+  was.forEach((section, n) => section.tasks.forEach((t, i) => {
+    const h = held.find((x) => x.was === t.id);
+    if (!h) return;
+    if (at(section) < 0) {
+      const above = was.slice(0, n).findLast((s) => at(s) >= 0);
+      const below = was.slice(n + 1).find((s) => at(s) >= 0);
+      out.splice(above ? at(above) + 1 : below ? at(below) : 0, 0, { ...section, tasks: [] });
+    }
+    const { tasks } = out[at(section)];
+    const place = (x) => (x ? tasks.findIndex((y) => y.id === idNow(x)) : -1);
+    const above = section.tasks.slice(0, i).findLast((x) => place(x) >= 0);
+    const below = section.tasks.slice(i + 1).find((x) => place(x) >= 0);
+    tasks.splice(above ? place(above) + 1 : below ? place(below) : i, 0, { ...h.now, ...(t.age ? { age: t.age } : {}) });
+  }));
+  return out.filter((s) => s.tasks.length);
+}
+
+// list: which list it is; in another one nothing is held.
+export function createHeld() {
+  let hold = null;
+  let got = null;
+  return {
+    any: () => Boolean(hold),
+    has: (id) => Boolean(hold?.tasks.some((t) => t.id === id)),
+    // These are about to change.
+    hold(list, tasks) {
+      const kept = hold?.list === list ? hold.tasks.filter((t) => !tasks.some((x) => x.id === t.id)) : [];
+      hold = { list, tasks: [...kept, ...tasks] };
+    },
+    drop() { hold = null; },
+    // What the gateway has to look up for the next view.
+    asks: (list) => (hold?.list === list ? hold.tasks.map(({ id, raw }) => ({ id, raw })) : []),
+    // The view as it is shown, from what the gateway says and what was shown until now. A task that is gone is not held.
+    show(list, view, shown = null) {
+      got = view;
+      if (hold?.list !== list || !shown) hold = null;
+      if (!hold) return view;
+      // An answer that was on its way before the change says nothing of the task: it stays as it is shown until the next one.
+      const pairs = hold.tasks.map((t) => (view.held?.find((h) => h.was === t.id) ?? { was: t.id, now: t })).filter((h) => h.now);
+      hold = pairs.length ? { list, tasks: pairs.map((h) => h.now) } : null;
+      return hold ? { ...view, sections: keepPlace(shown.sections, view.sections, pairs) } : view;
+    },
+    // The cursor left: everything goes where it belongs.
+    letGo() {
+      hold = null;
+      return got;
+    },
+  };
+}

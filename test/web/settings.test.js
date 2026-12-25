@@ -59,7 +59,7 @@ test('the pages, in their order, and what is on them', () => {
   // Off, a page has the switch.
   assert.deepEqual(['meetings', 'reminders', 'github'].map((id) => pageRows(off(), id).length), [1, 2, 1]);
   // Before the gateway and the app answered, and in a browser without the app.
-  assert.deepEqual(labels(settingRows({ ...off(), gateway: null, hotkeys: null, collapseDelay: null, vault: null })), [...BEFORE.slice(0, 4), 'Privacy policy', 'Source code', 'Licences']);
+  assert.deepEqual(labels(settingRows({ ...off(), gateway: null, hotkeys: null, collapseDelay: null, vault: null })), ['Bar with the keys', ...BEFORE.slice(0, 4), 'Privacy policy', 'Source code', 'Licences']);
 });
 
 test('the search finds a setting by its name, its page, its section and what is said about it', () => {

@@ -62,14 +62,14 @@ test('held until the cursor leaves; what comes in meanwhile keeps it in place', 
   h.hold('list', [t(2)]);
   assert.deepEqual(h.asks('list'), [{ id: 'a.md:2', raw: '- [ ] Task 2' }]);
   const now = t(2, { raw: 'later' });
-  const second = h.show('list', { ...view(s('now', t(1), t(3)), s('later', now)), held: [now] }, first);
+  const second = h.show('list', { ...view(s('now', t(1), t(3)), s('later', now)), held: [{ was: 'a.md:2', now }] }, first);
   assert.deepEqual(list(second.sections), ['now: 1 2 3']);
   assert.ok(h.has('a.md:2') && !h.has('a.md:1'));
   // Another change, then someone else's.
   h.hold('list', [now]);
   assert.deepEqual(h.asks('list'), [{ id: 'a.md:2', raw: 'later' }]);
   const down = { ...t(2, { raw: 'later' }), id: 'a.md:3' };
-  const third = h.show('list', { ...view(s('now', t(1), { ...t(3), id: 'a.md:4' }), s('later', down)), held: [down] }, second);
+  const third = h.show('list', { ...view(s('now', t(1), { ...t(3), id: 'a.md:4' }), s('later', down)), held: [{ was: 'a.md:2', now: down }] }, second);
   assert.deepEqual(list(third.sections), ['now: 1 2 3']);
   assert.ok(h.has('a.md:3') && !h.has('a.md:2'));
   assert.deepEqual(list(h.letGo().sections), ['now: 1 3', 'later: 2']);
@@ -77,12 +77,23 @@ test('held until the cursor leaves; what comes in meanwhile keeps it in place', 
   assert.deepEqual(h.asks('list'), []);
 });
 
+test('an answer that was on its way already does not let the row jump', () => {
+  const h = createHeld();
+  const first = h.show('list', view(s('now', t(1), t(2), t(3))));
+  h.hold('list', [t(2)]);
+  const late = h.show('list', view(s('now', t(1), t(2), t(3))), first);
+  assert.ok(h.has('a.md:2'));
+  // One about a task that was held before.
+  const other = h.show('list', { ...view(s('now', t(1), t(3)), s('later', t(2))), held: [{ was: 'a.md:9', now: null }] }, late);
+  assert.deepEqual(list(other.sections), ['now: 1 2 3']);
+});
+
 test('it ends with the task, and with the list', () => {
   const h = createHeld();
   const first = h.show('list', view(s('now', t(1), t(2))));
   h.hold('list', [t(2)]);
   // Finished or deleted in the note.
-  assert.deepEqual(list(h.show('list', { ...view(s('now', t(1))), held: [null] }, first).sections), ['now: 1']);
+  assert.deepEqual(list(h.show('list', { ...view(s('now', t(1))), held: [{ was: 'a.md:2', now: null }] }, first).sections), ['now: 1']);
   assert.ok(!h.any());
   h.hold('list', [t(1)]);
   assert.deepEqual(h.asks('other'), []);

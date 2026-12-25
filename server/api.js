@@ -47,7 +47,8 @@ const OLD_AT_ONCE = 3;
 const ANSWERS = ['stay', 'tier', 'due', 'start', 'scheduled', 'wf', 'top3', 'pin', 'activate', 'done', 'cancel', 'delete'];
 
 // { area, project, tag, q, group, done, period } from a query or body; empty values drop out.
-// done: with the tasks finished today; period: which ones the view 'done' lists.
+// done: with the tasks finished today; period: which ones the view 'done' lists; held: [{ id, raw }] of tasks the page keeps in
+// their place after a change (web/held.js), which come along as they are now.
 function filterOf(src = {}) {
   const f = {};
   if (src.area) f.area = String(src.area);
@@ -57,6 +58,7 @@ function filterOf(src = {}) {
   if (src.group) f.group = String(src.group);
   if (src.done) f.done = true;
   if (src.period) f.period = String(src.period);
+  if (Array.isArray(src.held) && src.held.length) f.held = src.held.map((h) => ({ id: String(h?.id), raw: String(h?.raw) }));
   return f;
 }
 
@@ -124,7 +126,25 @@ export function createApi({
   };
   // Whom one meets now or in a moment, with their tasks.
   const meetingsNow = () => meetings?.views({ tasks: vault.tasks(), people: parsePeople(vault.text(peopleFile) ?? ''), today: today() }) ?? [];
-  const view = (name, filter = {}) => {
+  // The tasks the page holds: { was: the id it asked with, now: how the task is, null for one that is done, gone or another by now }. changed: the
+  // lines that were just written, so it is the same task whatever they say.
+  const heldNow = (held, changed) => {
+    const tasks = vault.tasks();
+    return held.map(({ id, raw }) => {
+      const was = parseTaskLine(raw);
+      const here = tasks.find((t) => t.id === id);
+      const inNote = (pred) => tasks.find((t) => t.path === pathOf(id) && pred(t));
+      const now = (changed.has(id) && here) || (here?.raw === raw && here) || inNote((t) => t.raw === raw)
+        || (was?.blockId && inNote((t) => t.blockId === was.blockId)) || (here && was && displayText(here) === displayText(was) && here);
+      return { was: id, now: now ? itemOf(now.id) : null };
+    });
+  };
+  const written = (patches) => new Set(patches.map((p) => `${p.path}:${p.line}`));
+  const view = (name, filter = {}, patches = []) => {
+    const v = placed(name, filter);
+    return filter.held ? { ...v, held: heldNow(filter.held, written(patches)) } : v;
+  };
+  const placed = (name, filter) => {
     need(!filter.group || GROUPS.includes(filter.group), `group by one of: ${GROUPS.join(', ')}`);
     need(!filter.period || PERIODS.includes(filter.period), `the period is one of: ${PERIODS.join(', ')}`);
     // What got done has its days already.
@@ -137,7 +157,7 @@ export function createApi({
     // The app's own inbox note goes by what it is, whatever its file is called.
     const own = v.sections.find((s) => s.id === inbox);
     if (own) own.title = 'New';
-    if (v.review) return { ...v, review: { ...v.review, last: lastDone(v.review.kind) } };
+    if (v.review) return { ...v, counts: { ...v.counts, top3: vault.tasks().filter((t) => t.tags.includes(TOP3_TAG)).length }, review: { ...v.review, last: lastDone(v.review.kind) } };
     if (viewName(name) !== 'focus') return v;
     const last = Object.fromEntries(REVIEWS.map((k) => [k, lastDone(k)]));
     return { ...v, reviewsDue: reviewsDue(last, today(), vault.tasks().filter((t) => !tourStep(t))), noAccount: github?.noAccount() ?? false };
@@ -148,8 +168,8 @@ export function createApi({
     return t ? toItem(t, today(), { pinned: resolvePins(pins(), vault.tasks()).includes(t), github, sources, repos: vault.repos(), asks: asks() }) : null;
   };
   // touched: the task an action changed, or a list of them for an action on several.
-  const viewWith = (touched, name, filter) => ({
-    ...view(name, filter), touched: Array.isArray(touched) ? touched.map(itemOf).filter(Boolean) : itemOf(touched),
+  const viewWith = (touched, name, filter, patches) => ({
+    ...view(name, filter, patches), touched: Array.isArray(touched) ? touched.map(itemOf).filter(Boolean) : itemOf(touched),
   });
 
   // Areas, projects and tags come from the open tasks; one that no task has yet needs create.
@@ -711,6 +731,8 @@ export function createApi({
       updates?.started();
       return view(query?.view, filterOf(query));
     },
+    // The same with a filter in the body, for the page while it holds tasks in their place.
+    'POST /api/view': ({ body }) => view(body?.view, filterOf(body?.filter)),
     'GET /api/inbox': ({ query }) => view('inbox', filterOf(query)),
     'GET /api/facets': () => facets(vault.tasks()),
     // Labels the local model suggests for a task (server/suggest.js); raw guards against a stale line.
@@ -855,7 +877,7 @@ export function createApi({
       if (step) await memory.asked(vault.tasks().find((t) => t.id === ask));
       const { patches: more, ticked } = await stepOf(body.action, touched);
       remember([...patches, ...more], body?.join ? body.items ?? [body] : null);
-      return { ...viewWith(touched, body?.view, filterOf(body?.filter)), left: leftNow(before), ticked, step };
+      return { ...viewWith(touched, body?.view, filterOf(body?.filter), patches), left: leftNow(before), ticked, step };
     },
     // Finishes the active task, for Siri and Shortcuts (mac/intents.swift): its text, or null when there is none.
     'POST /api/done': async () => {
@@ -1004,7 +1026,7 @@ export function createApi({
       // The tasks that left the list to wait and the ones that were deleted, so the page selects them again.
       const was = patches.some((p) => p.undo || p.follow || p.raw) ? patches.flatMap((p) => (p.raw ? [p.raw] : p.before).map((raw) => ({ path: p.path, raw }))) : [];
       const back = was.map((p) => vault.tasks().find((t) => t.path === p.path && t.raw === p.raw)?.id).filter(Boolean);
-      return viewWith([...new Set(back)], body?.view, filterOf(body?.filter));
+      return viewWith([...new Set(back)], body?.view, filterOf(body?.filter), patches);
     },
   };
 

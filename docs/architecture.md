@@ -46,6 +46,7 @@ note), so it is two patches that undo together.
 | Route | Does |
 | --- | --- |
 | `GET /api/view?view=&area=&project=&tag=&q=&group=&done=&period=` | a view (`focus`, `all`, `inbox`, `daily`, `weekly`, `monthly`, `done`): active task, sections (pinned first), counts; narrowed by the filter and the search words `q` if given; `group` (`due`, `area`, `project`, `tag`, `person`) puts its tasks in groups instead of its sections |
+| `POST /api/view` | the same with `{ view, filter }`. The filter there, as in every action, can have `held`: `[{ id, raw }]` of tasks the page keeps in their place; the answer's `held` has `{ was, now }` for each: the id asked for, and the task as it is now, or `null` when it is done or gone |
 | `GET /api/inbox` | the inbox view: unprocessed tasks, one section per file |
 | `GET /api/facets` | the areas, projects and free tags of open tasks, with counts, most used first |
 | `GET /api/suggest?id=&raw=` | labels suggested for a task from similar tasks (or a chat model), keyed `4` to `0`, and where they came from (`neighbours`, `model`, `off`) |
@@ -97,6 +98,10 @@ models stay on the Mac.
 
 `web/links.js` puts the links of a task in the order they are on screen (`links`, `refs` and `web` of a task from the gateway,
 and the mail or Slack icon), for `→` `←` and for the frame `web/app.js` draws. A state icon and the reference behind it are one.
+
+`web/held.js` keeps a changed task in its place until the cursor leaves it. The gateway doesn't know of this: its view has the task where it
+belongs, or not at all, and the page puts the row back below the one that was above it. `load`, `act` and `undo` all go through `show`, so
+a refresh does it again; `syncSelection` lets go as soon as another row is selected. What acts at once is `AT_ONCE` in `web/app.js`.
 
 `web/commands.js` has every command of the full window once: its key, its name, when it makes sense, other words for it
 and what the key list says. The key handler, the hint bar, the key list (`?`) and the command palette (`⌘K`) read it; the last two are one card in the page; `RUN` in `web/app.js` does

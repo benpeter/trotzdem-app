@@ -145,15 +145,25 @@ two days, a hint of it within the week, grey after that.
 
 The counters top right say in red which reviews are due (daily if not done today, weekly after 7
 days, monthly after 30), once there is something to review: a review you never did waits until a task in it is as old as
-that. The hint bar at the bottom has `⏎`, `x` and
-`n` always in the same place, then three keys that fit the selected task (tier and area in the inbox, `d` and `s` on an
-overdue one, `l` on one with a link; `r` while a review is due), and `esc` where there is a way back. The last key is
+that.
+
+The hint bar, under the title line, shows what you mostly do on this screen, the most used key first and as many as fit in one
+line: `1` `2` `3` and `a` in the inbox, `j`, `t`, `s` and `d` in the daily review, `w` on a task that is back, `l` on one with a link. A
+wider window shows more. `esc` stands at the right where there is a way back, and the last key is always
 `⌘K`, the command palette, which finds every command and setting; a click on it works too.
-`?` lists every key (below). After a key that asks for a second one, it shows those in full.
+`?` lists every key (below). After a key that asks for a second one, it shows those; in a narrow window they hang over the list, so nothing below moves. `⌘,` › General › "Bar with the keys" puts it
+at the bottom of the window.
+
+A task you change keeps its place in the list, so you can change it again: snooze it, give it a day, a tier or an area, put it in the
+top 3 or let it wait. Its row shows the new values, and once you go to another row it goes where it belongs now, or out of the
+list. `↓` then goes to the task that was below it, `↑` to the one above. Only `x`, `-`, `⌫`, `⏎` and the order of pins act at
+once. If the note changes meanwhile, the row shows what it says now.
+
+A task of today's top 3 has a small podium in front of its text, in every list, on the card of the active task and in the floater.
 
 | Key | Does |
 | --- | --- |
-| `↑` `↓` or `j` `k` | move |
+| `↑` `↓` or `j` `k` | move; `tab` and `⇧tab` do the same |
 | `→` `←` | the links of the selected task: `→` highlights the first, then the next, `←` goes back, from the first to the task ([below](#links-by-keyboard)) |
 | `⌘←` | back to the row you were on before the cursor jumped (it followed a task, or after a new task, a click, a search, `⌘→`): the place in the list, not the task. Again: the first row |
 | `⌘→` | the last row |
@@ -166,7 +176,7 @@ overdue one, `l` on one with a link; `r` while a review is due), and `esc` where
 | `⌫` | delete: the line goes from the note, with where you stopped. It asks first, and `⌫` again does it; any other key keeps the task. Other lines under it stay, one level up; a repeating task goes without a next one (`⌘Z` brings it all back) |
 | `t` | top 3 on or off |
 | `1` `2` `3` | tier `#now`, `#next`, `#later` |
-| `d` then `t` `1`–`9` `w` `m` `e` `⌫` | due today, in n days (`1` is tomorrow; the hints name the days for `1`–`4`), next Monday, the 1st of next month, type a date, clear |
+| `d` then `t` `1`–`9` `w` `m` `e` `⌫` | due today, in n days (`1` is tomorrow; the hints name the days for `1`–`4`), next Monday, in 4 weeks, type a date, clear |
 | `s` then the same keys | snooze: set or clear the start date (`🛫`); the task stays out of the list until then |
 | `⇧R` then `d` `b` `w` `m` `y` `e` `⌫` | repeat every day, weekday, week, month, year, type a rule (`every 2 weeks`, `every month when done`), none |
 | `!` then `1`–`5`, `0` or `⌫` | priority, highest to lowest, or none |
@@ -300,11 +310,11 @@ it is; only what you add to it is read. The list also comes in the fields of `@`
 ## Waiting for
 
 `w` marks a task as waiting (`#wf`) right away. The hint bar then offers the days known from `d`: `w` `3` waits for three
-days, `w` `m` until the 1st of next month, `w` `e` until a day you type. The task gets that start date (`🛫`) and is gone until
-then. Without a day, just go on: `⏎`, `esc` or any other key, which does what it always does. One `⌘Z` takes back both.
+days, `w` `m` for 4 weeks, `w` `e` until a day you type. The task gets that start date (`🛫`) and is gone until
+then. Without a day, just go on: `↓`, `esc` or any other key, which does what it always does. One `⌘Z` takes back both.
 
 On that day it stands under Today, at the bottom, still waiting, with "ask again" in front of its labels, until you change
-it. `w` sends it on and asks again until when, so `w` `w` `w` goes through several. It takes the old start date off the line.
+it. `w` sends it on and asks again until when, so `w` `↓` `w` `↓` goes through several. It takes the old start date off the line.
 
 Start dates from before you first ran this version don't count, so waiting tasks you snoozed long ago stay where they
 are. A task that repeats by its start date alone doesn't ask either: it needs that date for the next one.
@@ -400,9 +410,9 @@ waiting for and the inbox, with the search field open. A filter (`⌘F`) works h
 `i` (or a click on the counts) lists what is left to process: open tasks without `#now`,
 `#next`, `#later` or `#wf`, wherever they are in the vault. They are grouped by the note they
 come from, notes with the oldest task first. Every key of the list works here, and the hints show
-them all: `1` `2` `3` for a tier, `w` waiting for and `x` done or `-` cancel process a task; it drops
-out of the list and the next one is selected. Priority, due date, snooze, area, pin and text can be
-set first; the task stays until it is processed.
+them all: `1` `2` `3` for a tier, `w` waiting for and `x` done or `-` cancel process a task. After `x` or `-`
+it is gone and the next one is selected; after the others it stays until you go on with `↓`, so an area, a day or a priority can
+come before or after the tier.
 
 A task that gets a tier or `#wf` also gets the area of its folder when it has none
 (`Areas/Home/` gives `#a/home`, and so on). The rows show that area in italics beforehand; "no
@@ -641,7 +651,7 @@ marking it.
 
 - Daily: the `#now` tasks by due date (overdue, today, the next 7 days, later, none) and the ones that
   start later. Opening it does the ceremony's first step: yesterday's top 3 lose `#top3`, and a
-  `#top3` task without a tier gets `#now`. `t` picks today's top 3.
+  `#top3` task without a tier gets `#now`. `t` picks today's top 3, and the title line counts along ("top 3: 2 of 3").
 - Weekly: the `#next` tasks by area, then `#now` tasks older than a week without a due date. It
   notes how many `#next` tasks start later and which areas have no `#now` task.
 - Monthly: every `#later` task by area.

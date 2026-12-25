@@ -207,7 +207,7 @@ test('the hint bar has the keys of each screen in the order they are used, as ma
   assert.deepEqual(first(2, { screen: 'daily', items: [], back: 'home' }), ['⌘⏎ review done', 'n new']);
   // What is under the cursor comes first.
   assert.deepEqual(first(5, { item: { wf: true, news: { at: 'x' } }, link: 'x' }), ['w keep waiting', 'l link', '⏎ work on', 'x done', 'n new']);
-  assert.deepEqual(first(5, { item: { overdue: true } }), ['⏎ work on', 'x done', 'd due', 's snooze', 'n new']);
+  assert.deepEqual(first(5, { item: { overdue: true, tier: 'now' } }), ['⏎ work on', 'x done', 'd due', 's snooze', 'n new']);
   assert.deepEqual(first(4, { link: 'x' }), ['⏎ work on', 'x done', 'l link', 'n new']);
   assert.deepEqual(first(5, { item: { tier: null } }), ['⏎ work on', 'x done', '1 2 3 now, next, later', 'a area', 'n new']);
   assert.deepEqual(first(3, { query: 'bread', back: 'clear search' }), ['⏎ work on', 'x done', '⌘/ all tasks']);
@@ -255,6 +255,8 @@ test('the command palette is the last key wherever the bar has it, and looks lik
   // One line of the same height always: the keys that don't fit wrap out of sight, esc and the palette stand beside them.
   assert.match(css.match(/\.hints \.keys \{([^}]*)\}/)[1], /flex-wrap: wrap;.*overflow: hidden/);
   assert.match(css.match(/\.hints \.ways \{([^}]*)\}/)[1], /flex: none/);
+  // A menu shows all its choices: they hang over the list where one line is too short.
+  assert.match(css, /\.hints\.menu-open \.keys \{ height: auto; \}/);
   // The date menus, the questions and the fields have the same two at the end.
   assert.equal(js.match(/class="menu"/g).length, 1);
 });
@@ -356,7 +358,7 @@ test('⌘⏎ is o, but finishes a review where one is open', () => {
 
 test('a folder without tasks offers the first tasks, and they can go again in one step', () => {
   const offer = { items: [], tour: 'offer' };
-  assert.deepEqual(bar(offer), ['⏎ show me how it works', 'esc start empty', 'n new', MENU]);
+  assert.deepEqual(bar(offer), ['⏎ show me how it works', 'n new', 'esc start empty', MENU]);
   assert.ok(ids(offer).includes('tour') && !ids(offer).includes('tourEnd'));
   assert.ok(!bar({ ...offer, screen: 'inbox' }).includes('esc start empty'));
   const on = { tour: { left: ['due'], lines: 5 } };

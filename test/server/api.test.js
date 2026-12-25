@@ -748,15 +748,15 @@ test('a task on hold comes along with the view after a change, wherever it belon
   const held = [{ id: b.id, raw: b.raw }];
   const r = await act('B', 'start', '2027-01-04', { filter: { held } });
   assert.deepEqual(r.body.sections.flatMap((s) => s.tasks.map((t) => t.text)), ['A', 'C', 'D']);
-  assert.deepEqual(r.body.held.map((t) => [t.text, t.deferred]), [['B', true]]);
-  const [now] = r.body.held;
+  assert.deepEqual(r.body.held.map((h) => [h.was, h.now.text, h.now.deferred]), [['a.md:1', 'B', true]]);
+  const [{ now }] = r.body.held;
   const again = (filter) => call('POST', '/api/view', { view: 'focus', filter });
   const h = [{ id: now.id, raw: now.raw }];
-  assert.equal((await again({ held: h })).body.held[0].raw, now.raw);
+  assert.equal((await again({ held: h })).body.held[0].now.raw, now.raw);
   assert.equal((await again({})).body.held, undefined);
   // Undone, it is the same task still.
   const u = await call('POST', '/api/undo', { filter: { held: h } });
-  assert.equal(u.body.held[0].raw, b.raw);
+  assert.equal(u.body.held[0].now.raw, b.raw);
   assert.match(await file('a.md'), /- \[ \] B #now\n/);
 });
 
@@ -766,7 +766,7 @@ test('a task on hold is followed in its note: lines before it, another date, ano
   const held = [{ id: 'a.md:1', raw: '- [ ] B #now 🛫 2027-01-04' }];
   assert.ok(b);
   const write = async (text) => { await writeFile(join(call.on.root, 'a.md'), text); await call.on.vault.rescan(); };
-  const get = async () => (await call('POST', '/api/view', { filter: { held } })).body.held[0];
+  const get = async () => (await call('POST', '/api/view', { filter: { held } })).body.held[0].now;
   await write('# New\n\n- [ ] A #now\n- [ ] B #now 🛫 2027-01-04');
   assert.equal((await get()).id, 'a.md:3');
   await write('- [ ] A #now\n- [ ] B #now 🛫 2027-02-01');

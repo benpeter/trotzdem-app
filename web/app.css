@@ -235,6 +235,9 @@ html[data-mode="full"] #floater, html[data-mode="floater"] #full { display: none
 }
 
 .row.done .text { color: var(--faded); }
+/* A task of the top 3, in front of its text; the priority has its own place left of it. */
+.podium { display: inline-block; margin-right: 0.4em; color: var(--accent); }
+.podium svg { display: block; width: 0.95em; height: 0.82em; fill: currentColor; }
 .row .step { display: block; overflow: hidden; color: var(--muted); font-size: 12px; text-overflow: ellipsis; }
 .row.sel .text { overflow: visible; white-space: normal; overflow-wrap: anywhere; }
 
@@ -291,16 +294,26 @@ html[data-mode="full"] #floater, html[data-mode="floater"] #full { display: none
 .hints {
   flex: none;
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 3px 13px;
-  padding: 8px 16px 10px;
-  border-top: 1px solid var(--faint);
+  gap: 13px;
+  height: 16px;
+  padding: 6px 18px 8px;
+  border-bottom: 1px solid var(--faint);
   color: var(--muted);
   font-size: 11.5px;
+  line-height: 16px;
 }
-
-.hints .h { white-space: nowrap; }
+.hints[data-at="bottom"] { padding: 8px 16px 10px; border-top: 1px solid var(--faint); border-bottom: 0; }
+/* The keys that don't fit wrap into lines out of sight, so none is cut in half and the height stays. */
+.hints .keys { flex: 1; display: flex; flex-wrap: wrap; gap: 8px 13px; min-width: 0; height: 16px; overflow: hidden; }
+.hints.menu-open { position: relative; z-index: 3; align-items: flex-start; }
+.hints.menu-open[data-at="bottom"] { align-items: flex-end; }
+.hints.menu-open .keys { height: auto; }
+.hints.over .keys { display: block; margin: -6px -10px; padding: 6px 10px; border-radius: 8px; background: var(--surface); box-shadow: 0 0 0 1px var(--faint), 0 6px 18px rgba(0, 0, 0, 0.16); }
+.hints.over .ways { float: right; margin-left: 13px; }
+.hints.over .keys > .h { display: inline-block; margin: 0 13px 4px 0; vertical-align: top; }
+.hints .ways { flex: none; display: flex; gap: 13px; }
+.hints .h { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The command palette (⌘K): a key like the others, and a click opens it too. */
 .hints .menu { padding: 0; border: 0; background: none; color: inherit; font: inherit; white-space: nowrap; cursor: pointer; }
 .hints .more { opacity: 0.75; }
