@@ -160,6 +160,7 @@ list. `↓` then goes to the task that was below it, `↑` to the one above. Onl
 once. If the note changes meanwhile, the row shows what it says now.
 
 A task of today's top 3 has a small podium in front of its text, in every list, on the card of the active task and in the floater.
+It keeps it once it's done.
 
 | Key | Does |
 | --- | --- |
@@ -263,6 +264,9 @@ time; emptied, the step is done. `⌘,` › Tasks turns the question off.
 In your note it is a bullet under the task, `- 👣 find the key`, in the same place as where you stopped. Waiting tasks aren't
 asked about, and neither are several snoozed at once. Pressing the same day again doesn't count as another snooze. How often a task was snoozed is kept on this Mac, not in your notes; with the second snooze a task
 gets a block id (`^tro-…`), so the count stays with it when you edit or move it.
+
+In a narrow window or with large text, the labels at the right of a task give way, so its title keeps a readable part: area and project go
+first, then other tags, people and links; the due date and why a task is back stay longest. The selected task shows all its labels, below its title.
 
 ### Subtasks
 
@@ -559,7 +563,7 @@ If several hold, the task shows the first in this order, also across all its lin
 with failed checks says ready to merge. A draft has no label, nor has one where something isn't known: while checks run, while GitHub is still working it out,
 when it is behind a branch that wants it up to date, or when your key can't see how many approvals are needed.
 
-You can filter (`⌘F` `#`), search and group by these labels like tags. Searching (`/`) for `#git/` finds all that have one. "PRs ready to merge" in the command palette (`⌘K`) shows
+You can filter (`⌘F` `#`), search and group by these labels like tags. A task that is back for the same reason says it once, as the reason, and is still found by the label. Searching (`/`) for `#git/` finds all that have one. "PRs ready to merge" in the command palette (`⌘K`) shows
 those among all your tasks. They are never written into your notes, and aren't offered when you give a task a tag.
 If you write such a tag into a note yourself, it is a tag like any other.
 

@@ -52,7 +52,7 @@ html, body {
   font: 14px/1.38 var(--font);
   color: var(--fg);
   -webkit-font-smoothing: antialiased;
-  user-select: none;
+  -webkit-user-select: none; user-select: none;
   cursor: default;
 }
 
@@ -260,6 +260,16 @@ html[data-mode="full"] #floater, html[data-mode="floater"] #full { display: none
 .meta .late { color: var(--late); }
 .row.wf .text { color: var(--faded); }
 
+/* In a narrow row labels give way to the title (web/fit.js); the selected one has them all, below it. */
+.row:not(.sel) .meta .away { display: none; }
+.row.tight .meta { flex: 0 1 auto; min-width: 0; }
+.row.tight .back { overflow: hidden; text-overflow: ellipsis; }
+.row.tight:not(.sel) .text { flex: 1 0 var(--title); }
+.row.tight.sel { flex-wrap: wrap; row-gap: 2px; }
+.row.tight.sel .text { flex-basis: calc(100% - 20px); }
+.row.tight.sel .meta { flex: 1 0 100%; flex-wrap: wrap; box-sizing: border-box; padding-left: 20px; row-gap: 2px; }
+.list.measuring .row .text { overflow: hidden; white-space: nowrap; }
+
 /* Due dates: a calendar mark, coloured by how close the date is. */
 .meta .when { display: inline-flex; align-items: center; gap: 3px; font-variant-numeric: tabular-nums; }
 .when .cal { width: 9px; height: 9px; fill: none; stroke: currentColor; stroke-width: 1.1; }
@@ -373,7 +383,7 @@ html[data-mode="full"] #floater, html[data-mode="floater"] #full { display: none
 .commands[hidden] { display: none; }
 .commands-card { display: flex; flex-direction: column; box-sizing: border-box; width: min(520px, 100%); max-height: 100%; padding: 10px 8px 8px; border-radius: 12px; background: var(--surface); box-shadow: 0 10px 40px rgba(0, 0, 0, 0.25); }
 .commands .task { flex: none; padding: 0 8px 6px; overflow: hidden; color: var(--accent); font-size: 12px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
-.commands input { flex: none; box-sizing: border-box; width: 100%; padding: 7px 8px; border: 0; border-radius: 8px; outline: 0; background: var(--sel); color: var(--fg); font: inherit; user-select: text; }
+.commands input { flex: none; box-sizing: border-box; width: 100%; padding: 7px 8px; border: 0; border-radius: 8px; outline: 0; background: var(--sel); color: var(--fg); font: inherit; -webkit-user-select: text; user-select: text; }
 .commands input::placeholder { color: var(--muted); }
 .commands-list { flex: 1; min-height: 0; margin-top: 6px; overflow: auto; }
 .commands .label { padding: 8px 8px 3px; }
@@ -390,7 +400,7 @@ html[data-mode="full"] #floater, html[data-mode="floater"] #full { display: none
 .commands .none { padding: 10px 8px; color: var(--muted); }
 
 .settings .help-card { display: flex; flex-direction: column; box-sizing: border-box; width: min(700px, calc(100% - 24px)); height: min(560px, 92%); max-height: none; padding: 14px; overflow: hidden; }
-.settings input { flex: none; box-sizing: border-box; width: 100%; padding: 8px 10px; border: 0; border-radius: 8px; outline: 0; background: var(--sel); color: var(--fg); font: inherit; user-select: text; }
+.settings input { flex: none; box-sizing: border-box; width: 100%; padding: 8px 10px; border: 0; border-radius: 8px; outline: 0; background: var(--sel); color: var(--fg); font: inherit; -webkit-user-select: text; user-select: text; }
 .settings input::placeholder { color: var(--muted); }
 .settings .pages { flex: 1; display: flex; gap: 14px; min-height: 0; margin-top: 10px; }
 .settings nav { flex: none; display: flex; flex-direction: column; gap: 1px; width: 158px; overflow: auto; font-size: 13px; }

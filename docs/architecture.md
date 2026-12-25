@@ -104,6 +104,13 @@ and the mail or Slack icon), for `→` `←` and for the frame `web/app.js` draw
 belongs, or not at all, and the page puts the row back below the one that was above it. `load`, `act` and `undo` all go through `show`, so
 a refresh does it again; `syncSelection` lets go as soon as another row is selected. What acts at once is `AT_ONCE` in `web/app.js`.
 
+`web/fit.js` says which labels of a row give way when the title has too little room; `fitRows` in `web/app.js` measures the rows after each
+drawing and when the window's size changes.
+
+The page can't be selected outside its fields. WebKit knows `user-select` only as `-webkit-user-select`, so both are needed. When text in a web view
+is selected, macOS puts its Writing Tools button beside it, half outside the window where the selection starts at the edge.
+`writingToolsBehavior = .none` doesn't take that button away.
+
 A subtask is a task line nested under another one. `parseFile` gives each task `parents` (ids, nearest first), `inherited` (the tier, area and
 project it takes from them) and `subs` (how many are done and open). `nest` in `core/views.js` puts subtasks below their parents in each section, as items with a `depth`, and
 decides where one has a place of its own, there with `of`, the parent's name. A move into another note writes there first and takes the lines out after;

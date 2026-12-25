@@ -5,6 +5,7 @@ import { BY_KEY, GROUPS, GROUP_KEYS, GROUP_LABELS, REPEAT_KEYS, REVIEW_KEYS, com
 import { createCursor } from '/cursor.js';
 import { createDelete } from '/delete.js';
 import { ON_DONE, PERIOD_KEYS, PERIOD_LABELS, doneText, nothingIn } from '/done.js';
+import { away, gitLabel, keeps, readable } from '/fit.js';
 import { focusLabel } from '/focus.js';
 import { createHeld, withSubtasks } from '/held.js';
 import { createIdle } from '/idle.js';
@@ -359,7 +360,7 @@ function meta(t, at, { tier = false, pin = true, wf = true } = {}) {
   if (wf && t.wf) out.push('<span class="tag waiting">waiting</span>');
   for (const a of t.agenda) out.push(`<span class="tag">@${esc(a)}</span>`);
   for (const x of t.labels.filter((l) => !l.startsWith('#agenda/'))) out.push(`<span class="tag">${esc(x)}</span>`);
-  if (t.git) out.push(`<span class="tag git" title="From GitHub, not in your note">${esc(t.git)}</span>`);
+  if (gitLabel(t)) out.push(`<span class="tag git" title="From GitHub, not in your note">${esc(t.git)}</span>`);
   if (t.subs?.all) out.push(`<span class="tag subs" title="${t.subs.done} of ${t.subs.all} subtasks done">${t.subs.done}/${t.subs.all}</span>`);
   // Under its parent it says only what is its own.
   const own = (key) => t[key] && !(t.depth && t.inherited?.[key] === t[key]);
@@ -452,9 +453,9 @@ const ENVELOPE = '<svg viewBox="0 0 12 9" aria-hidden="true"><rect x="0.6" y="0.
 const BUBBLE = '<svg viewBox="0 0 12 10" aria-hidden="true"><path d="M2 0.6h8a1.4 1.4 0 0 1 1.4 1.4v4.2a1.4 1.4 0 0 1-1.4 1.4H5.4L2.8 9.4V7.6H2'
   + 'A1.4 1.4 0 0 1 0.6 6.2V2A1.4 1.4 0 0 1 2 0.6z"/></svg>';
 
-// A task of today's top 3 wears a podium, in front of its text.
+// A task of today's top 3 wears a podium, in front of its text, and keeps it once finished.
 const PODIUM = '<span class="podium" role="img" aria-label="Top 3" title="Top 3"><svg viewBox="0 0 14 12" aria-hidden="true"><path d="M5 1h4v11H5zM.5 5h4v7h-4zM9.5 7h4v5h-4z"/></svg></span>';
-const podium = (t) => (t.top3 && !t.done ? PODIUM : '');
+const podium = (t) => (t.top3 ? PODIUM : '');
 
 // What l opens: the task's mail, Slack or web link, else its first GitHub reference when those are links.
 // A task that is back opens where its news is.
@@ -746,6 +747,7 @@ function renderList() {
   else if (list.length === (v.active ? 1 : 0)) html += offered() ? '' : `<div class="empty-list">${emptyHome(v.counts)}</div>`;
   if (!onScreen() && v.tour?.left?.length) html += '<div class="empty-list">These first tasks show the keys. <button data-tour="end">Remove them all</button></div>';
   el.list.innerHTML = html;
+  fitRows();
   if (onUpdate()) {
     const says = el.list.querySelector('.update').textContent.replace(/\s+/g, ' ').trim();
     if (el.said.textContent !== says) el.said.textContent = says;
@@ -753,6 +755,29 @@ function renderList() {
   if (onQuestion()) {
     const says = `${el.list.querySelector('.met.on .meet').textContent}. ${el.list.querySelector('.met.on .who').firstChild.textContent}${asked().tag}? y yes, Shift Y another tag, Shift N ${asked().meeting ? 'no' : 'nobody'}.`;
     if (el.said.textContent !== says) el.said.textContent = says;
+  }
+}
+
+// Read all widths first and change the rows then, so the page is laid out once.
+function fitRows() {
+  const rowsHere = [...el.list.querySelectorAll('.row')];
+  for (const x of el.list.querySelectorAll('.tight, .away')) x.classList.remove('tight', 'away');
+  el.list.classList.add('measuring');
+  const found = rowsHere.map((r) => {
+    const [text, meta] = [r.querySelector('.text'), r.querySelector('.meta')];
+    const room = r.clientWidth - text.offsetLeft - 10;
+    const title = text.scrollWidth;
+    // Of the few that don't fit only.
+    if (!meta.children.length || text.clientWidth >= readable(title, room)) return null;
+    const shown = [...meta.children].filter((x) => x.offsetWidth || x.getClientRects().length);
+    const labels = shown.map((x) => ({ width: x.getBoundingClientRect().width, keep: keeps(x.className, x.textContent) }));
+    return { r, least: readable(title, room), gone: away({ room, title, labels }).map((i) => shown[i]) };
+  });
+  el.list.classList.remove('measuring');
+  for (const { r, least, gone } of found.filter(Boolean)) {
+    r.classList.add('tight');
+    r.style.setProperty('--title', `${least}px`);
+    for (const x of gone) x.classList.add('away');
   }
 }
 
@@ -903,6 +928,7 @@ function measure() {
   for (const [name, px] of [['--w', window.innerWidth], ['--h', window.innerHeight]]) document.documentElement.style.setProperty(name, `${px}px`);
 }
 window.addEventListener('resize', measure);
+window.addEventListener('resize', () => state.mode === 'full' && fitRows());
 measure();
 
 const filterLabel = (f) => (f.area ? `area ${f.area}` : f.project ? `+${f.project}` : f.tag.replace(/^#agenda\//, '@'));
