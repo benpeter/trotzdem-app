@@ -301,9 +301,8 @@ html[data-mode="full"] #floater, html[data-mode="floater"] #full { display: none
 }
 
 .hints .h { white-space: nowrap; }
-/* ⌘K finds everything, so it comes before the keys and looks like something to press. */
-.hints .menu { padding: 2px 9px; border: 1px solid var(--accent); border-radius: 99px; background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--fg); font: inherit; font-weight: 600; white-space: nowrap; cursor: pointer; }
-.hints .menu b { margin-right: 2px; font-weight: 700; }
+/* The command palette (⌘K): a key like the others, and a click opens it too. */
+.hints .menu { padding: 0; border: 0; background: none; color: inherit; font: inherit; white-space: nowrap; cursor: pointer; }
 .hints .more { opacity: 0.75; }
 .due { color: var(--late); }
 .bar .filter { margin-left: 8px; color: var(--accent); font-weight: 500; }
@@ -352,7 +351,7 @@ html[data-mode="full"] #floater, html[data-mode="floater"] #full { display: none
 
 .help h2 { margin: 0 0 8px; font-size: 13px; }
 
-/* The menu of commands (⌘K), and the list of keys (?) in the same card. */
+/* The command palette (⌘K), and the list of keys (?) in the same card. */
 .commands { position: fixed; z-index: 5; inset: 0; display: flex; justify-content: center; align-items: flex-start; padding: 32px 12px 12px; box-sizing: border-box; background: rgba(20, 18, 14, 0.2); border-radius: var(--radius); }
 .commands[hidden] { display: none; }
 .commands-card { display: flex; flex-direction: column; box-sizing: border-box; width: min(520px, 100%); max-height: 100%; padding: 10px 8px 8px; border-radius: 12px; background: var(--surface); box-shadow: 0 10px 40px rgba(0, 0, 0, 0.25); }

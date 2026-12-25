@@ -566,7 +566,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScr
         main.addItem(editItem)
         let viewItem = NSMenuItem()
         let view = NSMenu(title: "View")
-        view.addItem(withTitle: "Commands…", action: #selector(openCommands), keyEquivalent: "k")
+        view.addItem(withTitle: "Command Palette…", action: #selector(openCommands), keyEquivalent: "k")
         view.addItem(.separator())
         for (title, change, key) in [("Larger Text", TextSize.Change.larger, "+"), ("Smaller Text", .smaller, "-"), ("Normal Text Size", .normal, "0")] {
             view.addItem(withTitle: title, action: #selector(textSizeCommand(_:)), keyEquivalent: key).representedObject = change.rawValue
@@ -744,13 +744,13 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScr
         js("tro.settings()")
     }
 
-    // ⌘K: opens the page's menu of commands, or closes it.
+    // ⌘K: opens the page's command palette, or closes it.
     @objc func openCommands() {
         expand()
         js("tro.commands()")
     }
 
-    // What the page's menu of commands leaves to the app (web/commands.js, native).
+    // What the page's command palette leaves to the app (web/commands.js, native).
     func command(_ name: String) {
         switch name {
         case "commands": openCommands()

@@ -3,7 +3,7 @@ Trotzdem shows the task you're working on in a small window that floats above ev
 Your tasks are lines in a folder of Markdown notes, on your Mac. Trotzdem reads and changes those lines, and they stay in your files. An empty folder is enough to start, and five small tasks show you the first keys.
 
 BY KEYBOARD
-• Done, tier, due date, snooze, repeat, priority, area, project, tags, search, undo: each has a key. ⌘K finds every command as you type.
+• Done, tier, due date, snooze, repeat, priority, area, project, tags, search, undo: each has a key. ⌘K opens the command palette, which finds them all as you type.
 • Type a task in one go: "Buy bread fri @mira +kitchen" has its day, person and project.
 • → and ← go through the links in a task, o opens one.
 • ⌥⌘[ adds a task from any app, filled with the text on the clipboard. ⌥⌘] makes one from the mail selected in Mail or the page open in Safari or Chrome, with a link back to it.
