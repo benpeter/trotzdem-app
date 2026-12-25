@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { createHeld, keepPlace } from '../../web/held.js';
+import { createHeld, keepPlace, withSubtasks } from '../../web/held.js';
 import { BY_KEY } from '../../web/commands.js';
 
 const js = readFileSync(new URL('../../web/app.js', import.meta.url), 'utf8');
@@ -105,4 +105,21 @@ test('done, cancel, delete, work on and the order of pins act at once; tab is �
   assert.match(js, /const AT_ONCE = \['done', 'cancel', 'delete', 'activate', 'pause', 'reopen', 'stay', 'pinUp', 'pinDown'\]/);
   assert.deepEqual([BY_KEY.get('Tab'), BY_KEY.get('⇧Tab')], ['down', 'up']);
   assert.equal(BY_KEY.get('⌘ArrowLeft'), 'before');
+});
+
+test('a subtask stays indented where it is, also when it gets a place of its own meanwhile', () => {
+  const was = [s('now', t(1), t(2, { depth: 1, of: null }), t(3))];
+  const due = t(2, { raw: 'new', depth: 0, of: null });
+  const next = [s('today', { ...due, of: 'Task 1' }), s('now', t(1), { ...due, depth: 1 }, t(3))];
+  const out = keepPlace(was, next, held([2, due]));
+  assert.deepEqual(list(out), ['now: 1 2 3']);
+  assert.equal(out[0].tasks[1].depth, 1);
+  // Where it stood by itself it still names its parent.
+  assert.equal(keepPlace([s('today', { ...t(2), depth: 0, of: 'Task 1' })], next, held([2, due]))[0].tasks[0].of, 'Task 1');
+});
+
+test('a parent that is held keeps the subtasks shown under it', () => {
+  const rows = [t(1), t(2, { depth: 1 }), t(3, { depth: 2 }), t(4), t(5, { depth: 1 })];
+  assert.deepEqual(withSubtasks([rows[0]], [s('now', ...rows)]).map((x) => x.id), ['a.md:1', 'a.md:2', 'a.md:3']);
+  assert.deepEqual(withSubtasks([rows[1], rows[2]], [s('now', ...rows)]).map((x) => x.id), ['a.md:2', 'a.md:3']);
 });
