@@ -160,6 +160,7 @@ list. `↓` then goes to the task that was below it, `↑` to the one above. Onl
 once. If the note changes meanwhile, the row shows what it says now.
 
 A task of today's top 3 has a small podium in front of its text, in every list, on the card of the active task and in the floater.
+It keeps it once it's done.
 
 | Key | Does |
 | --- | --- |

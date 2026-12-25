@@ -274,6 +274,7 @@ test('the top 3 has a podium at the left of the task in every list, not a word a
   const js = read('web/app.js');
   assert.match(js, /const PODIUM = '<span class="podium" role="img" aria-label="Top 3" title="Top 3">/);
   assert.equal(js.match(/podium\(t\)/g).length, 3, 'row, card and floater');
+  assert.match(js, /const podium = \(t\) => \(t\.top3 \? PODIUM : ''\);/, 'a finished one too, in "What did I get done?"');
   assert.doesNotMatch(js, />top 3<\/span>/);
   assert.match(read('web/app.css'), /\.podium \{[^}]*color: var\(--accent\)/);
 });

@@ -453,9 +453,9 @@ const ENVELOPE = '<svg viewBox="0 0 12 9" aria-hidden="true"><rect x="0.6" y="0.
 const BUBBLE = '<svg viewBox="0 0 12 10" aria-hidden="true"><path d="M2 0.6h8a1.4 1.4 0 0 1 1.4 1.4v4.2a1.4 1.4 0 0 1-1.4 1.4H5.4L2.8 9.4V7.6H2'
   + 'A1.4 1.4 0 0 1 0.6 6.2V2A1.4 1.4 0 0 1 2 0.6z"/></svg>';
 
-// A task of today's top 3 wears a podium, in front of its text.
+// A task of today's top 3 wears a podium, in front of its text, and keeps it once finished.
 const PODIUM = '<span class="podium" role="img" aria-label="Top 3" title="Top 3"><svg viewBox="0 0 14 12" aria-hidden="true"><path d="M5 1h4v11H5zM.5 5h4v7h-4zM9.5 7h4v5h-4z"/></svg></span>';
-const podium = (t) => (t.top3 && !t.done ? PODIUM : '');
+const podium = (t) => (t.top3 ? PODIUM : '');
 
 // What l opens: the task's mail, Slack or web link, else its first GitHub reference when those are links.
 // A task that is back opens where its news is.
