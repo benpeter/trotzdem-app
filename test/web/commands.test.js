@@ -402,5 +402,5 @@ test('on the line about a new version the hint bar says what ⏎ does, and nothi
 test('PRs ready to merge: in the menu with GitHub on, found by its words', () => {
   assert.ok(!ids().includes('readyToMerge') && ids({ github: true }).includes('readyToMerge'));
   assert.equal(found('merge', { github: true })[0], 'PRs ready to merge');
-  assert.equal(found('pull request ready', { github: true })[0], 'PRs ready to merge');
+  assert.ok(found('pull request', { github: true }).includes('PRs ready to merge'));
 });

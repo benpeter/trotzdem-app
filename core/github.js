@@ -55,8 +55,33 @@ export function statusOf(node) {
     ...reviewOf(node),
     // GitHub works this out when asked; until then it is not known.
     conflicts: node.mergeable === 'UNKNOWN' ? null : node.mergeable === 'CONFLICTING',
+    // Whether GitHub would merge it now, by all rules of the branch; not known until it worked that out.
+    merge: node.mergeStateStatus?.toLowerCase() ?? null,
     closedAt: null,
   };
+}
+
+// The labels a task gets from its pull requests, never written into a note. Ready to merge first: that is done with one
+// click. A review comes last: others owe it.
+const READY = '#git/ready-to-merge';
+const TAGS = [READY, '#git/changes-requested', '#git/checks-failed', '#git/has-conflicts', '#git/waiting-for-review'];
+
+// The one of a pull request, or null: for a draft, a finished one, and while something is not known.
+export function gitTagOf(s) {
+  if (s?.type !== 'pr' || s.state !== 'open') return null;
+  if (s.review === 'changes') return '#git/changes-requested';
+  if (s.checks === 'failed') return '#git/checks-failed';
+  if (s.conflicts) return '#git/has-conflicts';
+  if (s.review === 'required') return '#git/waiting-for-review';
+  // GitHub also says clean to someone who may merge without the approvals, so those have to be known.
+  const approved = s.review === 'approved' || s.approvals?.required === 0;
+  return approved && s.conflicts === false && s.checks !== 'running' && ['clean', 'has_hooks'].includes(s.merge) ? READY : null;
+}
+export const isReady = (s) => gitTagOf(s) === READY;
+// The one of a task, from the states of all it links to.
+export function gitTag(statuses) {
+  const have = statuses.map(gitTagOf);
+  return TAGS.find((x) => have.includes(x)) ?? null;
 }
 
 const STATE_WORDS = {

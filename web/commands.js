@@ -74,6 +74,7 @@ export const COMMANDS = [
   { id: 'new', group: 'find', keys: ['n'], key: 'n', name: 'New task…', hint: 'new', words: 'add create capture', when: () => true },
   { id: 'find', group: 'find', keys: ['/'], key: '/', name: 'Search…', hint: 'search', words: 'find', when: () => true },
   { id: 'filter', group: 'find', keys: ['⌘f'], key: '⌘F', name: 'Filter…', hint: 'filter', words: 'show only narrow', when: () => true },
+  { id: 'readyToMerge', group: 'find', name: 'PRs ready to merge', words: 'pull request github git filter merge', when: (c) => c.github },
   { id: 'group', group: 'find', keys: ['g'], key: 'g', name: 'Group by…', hint: 'group', words: 'sort', when: () => true },
 
   { id: 'tour', group: 'views', name: 'Show me how it works', words: 'tutorial welcome help start', when: (c) => c.tour === 'offer' },

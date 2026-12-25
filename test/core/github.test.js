@@ -118,7 +118,7 @@ const tag = (...x) => gitTag([statusOf(pr({ headRefOid: 'c1', mergeStateStatus: 
 
 test('the label of a pull request: ready to merge only when GitHub says so and the approvals are there', () => {
   assert.equal(tag(), '#git/ready-to-merge');
-  assert.equal(tag({ statusCheckRollup: { state: 'SUCCESS' }, reviewDecision: 'APPROVED' }), '#git/ready-to-merge');
+  assert.equal(tag({ statusCheckRollup: { state: 'SUCCESS' }, reviewDecision: 'APPROVED' }, reviews('APPROVED')), '#git/ready-to-merge');
   assert.equal(tag({ mergeStateStatus: 'HAS_HOOKS' }), '#git/ready-to-merge');
   // Not known, or something is missing that GitHub names no better.
   for (const mergeStateStatus of ['UNKNOWN', 'BLOCKED', 'BEHIND', 'UNSTABLE', 'DRAFT', undefined]) assert.equal(tag({ mergeStateStatus }), null, mergeStateStatus);

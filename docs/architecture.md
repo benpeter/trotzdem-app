@@ -48,7 +48,7 @@ note), so it is two patches that undo together.
 | `GET /api/view?view=&area=&project=&tag=&q=&group=&done=&period=` | a view (`focus`, `all`, `inbox`, `daily`, `weekly`, `monthly`, `done`): active task, sections (pinned first), counts; narrowed by the filter and the search words `q` if given; `group` (`due`, `area`, `project`, `tag`, `person`) puts its tasks in groups instead of its sections |
 | `POST /api/view` | the same with `{ view, filter }`. The filter there, as in every action, can have `held`: `[{ id, raw }]` of tasks the page keeps in their place; the answer's `held` has `{ was, now }` for each: the id asked for, and the task as it is now, or `null` when it is done or gone |
 | `GET /api/inbox` | the inbox view: unprocessed tasks, one section per file |
-| `GET /api/facets` | the areas, projects and free tags of open tasks, with counts, most used first |
+| `GET /api/facets` | the areas, projects and free tags of open tasks, with counts, most used first; `git`: the labels their pull requests give them, to filter by and not to give |
 | `GET /api/suggest?id=&raw=` | labels suggested for a task from similar tasks (or a chat model), keyed `4` to `0`, and where they came from (`neighbours`, `model`, `off`) |
 | `GET /api/settings` | this Mac's settings (the suggestion model, the bar per kind of label, the Reminders harvest), the models on offer, and Reminders: whether the helper is there, its lists once the harvest is on, or why not, and `top3`: the title of the top 3's list, whether it is in iCloud, or what is in the way |
 | `POST /api/settings` | `{ suggest: { model, bars: { area, project, tag, wf } }, reminders: { enabled, after, top3: { enabled } } }`, any part of it; loads a new model in the background, and puts the top 3 in Reminders or takes them out |
@@ -129,7 +129,8 @@ what the user saw. `asleep` in that file says since when a waiting task has a st
 happened later, by GitHub's times, brings it back. Conflicts have no time there; those found at the first look are old.
 Without an account GitHub CLI is asked for the names of its accounts, to offer them, never for a token. Whether a pull request is approved is worked out in `core/github.js`
 from GitHub's decision, the number of approvals the branch asks for (its protection and rulesets) and the current
-reviews of people who can write; never from what the user may do. An error keeps the last state and makes only that account
+reviews of people who can write; never from what the user may do. The label a task gets from its pull requests (`#git/…`, `gitTag` there) needs GitHub's `mergeStateStatus`
+for ready to merge, and those approvals too, as GitHub calls a pull request clean for someone who may merge without them. It is computed for each view and filter, and is in no note. An error keeps the last state and makes only that account
 wait. Finished pull requests are asked for once an hour. The rounds go by the clock, so sleep adds none.
 
 `server/sources.js` makes tasks of what a source says is new. A source answers two questions: what is new for me (`items`, each with
@@ -137,7 +138,7 @@ an id, the key of what it is about and a title), and which of those are over (`g
 it out where an open task has the key already, and takes an untouched line out again when its request is over, with undo.
 Which ids were offered and which lines were made is in `sources.json` next to the settings file, so a deleted task doesn't return.
 GitHub is the first source (`server/github-requests.js`): one search per kind that is on and account, with the requests' own times,
-of which only those after the switch was turned on count. A request that a search no longer finds isn't over for that; it is looked up, and only its state ends it.
+of which only those after the switch was turned on count. Failed checks and ready to merge have no time: what was so at an account's first look was before. A request that a search no longer finds isn't over for that; it is looked up, and only its state ends it.
 
 `server/plugins/`, in the download only, lets repositories on GitHub be sources ([plugins.md](plugins.md)). `manifest.js` checks what a plugin says of itself and puts its rights into words, `run.js` runs one call
 in a sandboxed process (`host.mjs` is what runs in there), `broker.js` makes its requests, `signin.js` does OAuth and tokens, and `index.js` installs, updates and removes, and hands what a plugin says is new to `server/sources.js`.

@@ -36,12 +36,13 @@ const BACK = [
   ['done', 'Waiting task comes back when all linked items are merged or closed'], ['approved', 'Waiting task comes back when a pull request is approved'],
   ['changes', 'Waiting task comes back when changes are requested'], ['comments', 'Waiting task comes back when someone comments'],
   ['commits', 'Waiting task comes back when someone pushes commits'], ['checks', 'Waiting task comes back when checks finish'],
-  ['conflicts', 'Waiting task comes back when there are conflicts'],
+  ['conflicts', 'Waiting task comes back when there are conflicts'], ['ready', 'Waiting task comes back when a pull request is ready to merge'],
 ];
 // What someone on GitHub wants from you, as a task (server/github-requests.js).
 const MAKE = [
   ['review', 'New task when someone asks you for a review'], ['changes', 'New task when changes are requested on your pull request'], ['assigned', 'New task when an issue is assigned to you'],
   ['mention', 'New task when someone mentions you'], ['team', 'New task when your team is asked for a review'], ['checks', 'New task when checks fail on your pull request'],
+  ['ready', 'New task when your pull request is ready to merge'],
 ];
 const EVERYTHING = 'Create one key for everything';
 // So many owners that need a token get a row; the page of each lets one choose another.

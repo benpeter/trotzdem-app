@@ -92,7 +92,7 @@ const state = {
   hotkeys: null,
   vaultName: 'vault',
   floaterTop3: localStorage.getItem('tro.floaterTop3') !== '0',
-  facets: { areas: [], projects: [], tags: [] },
+  facets: { areas: [], projects: [], tags: [], git: [] },
   filter: null,
   // Grouping of the full view: due, area, project, tag or person (core GROUPS).
   group: null,
@@ -358,6 +358,7 @@ function meta(t, at, { tier = false, pin = true, wf = true } = {}) {
   if (wf && t.wf) out.push('<span class="tag waiting">waiting</span>');
   for (const a of t.agenda) out.push(`<span class="tag">@${esc(a)}</span>`);
   for (const x of t.labels.filter((l) => !l.startsWith('#agenda/'))) out.push(`<span class="tag">${esc(x)}</span>`);
+  if (t.git) out.push(`<span class="tag git" title="From GitHub, not in your note">${esc(t.git)}</span>`);
   if (t.project) out.push(`<span class="tag">+${esc(t.project)}</span>`);
   if (t.recurrence) out.push(`<span title="${esc(t.recurrence)}">↻</span>`);
   if (t.age) out.push(`<span>${t.age} days old</span>`);
@@ -1234,6 +1235,8 @@ async function loadFacets() {
 
 const areaKeys = () => letterKeys(state.facets.areas.map(([a]) => a));
 const names = (list) => list.map(([x]) => x);
+// The tags to filter by: also the ones GitHub's states give, which no task can be given.
+const filterTags = () => [...new Set([...names(state.facets.tags), ...names(state.facets.git ?? [])])];
 const projectOf = (v) => v.trim().replace(/^#?(p\/)?/, '').replace(/\s+/g, '-');
 const tagOf = (v) => v.trim().replace(/^#?/, '#');
 const personOf = (v) => v.trim().replace(/^@|^#?agenda\//, '');
@@ -1258,7 +1261,7 @@ function offers(p) {
   const some = () => {
     if (p.kind === 'repeat') return whole([...Object.values(REPEAT_KEYS), 'every 2 weeks', 'every week when done', 'every month on the 1st'], value.trim().toLowerCase());
     if (p.kind === 'project' || p.kind === 'filterProject') return whole(names(projects), projectOf(value));
-    if (p.kind === 'filterTag') return whole(names(tags), tagOf(value));
+    if (p.kind === 'filterTag') return whole(filterTags(), tagOf(value));
     if (p.kind === 'filterPerson' || p.kind === 'whoIs') return whole(people(), personOf(value));
     if (p.kind === 'tags') {
       const words = value.split(/\s+/);
@@ -1460,7 +1463,7 @@ async function submitPrompt(p, value, withMeta, withNew = false) {
   if (p.kind === 'filterProject' || p.kind === 'filterTag') {
     const project = p.kind === 'filterProject';
     const typed = project ? projectOf(value) : tagOf(value);
-    const name = pickOne(names(project ? state.facets.projects : state.facets.tags), typed);
+    const name = pickOne(project ? names(state.facets.projects) : filterTags(), typed);
     if (!name) {
       toast(`No open task has ${project ? '+' : ''}${typed}`);
       return;
@@ -2662,6 +2665,12 @@ const RUN = {
   stay: keepOld,
   firstStep: () => selected() && askStep(selected(), { asked: false }),
   showDone: toggleDone,
+  // All tasks, as one for later or in the inbox can be ready too.
+  readyToMerge: async () => {
+    state.filter = { tag: '#git/ready-to-merge' };
+    await setScreen('all');
+    toast('PRs ready to merge · ⌘F esc clears');
+  },
   gotDone: () => openDone(),
   suggestion: (e) => takeSuggestion(e.key),
   due: () => chord('due'),

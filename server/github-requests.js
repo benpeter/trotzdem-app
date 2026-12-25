@@ -1,16 +1,25 @@
 // What someone on GitHub wants from the person: the searches for it, what counts in their answers, and whether a request
 // is over. server/github.js asks and hands the result to server/sources.js.
-import { finished, statusOf } from '../core/github.js';
+import { finished, isReady, statusOf } from '../core/github.js';
 
 // The switches (settings.github.make) and what each task says to do.
-export const MAKES = ['review', 'changes', 'assigned', 'mention', 'team', 'checks'];
-const LEAD = { review: 'Review', team: 'Review', changes: 'Address the changes', assigned: null, mention: 'Reply', checks: 'Fix the checks' };
+export const MAKES = ['review', 'changes', 'assigned', 'mention', 'team', 'checks', 'ready'];
+const LEAD = { review: 'Review', team: 'Review', changes: 'Address the changes', assigned: null, mention: 'Reply', checks: 'Fix the checks', ready: 'Merge' };
 
 const WHO = '__typename login';
 // A team needs no name here: a token that may not see teams gets null for it.
 const REVIEWER = 'requestedReviewer { __typename ... on User { login } }';
 const REVIEWS = `latestOpinionatedReviews(last: 10, writersOnly: true) { nodes { id state submittedAt author { ${WHO} } } }`;
+// What a branch asks for before a merge.
+export const RULES = `baseRef {
+      branchProtectionRule { requiredApprovingReviewCount requiresCodeOwnerReviews requireLastPushApproval }
+      refUpdateRule { requiredApprovingReviewCount requiresCodeOwnerReviews }
+      rules(first: 30) { nodes { repositoryRuleset { enforcement } parameters { ... on PullRequestParameters { requiredApprovingReviewCount requireCodeOwnerReview requireLastPushApproval } } } }
+    }`;
 const BASE = `number title url repository { nameWithOwner } author { ${WHO} }`;
+// What tells whether one can be merged now; the rules of its branch as in server/github.js.
+const MERGE = `state isDraft reviewDecision mergeable mergeStateStatus headRefOid statusCheckRollup { state }
+  latestOpinionatedReviews(last: 10, writersOnly: true) { nodes { state commit { oid } } } ${RULES}`;
 const FAILED = ['FAILURE', 'ERROR'];
 
 // One search per kind that is on, by name; a team's reviews come with one's own.
@@ -23,6 +32,7 @@ export function searches(on, since) {
     on.assigned && find('assigned', 'is:issue assignee:@me', `... on Issue { ${BASE} asked: timelineItems(last: 50, itemTypes: [ASSIGNED_EVENT]) { nodes { ... on AssignedEvent { id createdAt actor { ${WHO} } assignee { ... on User { login } } } } } }`),
     on.mention && find('mention', `mentions:@me updated:>=${since.slice(0, 10)}`, `... on PullRequest { ${mention} } ... on Issue { ${mention} }`),
     on.checks && find('checks', 'is:pr author:@me status:failure', `... on PullRequest { ${BASE} headRefOid statusCheckRollup { state } }`),
+    on.ready && find('ready', 'is:pr author:@me draft:false -status:failure -review:changes_requested -review:required', `... on PullRequest { __typename ${BASE} ${MERGE} }`),
   ].filter(Boolean));
 }
 
@@ -44,13 +54,13 @@ const same = (a, b) => a?.toLowerCase() === b?.toLowerCase();
 const byTime = (a, b) => Date.parse(a.at) - Date.parse(b.at);
 
 // The requests in the answer to searches(): [{ id, kind, key, url, name, title, lead, by, at }]; at is null for failed
-// checks, which GitHub gives no time. login: whose account it was; mine: all of the person's.
+// checks and ready to merge, which GitHub gives no time; unsure: ready unless GitHub, still working it out, says no. login: whose account it was; mine: all of the person's.
 export function requestsIn(data, on, { login, mine }) {
   const counts = (who) => who?.__typename !== 'Bot' && !mine.some((m) => same(m, who?.login));
   const out = [];
-  const add = (kind, node, { id, by = null, at }) => {
+  const add = (kind, node, { id, by = null, at, unsure = false }) => {
     const name = `${node.repository.nameWithOwner}#${node.number}`;
-    out.push({ id, kind, key: name.toLowerCase(), url: node.url, name, title: node.title, lead: LEAD[kind], by: by?.login ?? null, at });
+    out.push({ id, kind, key: name.toLowerCase(), url: node.url, name, title: node.title, lead: LEAD[kind], by: by?.login ?? null, at, unsure });
   };
   const of = (name) => (data[name]?.nodes ?? []).filter((n) => n?.number);
   const last = (list) => list.sort(byTime).at(-1);
@@ -76,6 +86,12 @@ export function requestsIn(data, on, { login, mine }) {
     if (e) add('mention', node, e);
   }
   for (const node of of('checks')) if (FAILED.includes(node.statusCheckRollup?.state)) add('checks', node, { id: `checks ${node.repository.nameWithOwner}#${node.number} ${node.headRefOid}`, at: null });
+  for (const node of of('ready')) {
+    const status = statusOf(node);
+    // GitHub works it out when asked. Until it has, it may have been ready all along.
+    const unsure = !isReady(status) && isReady({ ...status, conflicts: status.conflicts ?? false, merge: status.merge === 'unknown' ? 'clean' : status.merge });
+    if (unsure || isReady(status)) add('ready', node, { id: `ready ${node.repository.nameWithOwner}#${node.number} ${node.headRefOid}`, at: null, unsure });
+  }
   return out;
 }
 
@@ -110,6 +126,8 @@ export function overWord(kind, node, { mine }) {
     if (node.reviewDecision === 'APPROVED') return 'approved';
     return node.reviewDecision === 'CHANGES_REQUESTED' || node.latestOpinionatedReviews?.nodes.some((r) => r?.state === 'CHANGES_REQUESTED') ? null : 'changes no longer asked for';
   }
+  // Only merged or closed ends it: with new commits it is not ready for a while, and still to be merged.
+  if (kind === 'ready') return null;
   // Running again is not over yet.
   return node.statusCheckRollup?.state === 'SUCCESS' ? 'checks passed' : null;
 }

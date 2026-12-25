@@ -27,17 +27,20 @@ export function inFocus(t, focus) {
 // A filter narrows a view to one area (tag or folder), project (#p/…) or tag, nested ones
 // included, and to the tasks with every search word in their text or path.
 const under = (tag, prefix) => tag === prefix || tag.startsWith(`${prefix}/`);
-export function matchesFilter(t, { area, project, tag, q, focus } = {}) {
+// gitTag: the label a task has from its pull requests (server/github.js), which counts like a tag.
+export function matchesFilter(t, { area, project, tag, q, focus, gitTag } = {}) {
   if (!inFocus(t, focus)) return false;
   if (area && areaOf(t) !== area) return false;
   if (project && !t.tags.some((x) => under(x, `#p/${project}`))) return false;
-  if (tag && !t.tags.some((x) => under(x, tag))) return false;
-  const hay = `${t.description} ${t.path}`.toLowerCase();
+  const git = gitTag?.(t) ?? '';
+  if (tag && ![...t.tags, git].some((x) => under(x, tag))) return false;
+  const hay = `${t.description} ${git} ${t.path}`.toLowerCase();
   return (q ?? '').toLowerCase().split(/\s+/).filter(Boolean).every((w) => hay.includes(w));
 }
 
 // The areas, projects and free tags the tasks use, with counts, most used first.
-export function facets(tasks) {
+// gitTag: as for matchesFilter. Those are to filter by, not to give.
+export function facets(tasks, gitTag = null) {
   const count = (values) => {
     const m = new Map();
     for (const v of values) m.set(v, (m.get(v) ?? 0) + 1);
@@ -48,6 +51,7 @@ export function facets(tasks) {
     areas: count(each((t) => [areaOf(t)].filter(Boolean))),
     projects: count(each((t) => t.tags.filter((x) => x.startsWith('#p/')).map((x) => x.slice(3)))),
     tags: count(each((t) => t.tags.filter(isFreeTag))),
+    ...(gitTag && { git: count(each((t) => [gitTag(t)].filter(Boolean))) }),
   };
 }
 
@@ -121,6 +125,8 @@ export function toItem(t, today, { pinned = false, github = null, sources = null
     link: firstLink(t.description),
     // A page of GitHub's it links to, for the logo.
     hub: links[0]?.url ?? web.find((w) => HUB_RE.test(w.url))?.url ?? null,
+    // The state of its pull requests as a label.
+    git: github?.tag?.(t) ?? null,
     refs: github?.refs(t) ?? [],
     back: github?.back(t) ?? null,
     news: github?.news(t) ?? null,
@@ -337,7 +343,7 @@ function dueGroup(t, today) {
 const GROUPERS = {
   area: { keys: (t) => [t.area ?? t.areaGuess].filter(Boolean), none: 'No area' },
   project: { keys: (t) => [t.project].filter(Boolean), none: 'No project' },
-  tag: { keys: (t) => t.labels, none: 'No tags' },
+  tag: { keys: (t) => [...t.labels, t.git].filter(Boolean), none: 'No tags' },
   person: { keys: (t) => t.agenda.map((x) => `@${x}`), none: 'No one' },
 };
 

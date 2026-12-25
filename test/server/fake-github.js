@@ -48,6 +48,7 @@ export async function fakeGithub(t, { nodes, tokens, now = Date.now }) {
         data[r] = {};
         for (const [, alias, n, since] of numbers) {
           const { news = [], hidden = false, ...node } = nodes[`${repo}#${n}`] ?? {};
+          if (!/mergeStateStatus/.test(query)) delete node.mergeStateStatus;
           const nodesSince = news.filter((x) => Date.parse(x.createdAt ?? x.submittedAt) >= Date.parse(since));
           data[r][alias] = node.__typename ? { ...node, timelineItems: { pageInfo: { hasPreviousPage: false }, nodes: nodesSince } } : null;
           if (hidden) errors.push({ type: 'FORBIDDEN', path: [r, alias, 'baseRef', 'branchProtectionRule'], message: 'Resource not accessible by personal access token' });
@@ -55,9 +56,10 @@ export async function fakeGithub(t, { nodes, tokens, now = Date.now }) {
         }
       }
     }
-    for (const [, name] of query.matchAll(/(\w+): search\(/g)) {
+    for (const [, name, fields] of query.matchAll(/(\w+): search\((.*?)(?=\w+: search\(|$)/gs)) {
       searched.push(name);
-      data[name] = { nodes: who?.asks?.[name] ?? [] };
+      // Its type comes only when asked for, as `... on PullRequest { __typename`.
+      data[name] = { nodes: (who?.asks?.[name] ?? []).map(({ __typename, ...x }) => (/on (PullRequest|Issue) \{ __typename/.test(fields) ? { __typename, ...x } : x)) };
     }
     const broken = [...searched, ...(/\bo0: /.test(query) ? ['over'] : [])].filter((name) => who?.breaks?.[name]).map((name) => [name, who.breaks[name]]);
     errors.push(...(who?.beside ?? []).filter((e) => searched.includes(e.path[0])));

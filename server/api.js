@@ -152,6 +152,7 @@ export function createApi({
     const met = meetingsNow();
     // A review and what got done are about all of it.
     if (focus && !focus.lifted && ['focus', 'inbox', 'all'].includes(viewName(name))) filter = { ...filter, focus };
+    filter = { ...filter, gitTag: github?.tag };
     const v = { undo: undoStack.length > 0, went, update: updates?.line() ?? null, updates: updates?.info().available ?? false, tour: tour(), presence: watching(), focus, huddles: Boolean(meetings && settings.get().meetings.enabled && settings.get().meetings.slack), meetings: met.map(({ groups, size, people, me, ...m }) => ({ ...m, names: groups.map((g) => g.name) })), github: github?.on() ?? false, ...groupView(views[viewName(name)](vault.tasks(), today(), { pins: pins(), filter, github, sources, repos: vault.repos(), asks: asks(), meetings: met, old: memory.picked, ...(filter.done ? { done: doneTasks(today()) } : {}) }), group, today()) };
     v.update ??= plugins?.line() ?? null; // download only
     // The app's own inbox note goes by what it is, whatever its file is called.
@@ -734,7 +735,7 @@ export function createApi({
     // The same with a filter in the body, for the page while it holds tasks in their place.
     'POST /api/view': ({ body }) => view(body?.view, filterOf(body?.filter)),
     'GET /api/inbox': ({ query }) => view('inbox', filterOf(query)),
-    'GET /api/facets': () => facets(vault.tasks()),
+    'GET /api/facets': () => facets(vault.tasks(), github?.tag),
     // Labels the local model suggests for a task (server/suggest.js); raw guards against a stale line.
     'GET /api/suggest': ({ query }) => {
       const t = vault.tasks().find((x) => x.id === query?.id);

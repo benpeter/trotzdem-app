@@ -517,12 +517,31 @@ decision of its own, there is no green check. Links to `github.com` count, and
 `acme/web-shop#12`, `web-shop#12` and `web-shop PR 12` where these are links (see [Links to GitHub](#links-to-github)).
 The floater shows only the state itself.
 
+An open pull request also gives its task a label:
+
+| the label | when |
+|---|---|
+| `#git/ready-to-merge` | no conflicts, the checks passed or there are none, the approvals its branch asks for are there, and GitHub would merge it now |
+| `#git/changes-requested` | someone asked for changes |
+| `#git/checks-failed` | a check failed |
+| `#git/has-conflicts` | it has conflicts |
+| `#git/waiting-for-review` | the approvals are not there yet |
+
+If several hold, the task shows the first in this order, also across all its links. So a task with one pull request to merge and one
+with failed checks says ready to merge. A draft has no label, nor has one where something isn't known: while checks run, while GitHub is still working it out,
+when it is behind a branch that wants it up to date, or when your key can't see how many approvals are needed.
+
+You can filter (`⌘F` `#`), search and group by these labels like tags. Searching (`/`) for `#git/` finds all that have one. "PRs ready to merge" in the command palette (`⌘K`) shows
+those among all your tasks. They are never written into your notes, and aren't offered when you give a task a tag.
+If you write such a tag into a note yourself, it is a tag like any other.
+
 A waiting task comes back under Today, with the reason in front of its labels. Each has its switch in the settings:
 
 | what happened | at first | the task says |
 |---|---|---|
 | all its pull requests and issues are merged or closed | on | merged, closed |
 | changes are requested | on | changes requested |
+| one is ready to merge | off | ready to merge |
 | one is approved | on | approved |
 | someone comments, also in a review or a reply | on | 1 comment, 3 comments, 9+ comments |
 | there are conflicts | off | conflicts |
@@ -563,6 +582,7 @@ click, needs no permission for it, and keeps no record of when you were there.
 | someone mentions you | off | Reply: … |
 | a team of yours is asked for a review | off | Review: … |
 | checks fail on your pull request | off | Fix the checks: … |
+| your pull request is ready to merge | off | Merge: … |
 
 Only what happens after you turn it on counts, so nothing old arrives. There is one task per pull request or issue: if an open task already has its
 link, there is no second one, and a waiting one comes back. What you ask of yourself doesn't count, from any of your accounts, nor
@@ -570,10 +590,10 @@ do requests of bots. A task you delete doesn't come back for the same request.
 
 When the request is over, because you reviewed it, it was merged or it went to someone else, a task you haven't touched goes by itself; a
 message says so, and `⌘Z` brings it back. A task you gave a tier, a date or another text stays and says why the
-request is over. Trotzdem asks as often as it does for your links, and only reads on GitHub.
+request is over. A task to merge goes once the pull request is merged or closed; it stays when new commits make it wait again. Trotzdem asks as often as it does for your links, and only reads on GitHub.
 
 If GitHub doesn't let an account ask for one of these, the others go on, and the settings say so under that kind and
-what to do. A key that only reads needs Pull requests for reviews and changes, Issues for what is assigned to you,
+what to do. A key that only reads needs Pull requests for reviews, changes and what is ready to merge, Issues for what is assigned to you,
 and both for mentions. GitHub doesn't show such keys all checks, whatever rights they have; for those take one key for
 everything or GitHub CLI.
 

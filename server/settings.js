@@ -14,8 +14,8 @@ const DEFAULTS = {
   suggest: { model: 'e5-small', bars: { ...DEFAULT_BARS } },
   reminders: { enabled: false, list: null, after: 'complete', top3: { enabled: false, list: null, items: {} } },
   slack: { workspaces: {} },
-  github: { enabled: false, every: 5, away: 60, cli: false, accounts: [], back: { done: true, approved: true, changes: true, comments: true, commits: false, checks: false, conflicts: false },
-    make: { enabled: false, review: true, changes: true, assigned: true, mention: false, team: false, checks: false } },
+  github: { enabled: false, every: 5, away: 60, cli: false, accounts: [], back: { done: true, approved: true, changes: true, comments: true, commits: false, checks: false, conflicts: false, ready: false },
+    make: { enabled: false, review: true, changes: true, assigned: true, mention: false, team: false, checks: false, ready: false } },
   areas: {},
   waiting: { since: null },
   // Whether to look for a new version once a day (server/update.js); null until it was asked.
