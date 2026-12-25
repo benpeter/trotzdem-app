@@ -11,7 +11,7 @@ function fakeModel({ loadMs = 0, failLoads = 0, failReply = false } = {}) {
   const load = async (spec) => {
     log.loads += 1;
     log.specs.push(spec);
-    await sleep(loadMs);
+    if (loadMs) await sleep(loadMs);
     if (failLoads-- > 0) throw new Error('fetch failed');
     return {
       reply: async (messages) => {
@@ -60,15 +60,18 @@ test('a reply that fails is no reply; the model stays', async () => {
   assert.equal(log.loads, 1);
 });
 
-test('unused for a while, the model is let go, and loaded again when needed', async () => {
+test('unused for a while, the model is let go, and loaded again when needed', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  // The clock moves only here; what it sets off has run by the next turn.
+  const pass = (ms) => { t.mock.timers.tick(ms); return new Promise((resolve) => { setImmediate(resolve); }); };
   const { load, log } = fakeModel();
   const titler = createTitler({ load, idleMs: 30 });
   await titler.reply(chat);
-  await sleep(10);
+  await pass(10);
   await titler.reply(chat);
-  await sleep(20);
+  await pass(29);
   assert.equal(log.disposed, 0);
-  await sleep(40);
+  await pass(1);
   assert.equal(log.disposed, 1);
   assert.match(await titler.reply(chat), /^Look into/);
   assert.equal(log.loads, 2);

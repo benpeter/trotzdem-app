@@ -92,10 +92,16 @@ test('changes made outside are picked up and announced, even right after watch s
   v.watch();
   t.after(() => v.close());
   for (let i = 0; i < 5; i += 1) {
-    const changed = new Promise((resolve) => v.once('change', resolve));
+    // Writing empties the file first. A look in between announces that too, so one change may not be the last.
+    const changed = new Promise((resolve) => {
+      v.on('change', function look() {
+        if (v.tasks()[1]?.description !== `b${i}`) return;
+        v.off('change', look);
+        resolve();
+      });
+    });
     await writeFile(join(root, 'a.md'), `- [ ] a\n- [ ] b${i}`);
     await changed;
-    assert.equal(v.tasks()[1].description, `b${i}`);
   }
 });
 
