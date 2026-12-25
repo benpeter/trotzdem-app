@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { BY_KEY, COMMANDS, HELP, choicesFor, commandsFor, deleteQuestion, find, hintBar, keyList, match, ranked } from '../../web/commands.js';
 
+const read = (file) => readFileSync(new URL(`../../${file}`, import.meta.url), 'utf8');
 const task = (x) => ({ id: 'a:1', text: 'Buy bread', labels: [], tags: [], tier: 'now', overdue: false, top3: false, pinned: false, wf: false, active: false, news: null, ...x });
 // What the page tells of itself, for one selected task.
 const ctx = (x = {}) => {
@@ -162,7 +163,7 @@ test('the key list has every key once, in its groups, each command on a line of 
   assert.deepEqual([...new Set(rows.map((r) => r.group))], ['task', 'find', 'views', 'app', 'window']);
   assert.match(list(), /^⌘\+ Make text larger$/m);
   assert.match(list(), /^2 Move to next$/m);
-  assert.match(list(), /^⌘K Find any command or setting/m);
+  assert.match(list(), /^⌘K Open the command palette to find any command or setting$/m);
   // Short enough to scan.
   for (const r of rows) assert.ok(r.text.split(' ').length <= 10, r.text);
   const run = rows.map((r) => r.id).filter(Boolean);
@@ -191,12 +192,11 @@ test('the key list narrows as the menu does; what cannot run now is there to rea
 });
 
 const bar = (x) => hintBar(ctx(x)).map((r) => `${r.key} ${r.label}`);
-const MENU = '⌘K find anything';
+const MENU = '⌘K command palette';
 
-test('the hint bar: the menu of commands first, then three keys that stay and three for this task', () => {
+test('the hint bar: three keys that stay, three for this task, and the command palette last', () => {
   const plain = bar();
-  assert.deepEqual(plain, [MENU, '⏎ work on', 'x done', 'n new', 'd due', 's snooze', 'w waiting']);
-  assert.deepEqual(hintBar(ctx()).map((r) => Boolean(r.first)), [true, false, false, false, false, false, false]);
+  assert.deepEqual(plain, ['⏎ work on', 'x done', 'n new', 'd due', 's snooze', 'w waiting', MENU]);
   const cases = {
     inbox: [{ item: { tier: null } }, ['1 2 3 now, next, later', 'a area']],
     overdue: [{ item: { tier: 'now', overdue: true } }, ['d due', 's snooze']],
@@ -207,23 +207,52 @@ test('the hint bar: the menu of commands first, then three keys that stay and th
   };
   for (const [name, [x, first]] of Object.entries(cases)) {
     const keys = bar(x);
-    assert.deepEqual(keys.slice(0, 4), plain.slice(0, 4), name);
-    assert.deepEqual(keys.slice(4, 4 + first.length), first, name);
+    assert.deepEqual(keys.slice(0, 3), plain.slice(0, 3), name);
+    assert.deepEqual(keys.slice(3, 3 + first.length), first, name);
     assert.ok(!keys.some((x) => x.startsWith('? ')), name);
     assert.ok(keys.length <= 8, `${name}: ${keys.length}`);
   }
 });
 
 test('the hint bar says how to get back, that a review is due, and what several tasks take', () => {
-  assert.equal(bar({ back: 'clear filter' }).at(-1), 'esc clear filter');
-  assert.match(bar({ reviewsDue: ['daily'] }).at(-1), /^r .*review/);
+  assert.deepEqual(bar({ back: 'clear filter' }).slice(-2), ['esc clear filter', MENU]);
+  assert.match(bar({ reviewsDue: ['daily'] }).at(-2), /^r .*review/);
   assert.doesNotMatch(bar({ reviewsDue: ['daily'], screen: 'daily' }).join(), /^r /m);
-  assert.deepEqual(bar({ items: [task(), task({ id: 'a:2' })] }), [MENU, 'x done', 'd due', 's snooze', 'w waiting', 'a area', 'esc just one']);
+  assert.deepEqual(bar({ items: [task(), task({ id: 'a:2' })] }), ['x done', 'd due', 's snooze', 'w waiting', 'a area', 'esc just one', MENU]);
   // Nothing selected: the same places, so the bar does not jump.
-  assert.deepEqual(bar({ items: [] }).slice(0, 6), [MENU, '⏎ work on', 'x done', 'n new', 'i inbox', '⌘/ all tasks']);
-  assert.deepEqual(bar({ items: [], screen: 'inbox', back: 'home' }).slice(4), ['⌘/ all tasks', '/ search', 'esc home']);
+  assert.deepEqual(bar({ items: [] }).slice(0, 5), ['⏎ work on', 'x done', 'n new', 'i inbox', '⌘/ all tasks']);
+  assert.deepEqual(bar({ items: [], screen: 'inbox', back: 'home' }).slice(3), ['⌘/ all tasks', '/ search', 'esc home', MENU]);
   // A waiting task is not in the inbox, so it needs no tier.
   assert.doesNotMatch(bar({ item: { tier: null, wf: true } }).join(), /1 2 3/);
+});
+
+test('the command palette is the last key wherever the bar has it, and looks like the others', () => {
+  const states = [
+    {}, { item: null, items: [] }, { back: 'home' }, { tour: 'offer' }, { items: [task(), task({ id: 'a:2' })] }, { screen: 'done', back: 'home' }, { item: { done: true }, back: 'home' },
+    { old: true, screen: 'weekly', back: 'home' }, { question: { tag: 'mira' }, back: 'put away' }, { onUpdate: true, update: { state: 'out' }, back: 'not now' }, { onUpdate: true, updateBusy: true, update: { state: 'loading' } },
+    { reviewsDue: ['daily'], back: 'clear filter' },
+  ];
+  for (const x of states) {
+    const keys = bar(x);
+    assert.equal(keys.at(-1), MENU, JSON.stringify(x));
+    assert.equal(keys.filter((r) => r.startsWith('⌘K')).length, 1, JSON.stringify(x));
+  }
+  const css = read('web/app.css');
+  const [, looks] = css.match(/\.hints \.menu \{([^}]*)\}/);
+  assert.match(looks, /padding: 0; border: 0; background: none; color: inherit; font: inherit;/);
+  assert.doesNotMatch(css, /\.hints \.menu b/);
+  // Too narrow for one line, the keys go on in the next; none is cut off.
+  assert.match(css.match(/\.hints \{([^}]*)\}/)[1], /flex-wrap: wrap/);
+});
+
+test('it is called the command palette everywhere', () => {
+  for (const file of ['web/index.html', 'web/app.js', 'web/commands.js', 'web/settings.js', 'mac/main.swift', 'README.md', 'docs/architecture.md', 'fastlane/metadata/en-US/description.txt']) {
+    assert.doesNotMatch(read(file), /find anything|finds everything|menu of (all )?commands|menu of `⌘K`|"Commands…"|aria-label="Commands"|'Commands'/i, file);
+    // Named each time, not only by its key.
+    for (const line of read(file).split('\n')) assert.doesNotMatch(line, /in `⌘K`/, file);
+  }
+  assert.match(read('web/index.html'), /role="dialog" aria-modal="true" aria-label="Command palette"/);
+  assert.match(read('mac/main.swift'), /withTitle: "Command Palette…", action: #selector\(openCommands\)/);
 });
 
 test('names in use for a field: best match first with its letters, all of them without anything typed', () => {
@@ -242,8 +271,8 @@ test('names in use for a field: best match first with its letters, all of them w
 
 test('⏎ says pause on the active task, in the hint bar, the menu and the key list', () => {
   const on = { item: { active: true }, active: task({ active: true }) };
-  assert.deepEqual(hintBar(ctx(on))[1], { key: '⏎', label: 'pause' });
-  assert.deepEqual(hintBar(ctx())[1], { key: '⏎', label: 'work on' });
+  assert.deepEqual(hintBar(ctx(on))[0], { key: '⏎', label: 'pause' });
+  assert.deepEqual(hintBar(ctx())[0], { key: '⏎', label: 'work on' });
   assert.equal(hintBar(ctx(on)).filter((x) => x.label === 'pause').length, 1);
   const row = (x) => commandsFor(ctx(x)).filter((r) => ['activate', 'pause'].includes(r.id)).map((r) => [r.name, r.key]);
   assert.deepEqual(row(on), [['Pause', '⏎ .']]);
@@ -271,10 +300,10 @@ test('← → stay in the task and go through its links; with ⌘ they are the j
 
 test('with a link highlighted the hint bar and the menu name what opens', () => {
   const on = { link: 'x', links: 3, at: { name: 'web-shop#12' }, back: 'back to the task' };
-  assert.deepEqual(bar(on).slice(1, 4), ['⏎ o open web-shop#12', 'x done', 'n new']);
+  assert.deepEqual(bar(on).slice(0, 3), ['⏎ o open web-shop#12', 'x done', 'n new']);
   assert.ok(bar(on).includes('← → links') && bar(on).includes('esc back to the task'));
   assert.ok(!bar({ ...on, links: 1 }).includes('← → links'));
-  assert.deepEqual(bar({ ...on, item: { active: true }, active: task({ active: true }) })[1], '⏎ o open web-shop#12');
+  assert.deepEqual(bar({ ...on, item: { active: true }, active: task({ active: true }) })[0], '⏎ o open web-shop#12');
   assert.equal(names(on).note, 'Open web-shop#12');
   assert.deepEqual(commandsFor(ctx(on)).find((r) => r.id === 'note').key, 'o ⌘⏎');
   assert.equal(found('open', on)[0], 'Open web-shop#12');
@@ -295,7 +324,7 @@ test('⌘⏎ is o, but finishes a review where one is open', () => {
 
 test('a folder without tasks offers the first tasks, and they can go again in one step', () => {
   const offer = { items: [], tour: 'offer' };
-  assert.deepEqual(bar(offer), [MENU, '⏎ show me how it works', 'esc start empty', 'n new']);
+  assert.deepEqual(bar(offer), ['⏎ show me how it works', 'esc start empty', 'n new', MENU]);
   assert.ok(ids(offer).includes('tour') && !ids(offer).includes('tourEnd'));
   assert.ok(!bar({ ...offer, screen: 'inbox' }).includes('esc start empty'));
   const on = { tour: { left: ['due'], lines: 5 } };
@@ -315,10 +344,10 @@ test('a question about someone in a meeting is answered with one key, and the me
   assert.deepEqual(['personOther', 'personNone', 'meetingAway'].map((id) => names(q)[id]), ['Another tag for Tobias Example…', 'Nobody I have a tag for', 'Put the meeting away']);
   assert.equal(names({ question: { meeting: 'Team weekly', tag: 'team' } }).personYes, 'Yes, the meeting is @team');
   assert.equal(found('meeting', q)[0], 'Put the meeting away');
-  assert.equal(bar({ back: 'put away' }).at(-1), 'esc put away');
-  assert.deepEqual(bar(q).slice(1, 4), ['y yes', '⇧Y another tag', '⇧N nobody']);
-  assert.deepEqual(bar({ question: { meeting: 'Team weekly', tag: 'team' } }).slice(1, 4), ['y yes', '⇧Y another tag', '⇧N no']);
-  assert.deepEqual(bar({ ...q, item: null, back: 'put away' }).slice(4), ['esc put away']);
+  assert.equal(bar({ back: 'put away' }).at(-2), 'esc put away');
+  assert.deepEqual(bar(q).slice(0, 3), ['y yes', '⇧Y another tag', '⇧N nobody']);
+  assert.deepEqual(bar({ question: { meeting: 'Team weekly', tag: 'team' } }).slice(0, 3), ['y yes', '⇧Y another tag', '⇧N no']);
+  assert.deepEqual(bar({ ...q, item: null, back: 'put away' }).slice(3), ['esc put away', MENU]);
 });
 
 test('what came with each version is found in the menu of the download', () => {
@@ -327,7 +356,7 @@ test('what came with each version is found in the menu of the download', () => {
 });
 
 test('on the line about a new version the hint bar says what ⏎ does, and nothing while it is being fetched', () => {
-  const line = (update, updateBusy = false) => bar({ onUpdate: true, updateBusy, update, back: updateBusy ? null : 'not now' }).slice(1, -1);
+  const line = (update, updateBusy = false) => bar({ onUpdate: true, updateBusy, update, back: updateBusy ? null : 'not now' }).slice(0, -2);
   assert.deepEqual(line({ ask: true }), ['⏎ yes', '↓ to the tasks']);
   assert.deepEqual(line({ state: 'out' }), ['⏎ install', 'l what’s new', '↓ to the tasks']);
   assert.deepEqual(line({ state: 'link' }), ['⏎ open its page', 'l what’s new', '↓ to the tasks']);
