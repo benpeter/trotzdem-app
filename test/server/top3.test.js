@@ -7,6 +7,7 @@ import { Vault } from '../../server/vault.js';
 import { createApi } from '../../server/api.js';
 import { createHarvester } from '../../server/reminders.js';
 import { openSettings } from '../../server/settings.js';
+import { halfSaved } from './half-saved.js';
 
 const today = '2026-12-15';
 
@@ -331,4 +332,14 @@ test('the list could not be made: the settings say why, and the next sync makes 
   assert.deepEqual(reminders.titles().sort(), ['Book the car', 'Send the numbers to Priya']);
   const after = (await later.call('GET', '/api/settings')).body;
   assert.deepEqual([after.reminders.top3.error, after.settings.reminders.top3.list], [null, 'T1']);
+});
+
+test('a tick on the phone counts, also when another app is just saving the note', async () => {
+  const s = await setup();
+  await s.sync();
+  s.tick('Book the car');
+  await halfSaved(s.vault, 'a.md', () => s.sync());
+  await s.sync();
+  assert.match(await s.file('a.md'), /- \[x\] Book the car/);
+  assert.deepEqual(s.titles(), ['Send the numbers to Priya']);
 });
