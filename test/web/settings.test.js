@@ -26,7 +26,7 @@ const off = (x = {}) => {
 };
 const store = (s) => { s.huddles = null; s.slack = false; s.gateway.github.cli = false; s.gateway.updates = null; return s; };
 const MADE = ['someone asks you for a review', 'changes are requested on your pull request', 'an issue is assigned to you', 'someone mentions you', 'your team is asked for a review', 'checks fail on your pull request'].map((x) => `New task when ${x}`);
-const NEW = ['While you’re away', 'Create new tasks when someone on GitHub needs you', ...MADE, 'Look for a new version of Trotzdem once a day', 'Look for a new version of Trotzdem now'];
+const NEW = ['Bar with the keys', 'While you’re away', 'Create new tasks when someone on GitHub needs you', ...MADE, 'Look for a new version of Trotzdem once a day', 'Look for a new version of Trotzdem now'];
 const labels = (list) => list.map((r) => r.label);
 
 // Every row the settings had as one long page, up to 35dc903.
@@ -53,7 +53,7 @@ test('nothing is lost: every setting of the long page is on one of the pages, on
 test('the pages, in their order, and what is on them', () => {
   assert.deepEqual(PAGES.map((p) => p.name), ['General', 'Tasks', 'Meetings', 'Reminders', 'GitHub', 'Shortcuts', 'Plugins']);
   const page = (id) => labels(pageRows(on(), id));
-  assert.deepEqual(page('general'), ['Folder', 'Areas by folder', 'Look for a new version of Trotzdem once a day', 'Look for a new version of Trotzdem now', 'Shrink to the floater', 'What’s new', 'Privacy policy', 'Source code', 'Licences']);
+  assert.deepEqual(page('general'), ['Folder', 'Areas by folder', 'Look for a new version of Trotzdem once a day', 'Look for a new version of Trotzdem now', 'Shrink to the floater', 'Bar with the keys', 'What’s new', 'Privacy policy', 'Source code', 'Licences']);
   assert.deepEqual(page('shortcuts'), ['Show or hide Trotzdem', 'New task from the clipboard', 'Task from Mail, Slack or the browser', 'Privacy']);
   assert.deepEqual(page('meetings').slice(0, 5), ['Show what I have for the people in a meeting', 'Show it before the meeting', 'Send a notification then', 'Also for Slack huddles', 'Who is who']);
   // Off, a page has the switch.
@@ -221,4 +221,15 @@ test('no text says what the App Store edition can’t do, and each “above” i
   const text = list.map((r) => `${r.label} ${r.lead ?? ''} ${noteOf(r, s) ?? ''}`).join('\n');
   assert.doesNotMatch(text, /GitHub CLI|plugin|Slack|new version/i);
   assert.ok(lacksOf('checks', s.gateway.github.accounts)[0].includes(`“${list.find((r) => r.key === 'classic').label}”`));
+});
+
+test('the bar with the keys stands at the top, or at the bottom if one likes, in the App Store edition and in a browser too', () => {
+  for (const s of [on(), store(on()), on({ collapseDelay: null })]) {
+    const row = pageRows(s, 'general').find((r) => r.kind === 'keysAt');
+    assert.deepEqual([row.label, row.section], ['Bar with the keys', 'Window']);
+  }
+  const js = readFileSync(new URL('../../web/app.js', import.meta.url), 'utf8');
+  assert.match(js, /keysAt: saved\.keysAt === 'bottom' \? 'bottom' : 'top'/);
+  const page = readFileSync(new URL('../../web/index.html', import.meta.url), 'utf8');
+  assert.ok(page.indexOf('class="hints"') < page.indexOf('class="prompt"'), 'at the top from the first moment');
 });

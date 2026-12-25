@@ -194,36 +194,46 @@ test('the key list narrows as the menu does; what cannot run now is there to rea
 const bar = (x) => hintBar(ctx(x)).map((r) => `${r.key} ${r.label}`);
 const MENU = '⌘K command palette';
 
-test('the hint bar: three keys that stay, three for this task, and the command palette last', () => {
-  const plain = bar();
-  assert.deepEqual(plain, ['⏎ work on', 'x done', 'n new', 'd due', 's snooze', 'w waiting', MENU]);
-  const cases = {
-    inbox: [{ item: { tier: null } }, ['1 2 3 now, next, later', 'a area']],
-    overdue: [{ item: { tier: 'now', overdue: true } }, ['d due', 's snooze']],
-    link: [{ item: { tier: 'now' }, link: 'x' }, ['l link']],
-    back: [{ item: { tier: 'now', wf: true, news: { at: 'x' } }, link: 'x' }, ['w keep waiting', 'l link']],
-    ask: [{ item: { tier: 'now', wf: true, ask: true } }, ['w keep waiting']],
-    review: [{ item: { tier: 'now' }, screen: 'daily', back: 'home' }, ['⌘⏎ review done', 'j keep']],
-  };
-  for (const [name, [x, first]] of Object.entries(cases)) {
-    const keys = bar(x);
-    assert.deepEqual(keys.slice(0, 3), plain.slice(0, 3), name);
-    assert.deepEqual(keys.slice(3, 3 + first.length), first, name);
-    assert.ok(!keys.some((x) => x.startsWith('? ')), name);
-    assert.ok(keys.length <= 8, `${name}: ${keys.length}`);
+// The first n keys of a state.
+const first = (n, x) => bar(x).slice(0, n);
+
+test('the hint bar has the keys of each screen in the order they are used, as many as fit', () => {
+  assert.deepEqual(first(8), ['⏎ work on', 'x done', 'n new', 't top 3', 's snooze', 'd due', 'w waiting', '1 2 3 now, next, later']);
+  assert.deepEqual(first(7, { screen: 'all', back: 'home' }), ['⏎ work on', 'x done', 'o note', '1 2 3 now, next, later', 't top 3', 's snooze', 'd due']);
+  assert.deepEqual(first(8, { screen: 'inbox', item: { tier: null }, back: 'home' }), ['1 2 3 now, next, later', 'a area', 'd due', 's snooze', 'w waiting', 't top 3', 'x done', '⌫ delete']);
+  assert.deepEqual(first(8, { screen: 'daily', back: 'home' }), ['j keep', 't top 3', 's snooze', 'd due', 'x done', '2 3 next, later', '⌘⏎ review done', 'w waiting']);
+  assert.deepEqual(first(6, { screen: 'weekly', item: { tier: 'next' }, back: 'home' }), ['j keep', '1 3 now, later', 'x done', 'd due', 's snooze', '⌘⏎ review done']);
+  assert.deepEqual(first(3, { screen: 'monthly', item: { tier: 'later' }, back: 'home' }), ['j keep', '1 2 now, next', 'x done']);
+  assert.deepEqual(first(2, { screen: 'daily', items: [], back: 'home' }), ['⌘⏎ review done', 'n new']);
+  // What is under the cursor comes first.
+  assert.deepEqual(first(5, { item: { wf: true, news: { at: 'x' } }, link: 'x' }), ['w keep waiting', 'l link', '⏎ work on', 'x done', 'n new']);
+  assert.deepEqual(first(5, { item: { overdue: true } }), ['⏎ work on', 'x done', 'd due', 's snooze', 'n new']);
+  assert.deepEqual(first(4, { link: 'x' }), ['⏎ work on', 'x done', 'l link', 'n new']);
+  assert.deepEqual(first(5, { item: { tier: null } }), ['⏎ work on', 'x done', '1 2 3 now, next, later', 'a area', 'n new']);
+  assert.deepEqual(first(3, { query: 'bread', back: 'clear search' }), ['⏎ work on', 'x done', '⌘/ all tasks']);
+  assert.deepEqual(first(6, { items: [task(), task({ id: 'a:2' })] }), ['x done', 'd due', 's snooze', 'w waiting', '1 2 3 now, next, later', 'a area']);
+  assert.deepEqual(first(5, { screen: 'weekly', old: true }), ['j keep', '1 2 3 now, next, later', '- let go', 'x done', '⌘⏎ review done']);
+});
+
+test('no key is in the bar twice, and each says in a word or two what it does', () => {
+  for (const screen of ['focus', 'inbox', 'all', 'daily', 'weekly', 'monthly', 'done']) {
+    for (const x of [{}, { items: [] }, { item: { tier: null, overdue: true } }, { item: { wf: true, ask: true }, link: 'x' }, { item: { done: true } }, { old: true }, { reviewsDue: ['daily'] }]) {
+      const keys = hintBar(ctx({ ...x, screen, back: 'home' }));
+      assert.equal(new Set(keys.map((r) => r.key)).size, keys.length, `${screen} ${JSON.stringify(x)}: ${keys.map((r) => r.key)}`);
+      for (const r of keys) assert.ok(r.key && r.label && r.label !== 'undefined', JSON.stringify(r));
+      assert.deepEqual(keys.slice(-2).map((r) => r.key), ['esc', '⌘K'], screen);
+      assert.ok(!keys.some((r) => r.key === '?'));
+    }
   }
 });
 
-test('the hint bar says how to get back, that a review is due, and what several tasks take', () => {
+test('the hint bar says how to get back, and that a review is due', () => {
   assert.deepEqual(bar({ back: 'clear filter' }).slice(-2), ['esc clear filter', MENU]);
-  assert.match(bar({ reviewsDue: ['daily'] }).at(-2), /^r .*review/);
-  assert.doesNotMatch(bar({ reviewsDue: ['daily'], screen: 'daily' }).join(), /^r /m);
-  assert.deepEqual(bar({ items: [task(), task({ id: 'a:2' })] }), ['x done', 'd due', 's snooze', 'w waiting', 'a area', 'esc just one', MENU]);
-  // Nothing selected: the same places, so the bar does not jump.
-  assert.deepEqual(bar({ items: [] }).slice(0, 5), ['⏎ work on', 'x done', 'n new', 'i inbox', '⌘/ all tasks']);
-  assert.deepEqual(bar({ items: [], screen: 'inbox', back: 'home' }).slice(3), ['⌘/ all tasks', '/ search', 'esc home', MENU]);
-  // A waiting task is not in the inbox, so it needs no tier.
-  assert.doesNotMatch(bar({ item: { tier: null, wf: true } }).join(), /1 2 3/);
+  assert.match(bar({ reviewsDue: ['daily'] })[3], /^r .*review/);
+  assert.doesNotMatch(bar({ reviewsDue: ['daily'], screen: 'daily' }).join('\n'), /^r /m);
+  assert.deepEqual(bar({ items: [task(), task({ id: 'a:2' })] }).slice(-2), ['esc just one', MENU]);
+  assert.deepEqual(first(4, { items: [] }), ['n new', 'i inbox', '⌘/ all tasks', '/ search']);
+  assert.deepEqual(first(3, { items: [], screen: 'inbox', back: 'home' }), ['n new', '⌘/ all tasks', '/ search']);
 });
 
 test('the command palette is the last key wherever the bar has it, and looks like the others', () => {
@@ -238,11 +248,32 @@ test('the command palette is the last key wherever the bar has it, and looks lik
     assert.equal(keys.filter((r) => r.startsWith('⌘K')).length, 1, JSON.stringify(x));
   }
   const css = read('web/app.css');
+  const js = read('web/app.js');
   const [, looks] = css.match(/\.hints \.menu \{([^}]*)\}/);
   assert.match(looks, /padding: 0; border: 0; background: none; color: inherit; font: inherit;/);
   assert.doesNotMatch(css, /\.hints \.menu b/);
-  // Too narrow for one line, the keys go on in the next; none is cut off.
-  assert.match(css.match(/\.hints \{([^}]*)\}/)[1], /flex-wrap: wrap/);
+  // One line of the same height always: the keys that don't fit wrap out of sight, esc and the palette stand beside them.
+  assert.match(css.match(/\.hints \.keys \{([^}]*)\}/)[1], /flex-wrap: wrap;.*overflow: hidden/);
+  assert.match(css.match(/\.hints \.ways \{([^}]*)\}/)[1], /flex: none/);
+  // The date menus, the questions and the fields have the same two at the end.
+  assert.equal(js.match(/class="menu"/g).length, 1);
+});
+
+test('m is in 4 weeks in the date menus, not the 1st of a month', () => {
+  const m = (of) => choicesFor(ctx()).find((r) => r.id === `${of}:m`);
+  assert.deepEqual(['due', 'start', 'wait'].map((of) => m(of).name), ['Due in 4 weeks', 'Snooze until in 4 weeks', 'Wait until in 4 weeks'].map((x) => x.replace('until in', 'for')));
+  for (const typed of ['due 4 weeks', 'due next month']) assert.equal(find(typed, ctx())[0].id, 'due:m', typed);
+  const js = read('web/app.js');
+  assert.doesNotMatch(js + read('web/commands.js') + read('README.md'), /firstOfNextMonth|k\('m', 'next month'\)|1st of next month/);
+  assert.match(js, /key === 'm' \? addDays\(state\.view\.today, 28\)/);
+});
+
+test('the top 3 has a podium at the left of the task in every list, not a word at the right', () => {
+  const js = read('web/app.js');
+  assert.match(js, /const PODIUM = '<span class="podium" role="img" aria-label="Top 3" title="Top 3">/);
+  assert.equal(js.match(/podium\(t\)/g).length, 3, 'row, card and floater');
+  assert.doesNotMatch(js, />top 3<\/span>/);
+  assert.match(read('web/app.css'), /\.podium \{[^}]*color: var\(--accent\)/);
 });
 
 test('it is called the command palette everywhere', () => {
@@ -348,7 +379,7 @@ test('a question about someone in a meeting is answered with one key, and the me
   assert.equal(bar({ back: 'put away' }).at(-2), 'esc put away');
   assert.deepEqual(bar(q).slice(0, 3), ['y yes', '⇧Y another tag', '⇧N nobody']);
   assert.deepEqual(bar({ question: { meeting: 'Team weekly', tag: 'team' } }).slice(0, 3), ['y yes', '⇧Y another tag', '⇧N no']);
-  assert.deepEqual(bar({ ...q, item: null, back: 'put away' }).slice(3), ['esc put away', MENU]);
+  assert.deepEqual(bar({ ...q, item: null, items: [], back: 'put away' }).slice(3), ['n new', 'esc put away', MENU]);
 });
 
 test('what came with each version is found in the menu of the download', () => {

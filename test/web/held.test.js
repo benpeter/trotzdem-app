@@ -1,0 +1,97 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createHeld, keepPlace } from '../../web/held.js';
+import { BY_KEY } from '../../web/commands.js';
+
+const js = readFileSync(new URL('../../web/app.js', import.meta.url), 'utf8');
+const t = (n, x = {}) => ({ id: `a.md:${n}`, path: 'a.md', raw: `- [ ] Task ${n}`, text: `Task ${n}`, ...x });
+const s = (id, ...tasks) => ({ id, title: id, tasks });
+const list = (sections) => sections.map((x) => `${x.id}: ${x.tasks.map((y) => y.text.slice(5)).join(' ')}`);
+const held = (...pairs) => pairs.map(([was, now]) => ({ was: `a.md:${was}`, now }));
+
+test('a changed task stays between the rows it stood between, with its new values', () => {
+  const was = [s('now', t(1), t(2), t(3)), s('later', t(4))];
+  const snoozed = t(2, { raw: 'new', deferred: true });
+  const next = [s('now', t(1), t(3)), s('later', t(4), snoozed)];
+  const out = keepPlace(was, next, held([2, snoozed]));
+  assert.deepEqual(list(out), ['now: 1 2 3', 'later: 4']);
+  assert.equal(out[0].tasks[1].deferred, true);
+  assert.deepEqual(list(next), ['now: 1 3', 'later: 4 2'], 'the view itself is as it was');
+});
+
+test('one that left the view altogether stays too, and so does a section that has only it', () => {
+  assert.deepEqual(list(keepPlace([s('now', t(1), t(2))], [s('now', t(1))], held([2, t(2, { raw: 'new' })]))), ['now: 1 2']);
+  const was = [s('pinned', t(9)), s('today', t(2)), s('now', t(3))];
+  assert.deepEqual(list(keepPlace(was, [s('pinned', t(9)), s('now', t(3))], held([2, t(2)]))), ['pinned: 9', 'today: 2', 'now: 3']);
+  assert.deepEqual(list(keepPlace(was, [], held([2, t(2)]))), ['today: 2']);
+  assert.deepEqual(list(keepPlace([s('today', t(2)), s('now', t(3))], [s('now', t(3))], held([2, t(2)]))), ['today: 2', 'now: 3']);
+});
+
+test('a section that only the changed task would open is not shown yet', () => {
+  assert.deepEqual(list(keepPlace([s('now', t(1), t(2))], [s('now', t(1)), s('later', t(2))], held([2, t(2)]))), ['now: 1 2']);
+});
+
+test('rows that come, go or move meanwhile do not take it along', () => {
+  const was = [s('now', t(1), t(2), t(3), t(4))];
+  assert.deepEqual(list(keepPlace(was, [s('now', t(7), t(1), t(3), t(4))], held([2, t(2)]))), ['now: 7 1 2 3 4']);
+  assert.deepEqual(list(keepPlace(was, [s('now', t(3), t(4))], held([2, t(2)]))), ['now: 2 3 4'], 'the one above is gone');
+  assert.deepEqual(list(keepPlace(was, [s('now', t(8), t(9))], held([2, t(2)]))), ['now: 8 2 9'], 'all others are gone');
+  // A line that came in the note moves the ids below it.
+  const shifted = (n) => ({ ...t(n), id: `a.md:${n + 1}` });
+  assert.deepEqual(list(keepPlace(was, [s('now', shifted(1), shifted(3), shifted(4))], [{ was: 'a.md:2', now: { ...shifted(2), raw: 'new' } }])), ['now: 1 2 3 4']);
+});
+
+test('several stay in their order, and a task listed twice stays in both places', () => {
+  const was = [s('now', t(1), t(2), t(3), t(4))];
+  assert.deepEqual(list(keepPlace(was, [s('now', t(4))], held([1, t(1)], [2, t(2)], [3, t(3)]))), ['now: 1 2 3 4']);
+  const tags = [s('#x', t(1), t(2)), s('#y', t(2), t(3))];
+  assert.deepEqual(list(keepPlace(tags, [s('#x', t(1)), s('#y', t(3)), s('#z', t(2))], held([2, t(2)]))), ['#x: 1 2', '#y: 2 3']);
+});
+
+test('how old an old task is stays with it', () => {
+  const [{ tasks: [x] }] = keepPlace([s('letgo', t(1, { age: 95 }))], [s('area:', t(1, { raw: 'new' }))], held([1, t(1, { raw: 'new' })]));
+  assert.equal(x.age, 95);
+});
+
+const view = (...sections) => ({ sections, counts: {} });
+test('held until the cursor leaves; what comes in meanwhile keeps it in place', () => {
+  const h = createHeld();
+  const first = h.show('list', view(s('now', t(1), t(2), t(3))));
+  assert.deepEqual(h.asks('list'), []);
+  h.hold('list', [t(2)]);
+  assert.deepEqual(h.asks('list'), [{ id: 'a.md:2', raw: '- [ ] Task 2' }]);
+  const now = t(2, { raw: 'later' });
+  const second = h.show('list', { ...view(s('now', t(1), t(3)), s('later', now)), held: [now] }, first);
+  assert.deepEqual(list(second.sections), ['now: 1 2 3']);
+  assert.ok(h.has('a.md:2') && !h.has('a.md:1'));
+  // Another change, then someone else's.
+  h.hold('list', [now]);
+  assert.deepEqual(h.asks('list'), [{ id: 'a.md:2', raw: 'later' }]);
+  const down = { ...t(2, { raw: 'later' }), id: 'a.md:3' };
+  const third = h.show('list', { ...view(s('now', t(1), { ...t(3), id: 'a.md:4' }), s('later', down)), held: [down] }, second);
+  assert.deepEqual(list(third.sections), ['now: 1 2 3']);
+  assert.ok(h.has('a.md:3') && !h.has('a.md:2'));
+  assert.deepEqual(list(h.letGo().sections), ['now: 1 3', 'later: 2']);
+  assert.ok(!h.any());
+  assert.deepEqual(h.asks('list'), []);
+});
+
+test('it ends with the task, and with the list', () => {
+  const h = createHeld();
+  const first = h.show('list', view(s('now', t(1), t(2))));
+  h.hold('list', [t(2)]);
+  // Finished or deleted in the note.
+  assert.deepEqual(list(h.show('list', { ...view(s('now', t(1))), held: [null] }, first).sections), ['now: 1']);
+  assert.ok(!h.any());
+  h.hold('list', [t(1)]);
+  assert.deepEqual(h.asks('other'), []);
+  assert.deepEqual(list(h.show('other', view(s('x', t(5))), first).sections), ['x: 5']);
+  assert.ok(!h.any());
+});
+
+test('done, cancel, delete, work on and the order of pins act at once; tab is ↓ in the list', () => {
+  assert.match(js, /const AT_ONCE = \['done', 'cancel', 'delete', 'activate', 'pause', 'reopen', 'stay', 'pinUp', 'pinDown'\]/);
+  assert.deepEqual([BY_KEY.get('Tab'), BY_KEY.get('⇧Tab')], ['down', 'up']);
+  assert.equal(BY_KEY.get('⌘ArrowLeft'), 'before');
+});
