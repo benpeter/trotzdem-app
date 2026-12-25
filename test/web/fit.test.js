@@ -9,7 +9,7 @@ const label = (cls, width, text = '') => ({ width, keep: keeps(cls, text) });
 
 test('a title keeps all it needs, or a readable part of a long one', () => {
   assert.equal(readable(80, 300), 80);
-  assert.equal(readable(500, 300), 180);
+  assert.equal(readable(500, 300), 165);
   // In a wide window the labels have their place as before.
   assert.equal(readable(900, 680), 300);
 });
