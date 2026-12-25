@@ -46,8 +46,9 @@ note), so it is two patches that undo together.
 | Route | Does |
 | --- | --- |
 | `GET /api/view?view=&area=&project=&tag=&q=&group=&done=&period=` | a view (`focus`, `all`, `inbox`, `daily`, `weekly`, `monthly`, `done`): active task, sections (pinned first), counts; narrowed by the filter and the search words `q` if given; `group` (`due`, `area`, `project`, `tag`, `person`) puts its tasks in groups instead of its sections |
+| `POST /api/view` | the same with `{ view, filter }`. The filter there, as in every action, can have `held`: `[{ id, raw }]` of tasks the page keeps in their place; the answer's `held` has `{ was, now }` for each: the id asked for, and the task as it is now, or `null` when it is done or gone |
 | `GET /api/inbox` | the inbox view: unprocessed tasks, one section per file |
-| `GET /api/facets` | the areas, projects and free tags of open tasks, with counts, most used first |
+| `GET /api/facets` | the areas, projects and free tags of open tasks, with counts, most used first; `git`: the labels their pull requests give them, to filter by and not to give |
 | `GET /api/suggest?id=&raw=` | labels suggested for a task from similar tasks (or a chat model), keyed `4` to `0`, and where they came from (`neighbours`, `model`, `off`) |
 | `GET /api/settings` | this Mac's settings (the suggestion model, the bar per kind of label, the Reminders harvest), the models on offer, and Reminders: whether the helper is there, its lists once the harvest is on, or why not, and `top3`: the title of the top 3's list, whether it is in iCloud, or what is in the way |
 | `POST /api/settings` | `{ suggest: { model, bars: { area, project, tag, wf } }, reminders: { enabled, after, top3: { enabled } } }`, any part of it; loads a new model in the background, and puts the top 3 in Reminders or takes them out |
@@ -61,8 +62,9 @@ note), so it is two patches that undo together.
 | `POST /api/capture/text` | `{ text, title, url }`: a task from text selected in another app (`selectionTaskText` in `core/links.js`) |
 | `POST /api/github/accounts` | `{ token }`: adds the account it belongs to, in the place of tokens of the same login that read nothing more; the token goes to the keychain, and `github.added` of the settings says what it reads of the links |
 | `POST /api/github/remove` | `{ id }`: removes an account and its token |
-| `POST /api/act` | `{ id, raw, action, value, view, filter }`, or `items: [{ id, raw, value? }]` instead of `id` and `raw` for one action on several tasks: one undo, and a task that fails puts the ones before it back (`view` and `filter` pick the view the reply carries; also on capture, review and undo); actions: `activate`, `pause`, `done`, `cancel`, `delete` (takes the line out, with where you stopped; other lines under it move one level up), `top3`, `tier`, `due`, `start`, `scheduled`, `priority`, `wf`, `area`, `project`, `tags`, `repeat`, `title` (the text without tags, dates and link targets), `line` (all after the checkbox), `pin`, `pinUp`, `pinDown`, `link` (gives the task a block id if it has none), `where` (where you stopped on it, one line under the task). After `activate`, `pause` and a capture with `activate` the reply's `left` is the task that stopped being the active one, or null. An area, project or tag no open task has yet needs `create: true` |
+| `POST /api/act` | `{ id, raw, action, value, view, filter }`, or `items: [{ id, raw, value? }]` instead of `id` and `raw` for one action on several tasks: one undo, and a task that fails puts the ones before it back; with `subs: true` all their open subtasks too, and the reply's `count` says how many (`view` and `filter` pick the view the reply carries; also on capture, review and undo); actions: `activate`, `pause`, `done`, `cancel`, `delete` (takes the line out, with where you stopped; other lines under it move one level up), `sub` (`value` is the text of a new subtask, with `set` as in capture), `move` (`value` is the `{ id, raw }` of the task it goes under, or null for the top level), `top3`, `tier`, `due`, `start`, `scheduled`, `priority`, `wf`, `area`, `project`, `tags`, `repeat`, `title` (the text without tags, dates and link targets), `line` (all after the checkbox), `pin`, `pinUp`, `pinDown`, `link` (gives the task a block id if it has none), `where` (where you stopped on it, one line under the task). After `activate`, `pause` and a capture with `activate` the reply's `left` is the task that stopped being the active one, or null. An area, project or tag no open task has yet needs `create: true` |
 | `GET /api/task?block=&file=` | the task a link points at (`core/links.js`: `tro://task/<block id>?file=<path>`): the item, whether it is open, and its status |
+| `GET /api/tasks` | the open tasks another one can go under: `{ id, raw, text, note, of, parents }` |
 | `POST /api/capture` | `{ text, activate }`: a new task in the inbox; several lines become one |
 | `POST /api/done` | finishes the active task, as `done` in `/api/act` does: `{ done }`, its text, or null when there is none |
 | `POST /api/capture/mail` | `{ subject, messageId }` from Mail: an inbox task, the subject linking to the message |
@@ -98,6 +100,15 @@ models stay on the Mac.
 `web/links.js` puts the links of a task in the order they are on screen (`links`, `refs` and `web` of a task from the gateway,
 and the mail or Slack icon), for `→` `←` and for the frame `web/app.js` draws. A state icon and the reference behind it are one.
 
+`web/held.js` keeps a changed task in its place until the cursor leaves it. The gateway doesn't know of this: its view has the task where it
+belongs, or not at all, and the page puts the row back below the one that was above it. `load`, `act` and `undo` all go through `show`, so
+a refresh does it again; `syncSelection` lets go as soon as another row is selected. What acts at once is `AT_ONCE` in `web/app.js`.
+
+A subtask is a task line nested under another one. `parseFile` gives each task `parents` (ids, nearest first), `inherited` (the tier, area and
+project it takes from them) and `subs` (how many are done and open). `nest` in `core/views.js` puts subtasks below their parents in each section, as items with a `depth`, and
+decides where one has a place of its own, there with `of`, the parent's name. A move into another note writes there first and takes the lines out after;
+if that fails, the first write is undone.
+
 `web/commands.js` has every command of the full window once: its key, its name, when it makes sense, other words for it
 and what the key list says. The key handler, the hint bar, the key list (`?`) and the command palette (`⌘K`) read it; the last two are one card in the page; `RUN` in `web/app.js` does
 the work, and `Controller.command` in `mac/main.swift` what only the app can. A test fails when a key has no entry.
@@ -124,7 +135,8 @@ what the user saw. `asleep` in that file says since when a waiting task has a st
 happened later, by GitHub's times, brings it back. Conflicts have no time there; those found at the first look are old.
 Without an account GitHub CLI is asked for the names of its accounts, to offer them, never for a token. Whether a pull request is approved is worked out in `core/github.js`
 from GitHub's decision, the number of approvals the branch asks for (its protection and rulesets) and the current
-reviews of people who can write; never from what the user may do. An error keeps the last state and makes only that account
+reviews of people who can write; never from what the user may do. The label a task gets from its pull requests (`#git/…`, `gitTag` there) needs GitHub's `mergeStateStatus`
+for ready to merge, and those approvals too, as GitHub calls a pull request clean for someone who may merge without them. It is computed for each view and filter, and is in no note. An error keeps the last state and makes only that account
 wait. Finished pull requests are asked for once an hour. The rounds go by the clock, so sleep adds none.
 
 `server/sources.js` makes tasks of what a source says is new. A source answers two questions: what is new for me (`items`, each with
@@ -132,7 +144,7 @@ an id, the key of what it is about and a title), and which of those are over (`g
 it out where an open task has the key already, and takes an untouched line out again when its request is over, with undo.
 Which ids were offered and which lines were made is in `sources.json` next to the settings file, so a deleted task doesn't return.
 GitHub is the first source (`server/github-requests.js`): one search per kind that is on and account, with the requests' own times,
-of which only those after the switch was turned on count. A request that a search no longer finds isn't over for that; it is looked up, and only its state ends it.
+of which only those after the switch was turned on count. Failed checks and ready to merge have no time: what was so at an account's first look was before. A request that a search no longer finds isn't over for that; it is looked up, and only its state ends it.
 
 `server/plugins/`, in the download only, lets repositories on GitHub be sources ([plugins.md](plugins.md)). `manifest.js` checks what a plugin says of itself and puts its rights into words, `run.js` runs one call
 in a sandboxed process (`host.mjs` is what runs in there), `broker.js` makes its requests, `signin.js` does OAuth and tokens, and `index.js` installs, updates and removes, and hands what a plugin says is new to `server/sources.js`.

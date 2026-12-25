@@ -58,6 +58,8 @@ export const COMMANDS = [
   { id: 'pinUp', group: 'task', keys: ['O'], key: '⇧O', name: 'Move the pin up', one: true, when: (c) => one(c) && c.item.pinned },
   { id: 'pinDown', group: 'task', keys: ['P'], key: '⇧P', name: 'Move the pin down', one: true, when: (c) => one(c) && c.item.pinned },
   { id: 'edit', group: 'task', keys: ['e'], key: 'e', name: 'Edit…', hint: 'edit', words: 'rename title text change', one: true, when: one },
+  { id: 'breakDown', group: 'task', keys: ['b'], key: 'b', name: 'Break down into subtasks…', hint: 'break down', words: 'subtask add split child nested', one: true, when: one },
+  { id: 'move', group: 'task', keys: ['m'], key: 'm', name: 'Move under another task…', hint: 'move', words: 'subtask parent top level nest note', when: some },
   { id: 'link', group: 'task', after: (c) => Boolean(c.at), keys: ['l'], key: 'l', name: 'Open the link', hint: 'link', words: 'mail web url PR pull request issue', one: true, when: (c) => one(c) && Boolean(c.link) },
   { id: 'note', group: 'task', keys: ['o'], key: (c) => (inReview(c) ? 'o' : 'o ⌘⏎'), also: ['o', '⌘⏎'], name: (c) => (c.at ? `Open ${c.at.name}` : c.obsidian ? 'Open in Obsidian' : 'Open the note'), hint: (c) => (c.obsidian ? 'Obsidian' : 'note'), words: 'file markdown', one: true, when: one },
   { id: 'linkNext', group: 'task', keys: ['ArrowRight'], key: '→', name: (c) => (c.at ? 'Next link' : 'First link'), words: 'highlight', when: (c) => one(c) && c.links > 0 },
@@ -65,8 +67,8 @@ export const COMMANDS = [
   { id: 'copy', group: 'task', keys: ['⌘c'], key: '⌘C', name: 'Copy the text', hint: 'copy', when: some },
   { id: 'copyLink', group: 'task', keys: ['⇧⌘c'], key: '⇧⌘C', name: 'Copy a link to the task', words: 'url tro', when: some },
   { id: 'undo', group: 'task', keys: ['⌘z'], key: '⌘Z', name: 'Undo', hint: 'undo', words: 'back revert', when: (c) => c.undo },
-  { id: 'down', keys: ['ArrowDown', 'j', 'J'], key: '↓', menu: false },
-  { id: 'up', keys: ['ArrowUp', 'k', 'K'], key: '↑', menu: false },
+  { id: 'down', keys: ['ArrowDown', 'j', 'J', 'Tab'], key: '↓', menu: false },
+  { id: 'up', keys: ['ArrowUp', 'k', 'K', '⇧Tab'], key: '↑', menu: false },
   { id: 'first', keys: ['Home'], key: '↖', menu: false },
   { id: 'last', keys: ['End', '⌘ArrowRight'], key: '⌘→', menu: false },
   { id: 'before', keys: ['⌘ArrowLeft'], key: '⌘←', menu: false },
@@ -74,6 +76,7 @@ export const COMMANDS = [
   { id: 'new', group: 'find', keys: ['n'], key: 'n', name: 'New task…', hint: 'new', words: 'add create capture', when: () => true },
   { id: 'find', group: 'find', keys: ['/'], key: '/', name: 'Search…', hint: 'search', words: 'find', when: () => true },
   { id: 'filter', group: 'find', keys: ['⌘f'], key: '⌘F', name: 'Filter…', hint: 'filter', words: 'show only narrow', when: () => true },
+  { id: 'readyToMerge', group: 'find', name: 'PRs ready to merge', words: 'pull request github git filter merge', when: (c) => c.github },
   { id: 'group', group: 'find', keys: ['g'], key: 'g', name: 'Group by…', hint: 'group', words: 'sort', when: () => true },
 
   { id: 'tour', group: 'views', name: 'Show me how it works', words: 'tutorial welcome help start', when: (c) => c.tour === 'offer' },
@@ -145,6 +148,7 @@ export function commandsFor(c) {
   }));
 }
 
+const fourWeeks = (name) => name.replace('until in', 'for');
 // The second steps with fixed choices, found once something is typed: { id: 'due:t', of: 'due', press: 't', group, name, key }.
 export function choicesFor(c) {
   const out = [];
@@ -152,11 +156,11 @@ export function choicesFor(c) {
   if (some(c) && !over(c)) {
     const days = dayKeyLabels(c.today).map((label, i) => [String(i + 1), i ? WEEKDAYS[label] : 'tomorrow']);
     for (const [of, name, words] of [['due', 'Due', ''], ['start', 'Snooze until', 'defer postpone']]) {
-      for (const [press, day] of [['t', 'today'], ...days, ['w', 'next week'], ['m', 'next month']]) add(of, press, `${name} ${day}`, words);
+      for (const [press, day] of [['t', 'today'], ...days, ['w', 'next week'], ['m', 'in 4 weeks']]) add(of, press, fourWeeks(`${name} ${day}`), press === 'm' ? `${words} ${name} next month` : words);
     }
     // After w another w is w, so next Monday has its number.
     const monday = dayDiff(resolveDate('w', c.today), c.today);
-    if (c.items.some(isBack) || !all(c, (t) => t.wf)) for (const [press, day] of [...days, ...(monday > 4 ? [[String(monday), 'next week']] : []), ['m', 'next month']]) add('wait', press, `Wait until ${day}`, 'waiting ask again');
+    if (c.items.some(isBack) || !all(c, (t) => t.wf)) for (const [press, day] of [...days, ...(monday > 4 ? [[String(monday), 'next week']] : []), ['m', 'in 4 weeks']]) add('wait', press, fourWeeks(`Wait until ${day}`), 'waiting ask again');
     if (c.items.some((t) => t.due)) add('due', 'Backspace', 'No due date', 'clear remove');
     if (c.items.some((t) => t.start)) add('start', 'Backspace', 'No longer snoozed', 'clear remove');
     for (const [press, rule] of Object.entries(REPEAT_KEYS)) add('repeat', press, `Repeat ${rule}`, 'recurring');
@@ -238,19 +242,31 @@ export function find(typed, c, recent = []) {
     .map((r) => ({ ...r, score: r.score + (recent.includes(r.id) ? 0.5 : 0) })).sort((a, b) => b.score - a.score);
 }
 
+// The open subtasks that are not selected themselves, however deep.
+const outer = (tasks) => tasks.filter((t) => !t.parents?.some((id) => tasks.some((x) => x.id === id)));
+const openUnder = (tasks) => outer(tasks).reduce((n, t) => n + (t.subs?.open ?? 0), 0) - (tasks.length - outer(tasks).length);
+const openWords = (n) => (n > 1 ? `${n} open subtasks` : 'open subtask');
+// What x or - again does, after "x again": null when nothing is open under them, so nothing is asked.
+export function endQuestion(action, tasks) {
+  const n = openUnder(tasks);
+  return n > 0 ? `${action === 'done' ? 'finishes' : 'cancels'} ${tasks.length > 1 ? 'their' : 'its'} ${openWords(n)} too` : null;
+}
+
 // What ⌫ again does, after "⌫ again".
 export function deleteQuestion(tasks) {
   const several = tasks.length > 1;
   const repeats = tasks.filter((t) => t.recurring).length;
-  const under = tasks.reduce((n, t) => n + (t.under ?? 0), 0);
-  return `deletes ${several ? `${tasks.length} tasks` : 'this task'}${tasks.some((t) => t.where) ? ' and where you stopped' : ''}`
+  const under = outer(tasks).reduce((n, t) => n + (t.under ?? 0) - (t.subs?.lines ?? 0), 0);
+  const subs = openUnder(tasks);
+  const what = [several ? `${tasks.length} tasks` : 'this task', ...(subs ? [`${several ? 'their' : 'its'} ${openWords(subs)}`] : []), ...(tasks.some((t) => t.where) ? ['where you stopped'] : [])];
+  return `deletes ${what.slice(0, -1).join(', ')}${what.length > 1 ? ' and ' : ''}${what.at(-1)}`
     + (repeats ? `, also ${several ? `the repeats of ${repeats}` : 'its repeats'}` : '')
     + (under ? `; the ${under > 1 ? `${under} lines` : 'line'} under ${several ? 'them' : 'it'} ${under > 1 ? 'stay' : 'stays'}, one level up` : '');
 }
 
 // The key list (?): what a command does, or keys that are none; in the order it is read.
 export const HELP = [
-  { group: 'task', ids: ['down', 'up', 'first'], keys: '↑ ↓  j k', text: 'Move up or down' },
+  { group: 'task', ids: ['down', 'up', 'first'], keys: '↑ ↓  j k  tab', text: 'Move up or down' },
   { group: 'task', id: 'linkNext', text: 'Highlight next link in task' },
   { group: 'task', id: 'linkBack', text: 'Highlight previous link' },
   { group: 'task', id: 'before', text: 'Jump back to previous row' },
@@ -281,6 +297,8 @@ export const HELP = [
   { group: 'task', keys: '⌘N', text: 'Create new area, project, tag or person' },
   { group: 'task', id: 'wait', text: 'Mark waiting for, optionally until a date' },
   { group: 'task', id: 'edit', text: 'Edit task title' },
+  { group: 'task', id: 'breakDown', text: 'Break task down into subtasks' },
+  { group: 'task', id: 'move', text: 'Move task under another, or to the top level' },
   { group: 'task', id: 'copy', text: 'Copy task text' },
   { group: 'task', id: 'copyLink', text: 'Copy link to task' },
   { group: 'task', id: 'undo', text: 'Undo last change' },
@@ -353,40 +371,55 @@ export function keyList(typed, c) {
   }).filter((r) => r.score > 0).sort((a, b) => b.score - a.score);
 }
 
-// The hint bar: { key, label } of three keys that always stay in their place, three that fit the task and the view, how to get
-// back, and last the command palette, which has the others, as the key list does.
-export const hintBar = (c) => [...keysFor(c), { key: BY_ID.get('commands').key, label: hintOf('commands', c) }];
+// The hint bar: { key, label } of what one does here, the most used first (as many show as fit, web/app.css), then how to get
+// back, and last the command palette, which has all of them, as the key list does.
+export const hintBar = (c) => [
+  ...keysFor(c).filter((x, i, list) => x.key && list.findIndex((y) => y.key === x.key) === i), ...(c.marked ? [{ key: 'esc', label: 'just one' }] : wayBack(c)),
+  { key: BY_ID.get('commands').key, label: hintOf('commands', c) },
+];
+const wayBack = (c) => (c.tour === 'offer' && c.screen === 'focus' ? [{ key: 'esc', label: 'start empty' }] : c.back ? [{ key: 'esc', label: c.back }] : []);
+const TIER_KEYS = [['now', '1'], ['next', '2'], ['later', '3']];
 function keysFor(c) {
-  const h = (id) => ({ key: text(BY_ID.get(id).key, c), label: hintOf(id, c) });
-  const last = c.back ? [{ key: 'esc', label: c.back }] : [];
-  if (c.tour === 'offer' && c.screen === 'focus') return [{ key: '⏎', label: 'show me how it works' }, { key: 'esc', label: 'start empty' }, h('new')];
-  if (c.marked && !over(c)) return [...['done', 'due', 'start', 'wait', 'area'].map(h), { key: 'esc', label: 'just one' }];
+  // Of two keys for the note the shorter one is enough here.
+  const h = (id) => (typeof id === 'string' ? { key: id === 'note' ? 'o' : text(BY_ID.get(id).key, c), label: hintOf(id, c) } : id);
+  // The tiers a task can go to: in a review all but its own.
+  const tiers = (own = null) => {
+    const to = TIER_KEYS.filter(([name]) => name !== own);
+    return { key: to.map(([, key]) => key).join(' '), label: to.map(([name]) => name).join(', ') };
+  };
+  if (c.tour === 'offer' && c.screen === 'focus') return [{ key: '⏎', label: 'show me how it works' }, h('new')];
+  if (c.marked && !over(c)) return ['done', 'due', 'start', 'wait', tiers(), 'area', 'top3', 'project', 'tags', 'priority', 'move', 'cancel', 'delete'].map(h);
   const t = c.item;
   if (c.screen === 'done') {
-    return [...Object.entries(PERIOD_KEYS).map(([key, period]) => ({ key, label: PERIOD_LABELS[period] })), h('group'), ...(t ? [{ key: '⌘C', label: 'copy the list' }, h('done')] : []), ...last];
+    return [...Object.entries(PERIOD_KEYS).map(([key, period]) => ({ key, label: PERIOD_LABELS[period] })), h('group'), ...(t ? [{ key: '⌘C', label: 'copy the list' }, h('done')] : []), h('find')];
   }
-  if (t?.done) return [h('done'), h('new'), { key: '⇧X', label: 'hide what is done' }, ...last];
-  if (c.old) return [h('stay'), { key: '1 2 3', label: 'now, next, later' }, { key: '-', label: 'let go' }, h('done'), h('finish'), ...last];
+  if (t?.done) return [h('done'), h('new'), { key: '⇧X', label: 'hide what is done' }, h('copy'), h('find')];
+  if (c.old) return ['stay', tiers(), { key: '-', label: 'let go' }, 'done', 'finish', 'due', 'start', 'wait', 'edit'].map(h);
   if (c.question && !c.at) {
-    return [{ key: 'y', label: 'yes' }, { key: '⇧Y', label: 'another tag' }, { key: '⇧N', label: c.question.meeting ? 'no' : 'nobody' }, ...(t ? [h('activate'), h('done')] : []), ...last];
+    return [{ key: 'y', label: 'yes' }, { key: '⇧Y', label: 'another tag' }, { key: '⇧N', label: c.question.meeting ? 'no' : 'nobody' }, ...(t ? ['activate', 'done', 'start', 'new'] : ['new']).map(h)];
   }
   if (c.onUpdate) {
-    if (c.update.state === 'plugin') return [{ key: '⏎', label: 'show it' }, { key: '↓', label: 'to the tasks' }, ...last]; // download only
+    if (c.update.state === 'plugin') return [{ key: '⏎', label: 'show it' }, { key: '↓', label: 'to the tasks' }]; // download only
     const yes = c.updateBusy ? [] : [{ key: '⏎', label: c.update.ask ? 'yes' : c.update.state === 'link' ? 'open its page' : 'install' }];
     const news = ['out', 'link'].includes(c.update.state) ? [{ key: 'l', label: 'what’s new' }] : [];
-    return [...yes, ...news, { key: '↓', label: 'to the tasks' }, ...last];
+    return [...yes, ...news, { key: '↓', label: 'to the tasks' }];
   }
+  const review = c.reviewsDue.length && !inReview(c) ? ['review'] : [];
+  const elsewhere = ['inbox', 'all', 'find', 'review', 'group', 'filter'].filter((id) => id !== c.screen);
+  if (!t) return [...(inReview(c) ? ['finish'] : []), 'new', ...review, ...elsewhere].map(h);
   // The name of a link has only letters, digits and signs of an address.
-  const enter = c.at ? { key: '⏎ o', label: `open ${c.at.name}` } : h('activate');
-  const fits = [
-    ...(c.at && c.links > 1 ? [{ key: '← →', label: 'links' }] : []),
-    ...(inReview(c) ? [h('finish'), { key: 'j', label: 'keep' }] : []),
-    ...(isBack(t) ? [h('wait')] : []),
-    ...(t && !t.tier && !t.wf ? [{ key: '1 2 3', label: 'now, next, later' }, h('area')] : []),
-    ...(t?.overdue ? [h('due'), h('start')] : []),
-    ...(c.link && !c.at ? [h('link')] : []),
-    ...(t ? [h('due'), h('start'), h('wait'), h('top3')] : ['inbox', 'all', 'find'].filter((id) => id !== c.screen).map(h)),
-  ].filter((x, i, list) => list.findIndex((y) => y.key === x.key) === i);
-  const review = c.reviewsDue.length && !inReview(c) ? [h('review')] : [];
-  return [enter, h('done'), h('new'), ...fits.slice(0, 3 - review.length), ...review, ...last];
+  if (c.at) return [{ key: '⏎ o', label: `open ${c.at.name}` }, 'done', 'new', ...(c.links > 1 ? [{ key: '← →', label: 'links' }] : []), 'due', 'start', 'wait'].map(h);
+  const link = c.link ? ['link'] : [];
+  const more = ['edit', 'breakDown', 'move', 'area', 'project', 'tags', 'person', 'priority', 'repeat', 'pin', 'note', 'cancel', 'delete'];
+  const byScreen = {
+    inbox: [tiers(), 'area', ...link, 'due', 'start', 'wait', 'top3', 'done', 'delete', 'activate', 'project', 'tags', 'person', 'edit', 'breakDown', 'move', 'new'],
+    all: ['activate', 'done', ...link, 'note', tiers(), 'top3', 'start', 'due', 'wait', 'find', 'filter', 'group', 'new', ...more],
+    daily: [{ key: 'j', label: 'keep' }, 'top3', 'start', 'due', 'done', tiers(t.tier), 'finish', 'wait', ...link, ...more],
+    weekly: [{ key: 'j', label: 'keep' }, tiers(t.tier), 'done', 'due', 'start', 'finish', 'cancel', 'wait', ...link, ...more],
+  };
+  byScreen.monthly = byScreen.weekly;
+  if (isBack(t) && !inReview(c)) return ['wait', ...link, 'activate', 'done', 'new', 'start', 'due', ...more].map(h);
+  if (byScreen[c.screen]) return byScreen[c.screen].map(h);
+  return ['activate', 'done', ...(c.query ? ['all', 'find'] : []), ...(t.overdue ? ['due', 'start'] : []), ...(!t.tier && !t.wf ? [tiers(), 'area'] : []), ...link, 'new', ...review,
+    'top3', 'start', 'due', 'wait', tiers(), ...more, ...elsewhere].map(h);
 }

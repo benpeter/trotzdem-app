@@ -9,7 +9,7 @@ import { createApi } from '../../server/api.js';
 import { createGithub, openState } from '../../server/github.js';
 import { openSettings } from '../../server/settings.js';
 import { createSources, openOffers } from '../../server/sources.js';
-import { fakeGithub, issue, pr } from './fake-github.js';
+import { fakeGithub, issue, pr, ready } from './fake-github.js';
 
 const PRIYA = 'ghp_priya0000000000000000000000000000000';
 const OSKAR = 'ghp_oskar0000000000000000000000000000000';
@@ -301,4 +301,40 @@ test('the log has GitHub’s own reason, once, and names nobody and nothing', as
   s.tokens[PRIYA].fail = 'down';
   await s.next();
   assert.match(s.said.join('\n'), /account 1 \(token\), links: no connection/);
+});
+
+const clean = (n, x) => about(n, ready(x));
+const LATER = { mergeable: 'UNKNOWN', mergeStateStatus: 'UNKNOWN' };
+
+test('one of your pull requests is ready to merge: a task from the switch on, once, and until it is merged', async (t) => {
+  const nodes = { 'acme/web#2': ready() };
+  const s = await setup(t, { nodes, make: { enabled: true, ready: true }, asks: { ready: [clean(1), clean(4, LATER), clean(5, { statusCheckRollup: { state: 'PENDING' } })] } });
+  assert.deepEqual(s.texts(), [], 'ready before');
+  // GitHub had not worked out 4 yet: it was ready then.
+  s.asks.ready = [clean(1), clean(2), clean(3, LATER), clean(4), clean(6, { mergeStateStatus: 'BLOCKED' })];
+  await s.later();
+  assert.deepEqual(await s.lines(), ['- [ ] Merge: Title 2 [acme/web#2](https://github.com/acme/web/pull/2) ➕ 2026-12-15']);
+  // Checks run again: it stays, and stays one.
+  s.asks.ready = [clean(1)];
+  nodes['acme/web#2'] = ready({ headRefOid: 'c2', statusCheckRollup: { state: 'PENDING' } });
+  await s.later();
+  s.asks.ready = [clean(1), clean(2, { headRefOid: 'c2' })];
+  await s.later();
+  assert.equal((await s.lines()).length, 1);
+  s.asks.ready = [];
+  nodes['acme/web#2'] = pr({ state: 'MERGED', closedAt: AFTER });
+  await s.later();
+  assert.deepEqual(await s.lines(), []);
+});
+
+test('ready to merge is off at first, asks for your own pull requests only, and makes no task where an open one has the link', async (t) => {
+  const s = await setup(t);
+  assert.equal(s.settings.get().github.make.ready, false);
+  assert.ok(!s.fake.requests.flatMap((r) => r.searched).includes('ready'));
+  const LINK = '- [ ] Mine [acme/web#1](https://github.com/acme/web/pull/1)\n';
+  const on = await setup(t, { note: LINK, nodes: { 'acme/web#1': ready() }, make: { enabled: true, ready: true } });
+  on.asks.ready = [clean(1)];
+  await on.later();
+  assert.deepEqual(on.texts(), ['Mine']);
+  assert.match(on.fake.requests.map((r) => r.query).join(), /ready: search\([^)]*is:pr author:@me/);
 });

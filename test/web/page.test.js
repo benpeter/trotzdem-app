@@ -80,7 +80,7 @@ test('⌫ deletes only when it was asked for the same tasks, by a new press, and
 
 test('every key but ⌫, a click and a change of the view end the question', () => {
   const js = readFileSync(new URL('../../web/app.js', import.meta.url), 'utf8');
-  assert.match(js, /if \(deleting\.asked\(\) && id !== 'delete'\) \{\n {4}deleting\.cancel\(\);/);
+  assert.match(js, /if \(deleting\.asked\(\) && id !== asksTo\) \{\n {4}deleting\.cancel\(\);/);
   assert.match(js, /if \(deleting\.asked\(\) && !deleting\.asked\(deleteKey\(\)\)\) deleting\.cancel\(\);/);
 });
 

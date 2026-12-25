@@ -7,7 +7,7 @@ import { Vault } from '../../server/vault.js';
 import { createApi } from '../../server/api.js';
 import { createGithub, openState } from '../../server/github.js';
 import { openSettings } from '../../server/settings.js';
-import { comment, fakeGithub, issue, merged, pr } from './fake-github.js';
+import { comment, fakeGithub, issue, merged, pr, ready } from './fake-github.js';
 import { halfSaved } from './half-saved.js';
 
 const PRIYA = 'ghp_priya0000000000000000000000000000000';
@@ -812,4 +812,64 @@ test('a waiting task that is back stays back when another app saves its note', a
   s.clock.now += 60_000;
   await halfSaved(s.vault, 'a.md', () => {});
   assert.equal((await s.find('Header')).back, 'merged');
+});
+
+const TWO = `- [ ] Header ${link('acme/web#1')} #now\n- [ ] Footer ${link('acme/web#2')} #now #git/own\n- [ ] Bread #now\n`;
+const READY = '#git/ready-to-merge';
+
+test('the state as a label: shown, filtered, searched and grouped by like a tag, never in the note and never offered as one to give', async (t) => {
+  const s = await setup(t, TWO, { nodes: { 'acme/web#1': ready(), 'acme/web#2': pr({ statusCheckRollup: { state: 'FAILURE' } }) }, tokens: one().tokens });
+  const shown = async (filter) => (await s.call('GET', '/api/view', null, { view: 'all', ...filter })).body.sections.map((x) => [x.title, x.tasks.map((y) => y.text.split(' ')[0])]);
+  const flat = async (filter) => (await shown(filter)).flatMap(([, x]) => x);
+  assert.deepEqual([(await s.find('Header')).git, (await s.find('Footer')).git, (await s.find('Bread')).git], [READY, '#git/checks-failed', null]);
+  assert.deepEqual((await s.find('Header')).labels, []);
+  assert.deepEqual([await flat({ tag: READY }), await flat({ tag: '#git' }), await flat({ tag: '#git/own' })], [['Header'], ['Header', 'Footer'], ['Footer']]);
+  assert.deepEqual([await flat({ q: 'ready-to' }), await flat({ q: '#git/checks-failed foot' })], [['Header'], ['Footer']]);
+  assert.deepEqual(await shown({ group: 'tag' }), [['#git/checks-failed', ['Footer']], ['#git/own', ['Footer']], [READY, ['Header']], ['No tags', ['Bread']]]);
+  const { tags, git } = (await s.call('GET', '/api/facets')).body;
+  assert.deepEqual([tags, git], [[['#git/own', 1]], [['#git/checks-failed', 1], [READY, 1]]]);
+  await s.act('Header', 'due', '2026-12-20');
+  assert.ok(!(await readFile(join(s.dir, 'a.md'), 'utf8')).includes('ready'));
+  // Merged: no label any more.
+  s.nodes['acme/web#1'] = merged();
+  await s.later(5);
+  assert.equal((await s.find('Header')).git, null);
+  await s.post('/api/settings', { github: { enabled: false } });
+  assert.deepEqual([await flat({ tag: '#git' }), (await s.call('GET', '/api/facets')).body.git], [['Footer'], []]);
+});
+
+test('a tag of that name in the note is a tag like any other, and shows once', async (t) => {
+  const s = await setup(t, `- [ ] Header ${link('acme/web#1')} #now ${READY}\n`, { nodes: { 'acme/web#1': ready() }, tokens: one().tokens });
+  const x = await s.find('Header');
+  assert.deepEqual([x.labels, x.git], [[READY], null]);
+  assert.deepEqual((await s.call('GET', '/api/view', null, { group: 'tag' })).body.sections.map((y) => [y.title, y.tasks.length]), [[READY, 1]]);
+});
+
+test('an account that may not ask whether a pull request can be merged still reads its links', async (t) => {
+  const s = await setup(t, TWO, { nodes: { 'acme/web#1': ready(), 'acme/web#2': pr() }, tokens: { [PRIYA]: { login: 'priya', repos: ['acme/web'], noMerge: true } } });
+  await s.later(5);
+  assert.deepEqual([await s.states(), (await s.find('Header')).git, (await s.accounts())[0].state], [['acme/web#1 open', 'acme/web#2 open'], null, 'works']);
+});
+
+test('ready to merge brings a waiting task back once it is switched on, and stays while GitHub works it out again', async (t) => {
+  const s = await setup(t, waiting, { nodes: { 'acme/web#1': ready() }, tokens: one().tokens });
+  await s.later(5);
+  assert.equal((await s.find('Header')).back, null);
+  await s.post('/api/settings', { github: { back: { ready: true } } });
+  assert.equal((await s.find('Header')).back, 'ready to merge');
+  s.nodes['acme/web#1'] = ready({ mergeable: 'UNKNOWN', mergeStateStatus: 'UNKNOWN' });
+  await s.later(5);
+  assert.equal((await s.find('Header')).back, 'ready to merge');
+  s.nodes['acme/web#1'] = ready();
+  await s.later(5);
+  await s.act('Header', 'keep');
+  await s.later(5);
+  assert.equal((await s.find('Header')).back, null);
+  // Not any more, then again: that is new.
+  s.nodes['acme/web#1'] = ready({ mergeable: 'CONFLICTING', mergeStateStatus: 'DIRTY' });
+  await s.later(5);
+  assert.equal((await s.find('Header')).back, null);
+  s.nodes['acme/web#1'] = ready({ headRefOid: 'c2' });
+  await s.later(5);
+  assert.equal((await s.find('Header')).back, 'ready to merge');
 });

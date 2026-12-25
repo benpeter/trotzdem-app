@@ -2,6 +2,9 @@
 import { createServer } from 'node:http';
 
 export const pr = (x) => ({ __typename: 'PullRequest', state: 'OPEN', isDraft: false, closedAt: null, reviewDecision: null, mergeable: 'MERGEABLE', statusCheckRollup: null, headRefOid: 'c1', ...x });
+// The branch asks for nothing, which GitHub lets the account read.
+export const FREE = { baseRef: { branchProtectionRule: null, refUpdateRule: null, rules: { nodes: [] } } };
+export const ready = (x) => pr({ mergeStateStatus: 'CLEAN', ...FREE, ...x });
 export const issue = (x) => ({ __typename: 'Issue', state: 'OPEN', stateReason: null, closedAt: null, ...x });
 // hidden: the rules of its branch can not be read, which is an error beside the rest.
 // news: comments and reviews, given as a node's `news`; the answer has those since the time asked for.
@@ -12,6 +15,7 @@ export const merged = (closedAt = '2026-12-14T10:00:00Z') => pr({ state: 'MERGED
 // asks: what searches find for a token, by name: { review: [node], changes: [], assigned: [], mention: [], checks: [] }.
 // breaks: searches that fail, by name, with GitHub's error: { checks: { type, message } }, { checks: { status: 502 } } or { checks: 'slow' };
 // `over` is asking whether requests still stand. A search may not be null, so one that fails takes the whole answer with it.
+// noMerge: an account that may not ask for mergeStateStatus, which can't be null.
 // beside: errors that come with the data: [{ type, path, message }].
 // requests: per request the token and the references it asked for. now: the time on GitHub's clock;
 // most: how many references it can answer at once.
@@ -44,6 +48,7 @@ export async function fakeGithub(t, { nodes, tokens, now = Date.now }) {
         data[r] = {};
         for (const [, alias, n, since] of numbers) {
           const { news = [], hidden = false, ...node } = nodes[`${repo}#${n}`] ?? {};
+          if (!/mergeStateStatus/.test(query)) delete node.mergeStateStatus;
           const nodesSince = news.filter((x) => Date.parse(x.createdAt ?? x.submittedAt) >= Date.parse(since));
           data[r][alias] = node.__typename ? { ...node, timelineItems: { pageInfo: { hasPreviousPage: false }, nodes: nodesSince } } : null;
           if (hidden) errors.push({ type: 'FORBIDDEN', path: [r, alias, 'baseRef', 'branchProtectionRule'], message: 'Resource not accessible by personal access token' });
@@ -51,9 +56,10 @@ export async function fakeGithub(t, { nodes, tokens, now = Date.now }) {
         }
       }
     }
-    for (const [, name] of query.matchAll(/(\w+): search\(/g)) {
+    for (const [, name, fields] of query.matchAll(/(\w+): search\((.*?)(?=\w+: search\(|$)/gs)) {
       searched.push(name);
-      data[name] = { nodes: who?.asks?.[name] ?? [] };
+      // Its type comes only when asked for, as `... on PullRequest { __typename`.
+      data[name] = { nodes: (who?.asks?.[name] ?? []).map(({ __typename, ...x }) => (/on (PullRequest|Issue) \{ __typename/.test(fields) ? { __typename, ...x } : x)) };
     }
     const broken = [...searched, ...(/\bo0: /.test(query) ? ['over'] : [])].filter((name) => who?.breaks?.[name]).map((name) => [name, who.breaks[name]]);
     errors.push(...(who?.beside ?? []).filter((e) => searched.includes(e.path[0])));
@@ -69,6 +75,7 @@ export async function fakeGithub(t, { nodes, tokens, now = Date.now }) {
     if (who?.fail === 'slow down') return answer(403, { message: 'You have exceeded a secondary rate limit' }, { 'retry-after': '120' });
     if (who?.fail === 'redirect') return answer(307, {}, { location: '/elsewhere' });
     if (!who || who.fail === 'expired') return answer(401, { message: 'Bad credentials' });
+    if (who.noMerge && /mergeStateStatus/.test(query)) return answer(200, { data: null, errors: [{ type: 'FORBIDDEN', path: ['r0', 'n1', 'mergeStateStatus'], message: 'Resource not accessible by personal access token' }] });
     if (broken.some(([, x]) => x === 'slow')) return undefined;
     if (broken.some(([, x]) => x.status)) return answer(502, {});
     if (broken.length) return answer(200, { data: null, errors: broken.map(([name, x]) => ({ ...x, path: [name] })) });

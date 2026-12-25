@@ -29,16 +29,19 @@ function step(lines, i) {
   return inside(items[i], items[i + 1]) ?? steps[0] ?? '\t';
 }
 
-// The bullet for the task on line i of a note.
-export function whereLine(lines, i, text, { step: first = false } = {}) {
+// The indentation of what stands under the list item on line i, as the note has it.
+export function childIndent(lines, i) {
   const { indent, marker } = listItem(lines[i]);
   const by = step(lines, i);
   // Less than the width of the task's own bullet would not be under it.
-  const enough = by.includes('\t') ? by : by.padEnd(marker.length + 1);
-  return `${indent}${enough}${marker.length > 1 ? '-' : marker} ${first ? '👣' : '⏸️'} ${text}`;
+  return indent + (by.includes('\t') ? by : by.padEnd(marker.length + 1));
 }
+export const bulletOf = (line) => { const { marker } = listItem(line); return marker.length > 1 ? '-' : marker; };
 
-const INDENT_RE = /^[\s>]*/;
+// The bullet for the task on line i of a note.
+export const whereLine = (lines, i, text, { step: first = false } = {}) => `${childIndent(lines, i)}${bulletOf(lines[i])} ${first ? '👣' : '⏸️'} ${text}`;
+
+export const INDENT_RE = /^[\s>]*/;
 
 // How many of the lines after line i are nested under its list item, blank ones between them too.
 export function nested(lines, i) {
@@ -56,4 +59,17 @@ export function nested(lines, i) {
 export function outdent(lines, indent) {
   const first = lines.find((l) => l.trim())?.match(INDENT_RE)[0] ?? '';
   return lines.map((l) => (l.startsWith(first) ? indent + l.slice(first.length) : l.trim() ? indent + l.trimStart() : l));
+}
+
+// A task with all that is nested under it, from one indentation to another. What is deeper stays as much deeper, with tabs
+// where the new place has them.
+export function reindent(lines, from, to) {
+  return lines.map((l) => {
+    const [own] = l.match(INDENT_RE);
+    if (own.length === l.length && !l.includes('>')) return l;
+    const more = Math.max(0, columns(own) - columns(from));
+    const rest = own.startsWith(from) ? own.slice(from.length) : null;
+    const same = !to || !/\t/.test(to + rest) ? rest : null;
+    return to + (same ?? (to.includes('\t') ? '\t'.repeat(Math.floor(more / 4)) + ' '.repeat(more % 4) : ' '.repeat(more))) + l.slice(own.length);
+  });
 }

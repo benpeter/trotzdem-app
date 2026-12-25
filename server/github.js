@@ -6,11 +6,11 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { ymd } from '../core/dates.js';
-import { finished } from '../core/github.js';
+import { finished, gitTag } from '../core/github.js';
 import { githubRefs } from '../core/mentions.js';
 import { KINDS, STANDING, learn, reasons } from '../core/news.js';
 import { WF_TAG } from '../core/views.js';
-import { MAKES, kindsOf, lackOf, lacksIn, lookup, overWord, requestsIn, searches } from './github-requests.js';
+import { MAKES, RULES, kindsOf, lackOf, lacksIn, lookup, overWord, requestsIn, searches } from './github-requests.js';
 
 export const GITHUB = 'https://api.github.com/graphql';
 const SECOND = 1000;
@@ -30,16 +30,12 @@ const SPARE_POINTS = 50;
 // What GitHub's tokens look like; also keeps anything else on the clipboard from being sent.
 const TOKEN_RE = /^(gh[a-z]_|github_pat_)[A-Za-z0-9_]{20,}$/;
 
-const FIELDS = `fragment s on IssueOrPullRequest {
+const FIELDS = (merge) => `fragment s on IssueOrPullRequest {
   __typename
   ... on PullRequest {
-    state isDraft closedAt reviewDecision mergeable headRefOid statusCheckRollup { state }
+    state isDraft closedAt reviewDecision mergeable${merge ? ' mergeStateStatus' : ''} headRefOid statusCheckRollup { state }
     latestOpinionatedReviews(last: 10, writersOnly: true) { nodes { state submittedAt url commit { oid } author { login } } }
-    baseRef {
-      branchProtectionRule { requiredApprovingReviewCount requiresCodeOwnerReviews requireLastPushApproval }
-      refUpdateRule { requiredApprovingReviewCount requiresCodeOwnerReviews }
-      rules(first: 30) { nodes { repositoryRuleset { enforcement } parameters { ... on PullRequestParameters { requiredApprovingReviewCount requireCodeOwnerReview requireLastPushApproval } } } }
-    }
+    ${RULES}
     reviews(last: 10, states: [COMMENTED]) { nodes { id comments(first: 1) { totalCount nodes { url } } } }
   }
   ... on Issue { state stateReason closedAt }
@@ -56,7 +52,7 @@ const COMMITS = '... on PullRequest { commits(last: 10) { nodes { commit { oid a
 
 // What was read last (refs), which account reads which repository, and per waiting task since when each kind of news
 // brings it back (back), kept in a file. asleep: since when a waiting task has a start date to come. on: the kinds that were switched on in the last round.
-// make: since when each kind of request makes a task, and which failing checks were there before.
+// make: since when each kind of request makes a task, and which failing checks and ready pull requests were there before.
 export async function openState(file) {
   const state = { refs: {}, repos: {}, back: {}, asleep: {}, on: ['done'], make: {}, checked: null };
   try {
@@ -66,6 +62,8 @@ export async function openState(file) {
   }
   // The first builds of 1.2 knew merged and closed only.
   for (const [line, x] of Object.entries(state.back)) if (typeof x === 'string') state.back[line] = { done: x };
+  // Up to 1.7 with the indentation.
+  for (const part of ['back', 'asleep']) state[part] = Object.fromEntries(Object.entries(state[part]).map(([line, x]) => [line.trimStart(), x]));
   const write = async () => {
     await mkdir(dirname(file), { recursive: true });
     await writeFile(`${file}.new`, JSON.stringify(state));
@@ -82,8 +80,8 @@ export async function openState(file) {
 
 const repoOf = (key) => key.slice(0, key.indexOf('#'));
 const ownerOf = (key) => key.slice(0, key.indexOf('/'));
-// A task as it was: a block id, which a link or a pin adds, is no change to it.
-const lineOf = (t) => t.raw.replace(/ \^[a-zA-Z0-9-]+\s*$/, '');
+// A task as it was: a block id, which a link or a pin adds, is no change to it, nor is another place among the tasks.
+const lineOf = (t) => t.raw.trimStart().replace(/ \^[a-zA-Z0-9-]+\s*$/, '');
 
 // tasks: () => the open tasks; settings: () => { enabled, every, away, cli, accounts: [{ id, login }] }; save: (patch) => kept.
 // keychain: { get(id), set(id, token), remove(id) }, or null without the Mac app; cli: the accounts of GitHub CLI
@@ -222,15 +220,35 @@ export function createGithub({ api = GITHUB, tasks, repos, settings, save, state
 
   const sinceOf = (key) => new Date((Date.parse(state.refs[key]?.cursor) || now()) - OVERLAP).toISOString();
 
+  // The keys that may not ask whether a pull request can be merged now.
+  const noMerge = new Set();
+
   // Asks one account for references. Returns the ones it could not read, by why.
   async function read(a, token, keys, found) {
+    // It can't be null, so for an account that may not ask for it, it would take the pull request with it.
+    const refused = (errors) => !noMerge.has(token) && errors?.some((e) => e.path?.at(-1) === 'mergeStateStatus');
+    const again = () => { noMerge.add(token); return readOnce(token, keys); };
+    let answer;
+    try {
+      answer = await readOnce(token, keys);
+      if (refused(answer.errors)) answer = await again();
+    } catch (e) {
+      if (!refused(e.errors)) throw e;
+      answer = await again();
+    }
+    return sorted(a, keys, found, answer);
+  }
+  async function readOnce(token, keys) {
     const repos = [...new Set(keys.map(repoOf))];
     const query = `query { viewer { login } ${repos.map((repo, i) => {
       const [owner, name] = repo.split('/');
       const numbers = keys.filter((k) => repoOf(k) === repo).map((k) => k.slice(k.indexOf('#') + 1));
       return `r${i}: repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(name)}) { ${numbers.map((n) => `n${n}: issueOrPullRequest(number: ${n}) { ...s ${newsOf(sinceOf(`${repo}#${n}`))}${settings().back.commits ? ` ${COMMITS}` : ''} }`).join(' ')} }`;
-    }).join(' ')} } ${FIELDS}`;
-    const { data, server, errors, expires, until } = await ask(token, query);
+    }).join(' ')} } ${FIELDS(!noMerge.has(token))}`;
+    return ask(token, query);
+  }
+  function sorted(a, keys, found, { data, server, errors, expires, until }) {
+    const repos = [...new Set(keys.map(repoOf))];
     if (data.viewer?.login && !own.includes(data.viewer.login)) own.push(data.viewer.login);
     const notRead = new Map();
     for (const key of keys) {
@@ -411,16 +429,19 @@ export function createGithub({ api = GITHUB, tasks, repos, settings, save, state
         Object.assign(k, { state: 'works', fails: 0, until: r.until, limited: r.until > 0, expires: r.expires?.slice(0, 10) ?? null });
         // GitHub's clock against this one, by which the switches were set.
         const skew = now() - Date.parse(r.server);
-        const failing = [];
+        const first = {};
         for (const x of requestsIn(r.data, kinds, { login, mine })) {
           standing.add(x.id);
           const { since, before } = state.make[x.kind];
-          if (x.at === null) failing.push(x.id);
-          const old = x.at === null ? !before?.[a.id] || before[a.id].includes(x.id) : Date.parse(x.at) + skew < Date.parse(since) - SECOND;
+          if (x.at === null) (first[x.kind] ??= []).push(x.id);
+          const old = x.at === null ? x.unsure || !before?.[a.id] || before[a.id].includes(x.id) : Date.parse(x.at) + skew < Date.parse(since) - SECOND;
           if (!old) items.push(x);
         }
-        // Checks have no time: the ones that failed at the first look were before. One without them is no look.
-        if (state.make.checks && !r.lacks.checks && !state.make.checks.before?.[a.id]) (state.make.checks.before ??= {})[a.id] = failing;
+        // These have no time: what was so at the first look was before. One without them is no look.
+        for (const kind of ['checks', 'ready']) {
+          const m = state.make[kind];
+          if (m && !r.lacks[kind] && !m.before?.[a.id]) (m.before ??= {})[a.id] = first[kind] ?? [];
+        }
       } catch (e) {
         searchFailed(k, e, works.has(a.id));
         tell(list, a, 'requests', e.reason);
@@ -581,6 +602,11 @@ export function createGithub({ api = GITHUB, tasks, repos, settings, save, state
     // The full window opened: at most once a minute.
     opened: () => (on() && now() - tried >= MINUTE ? check({ force: true }) : Promise.resolve()),
 
+    // The label a task gets from the state of its pull requests, else null. A tag of that name in its note is that already.
+    tag(t) {
+      const tag = on() ? gitTag(refsOf(t).map((r) => state.refs[r.key])) : null;
+      return t.tags.includes(tag) ? null : tag;
+    },
     // The references of a task whose state is known, for the views.
     refs(t) {
       if (!on()) return [];

@@ -741,3 +741,44 @@ test('a new task takes the start date and the repeat rule that were typed with i
   assert.equal((await add([{ kind: 'repeat', value: 'sometimes' }])).status, 400);
   assert.equal((await add([{ kind: 'start', value: 'soon' }])).status, 400);
 });
+
+test('a task on hold comes along with the view after a change, wherever it belongs now', async () => {
+  const { call, find, file, act } = await setup({ 'a.md': '- [ ] A #now\n- [ ] B #now\n- [ ] C #now', 'b.md': '- [ ] D #now' });
+  const b = find('B');
+  const held = [{ id: b.id, raw: b.raw }];
+  const r = await act('B', 'start', '2027-01-04', { filter: { held } });
+  assert.deepEqual(r.body.sections.flatMap((s) => s.tasks.map((t) => t.text)), ['A', 'C', 'D']);
+  assert.deepEqual(r.body.held.map((h) => [h.was, h.now.text, h.now.deferred]), [['a.md:1', 'B', true]]);
+  const [{ now }] = r.body.held;
+  const again = (filter) => call('POST', '/api/view', { view: 'focus', filter });
+  const h = [{ id: now.id, raw: now.raw }];
+  assert.equal((await again({ held: h })).body.held[0].now.raw, now.raw);
+  assert.equal((await again({})).body.held, undefined);
+  // Undone, it is the same task still.
+  const u = await call('POST', '/api/undo', { filter: { held: h } });
+  assert.equal(u.body.held[0].now.raw, b.raw);
+  assert.match(await file('a.md'), /- \[ \] B #now\n/);
+});
+
+test('a task on hold is followed in its note: lines before it, another date, another title, and its end', async () => {
+  const { call, find } = await setup({ 'a.md': '- [ ] A #now\n- [ ] B #now 🛫 2027-01-04', 'b.md': '- [ ] B #now' });
+  const b = find('B');
+  const held = [{ id: 'a.md:1', raw: '- [ ] B #now 🛫 2027-01-04' }];
+  assert.ok(b);
+  const write = async (text) => { await writeFile(join(call.on.root, 'a.md'), text); await call.on.vault.rescan(); };
+  const get = async () => (await call('POST', '/api/view', { filter: { held } })).body.held[0].now;
+  await write('# New\n\n- [ ] A #now\n- [ ] B #now 🛫 2027-01-04');
+  assert.equal((await get()).id, 'a.md:3');
+  await write('- [ ] A #now\n- [ ] B #now 🛫 2027-02-01');
+  assert.equal((await get()).start, '2027-02-01');
+  await write('- [ ] A #now\n- [ ] Something else #now');
+  assert.equal(await get(), null, 'another task on that line is not it');
+  await write('- [ ] A #now\n- [x] B #now 🛫 2027-01-04');
+  assert.equal(await get(), null);
+});
+
+test('the daily review counts the top 3 of all areas', async () => {
+  const { call } = await setup({ 'a.md': '- [ ] A #now #top3 #a/home\n- [ ] B #now #top3 #a/work\n- [x] C #now #top3 ✅ 2026-12-15\n- [ ] D #now' });
+  assert.equal((await call('GET', '/api/view', undefined, { view: 'daily' })).body.counts.top3, 2);
+  assert.equal((await call('GET', '/api/view', undefined, { view: 'daily', area: 'home' })).body.counts.top3, 2);
+});

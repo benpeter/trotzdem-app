@@ -1,11 +1,11 @@
 // What is new on a pull request or issue, and which of it brings a waiting task back. server/github.js asks GitHub and
 // keeps what learn() returns; reasons() says it in words.
-import { backWord, finished, statusOf } from './github.js';
+import { backWord, finished, isReady, statusOf } from './github.js';
 
 // In the order they count: a task that is back shows the first.
-export const KINDS = ['done', 'changes', 'asked', 'approved', 'comments', 'conflicts', 'checks', 'commits'];
+export const KINDS = ['done', 'changes', 'asked', 'ready', 'approved', 'comments', 'conflicts', 'checks', 'commits'];
 // The ones that say how things are. They count from the first look on, the others only what comes after it.
-export const STANDING = ['done', 'changes', 'approved', 'conflicts'];
+export const STANDING = ['done', 'changes', 'ready', 'approved', 'conflicts'];
 // "9+" says enough.
 const KEEP = 30;
 
@@ -58,12 +58,17 @@ export function learn(before = {}, node, { time, server, mine }) {
     known.checked = changed ? { is: known.checks, head: node.headRefOid, found: before.first ? found('checks') : null } : was;
   }
 
+  // Before what follows fills in what is not known.
   if (known.conflicts === null) known.conflicts = before.conflicts ?? false;
   if (known.conflicts && !(before.conflicts && before.conflicted)) {
     known.conflicted = found('conflicts');
     // GitHub does not say since when; there at the first look, they are older than that.
     known.conflictsOld = !before.first;
   }
+
+  // While GitHub works it out again, it is as it was.
+  if (isReady(known)) known.ready = before.ready ?? found('ready');
+  else if (!(known.merge === 'unknown' && before.head === node.headRefOid)) delete known.ready;
 
   known.head = node.headRefOid;
   const commits = node.commits?.nodes.map((c) => c.commit) ?? [];
@@ -102,6 +107,7 @@ export function reasons(entry, links, on, after = null) {
     const { known } = l;
     const open = !finished(known);
     const { verdict, checked, pushed, asked } = known;
+    if (open && known.ready && counts('ready', known.ready)) add('ready', l, { word: 'ready to merge', text: 'ready to merge', at: known.ready, found: known.ready });
     if (open && verdict && verdict.is === known.review && counts(verdict.is, verdict.found, verdict.at ?? undefined)) {
       const word = verdict.is === 'approved' ? 'approved' : 'changes requested';
       add(verdict.is, l, { word, text: `${word}${people([verdict.by])}`, at: verdict.at, url: verdict.url ?? l.ref.url, found: verdict.found });

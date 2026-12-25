@@ -1,13 +1,15 @@
-import { dayKeyLabels, dayLabel, dueProximity, relativeLabel, resolveDate, ymd } from '/core/dates.js';
+import { addDays, dayKeyLabels, dayLabel, dueProximity, relativeLabel, resolveDate, ymd } from '/core/dates.js';
 import { hotkeyFromEvent, hotkeyLabel } from '/core/hotkeys.js';
 import { foldersText, parseFolders } from '/core/rules.js';
-import { BY_KEY, GROUPS, GROUP_KEYS, GROUP_LABELS, REPEAT_KEYS, REVIEW_KEYS, command, deleteQuestion, find, hintBar, keyList, ranked } from '/commands.js';
+import { BY_KEY, GROUPS, GROUP_KEYS, GROUP_LABELS, REPEAT_KEYS, REVIEW_KEYS, command, deleteQuestion, endQuestion, find, hintBar, hintOf, keyList, ranked } from '/commands.js';
 import { createCursor } from '/cursor.js';
 import { createDelete } from '/delete.js';
 import { ON_DONE, PERIOD_KEYS, PERIOD_LABELS, doneText, nothingIn } from '/done.js';
 import { focusLabel } from '/focus.js';
+import { createHeld, withSubtasks } from '/held.js';
 import { createIdle } from '/idle.js';
 import { linkStep, linkStops, linkWords } from '/links.js';
+import { moveOffers } from '/move.js';
 import { browse, modelNote, questionOf, shown as shownChoice, shownModel } from '/choice.js';
 import { LINKS, OPTIONS, PAGES, above, asCommands, firstOf, lacksOf, noteOf, pageName, pageRows, search as findSettings, settingRows, tabOf, delayLabel, nextDelay } from '/settings.js';
 import { asking, headline, inShort, notice, withThings } from '/meetings.js';
@@ -65,7 +67,8 @@ const BAR_STEP = 0.05;
 const SUGGEST_DELAY_MS = 350;
 const loadPrefs = () => {
   const saved = JSON.parse(localStorage.getItem('tro.prefs') ?? '{}');
-  return Object.fromEntries(OPTIONS.map(([key, , on]) => [key, saved[key] ?? on]));
+  // keysAt: where the bar with the keys stands.
+  return { ...Object.fromEntries(OPTIONS.map(([key, , on]) => [key, saved[key] ?? on])), keysAt: saved.keysAt === 'bottom' ? 'bottom' : 'top' };
 };
 
 const state = {
@@ -90,7 +93,7 @@ const state = {
   hotkeys: null,
   vaultName: 'vault',
   floaterTop3: localStorage.getItem('tro.floaterTop3') !== '0',
-  facets: { areas: [], projects: [], tags: [] },
+  facets: { areas: [], projects: [], tags: [], git: [] },
   filter: null,
   // Grouping of the full view: due, area, project, tag or person (core GROUPS).
   group: null,
@@ -145,17 +148,32 @@ const onScreen = () => state.screen !== 'focus';
 const inFocus = () => Boolean(state.view?.focus && !state.view.focus.lifted && ['focus', 'inbox', 'all'].includes(state.screen));
 const showsDone = () => state.doneToday === ymd(new Date());
 
-// The filter, the grouping and the search words ride along on every read and write of the full
+// The tasks that keep their place until the cursor leaves them (web/held.js). Each answer of the gateway comes in through show.
+const held = createHeld();
+const show = (v) => { state.view = held.show(listKey(), v, state.view); };
+// What the change of a task does at once; after any other its row waits for the cursor to leave.
+const AT_ONCE = ['done', 'cancel', 'delete', 'activate', 'pause', 'reopen', 'stay', 'pinUp', 'pinDown', 'move'];
+const changing = (action, items) => (AT_ONCE.includes(action) ? held.drop() : action === 'sub' && !held.any() ? null : held.hold(listKey(), withSubtasks(items, state.view.sections)));
+function letGo() {
+  const at = rows()[state.selIndex];
+  state.view = held.letGo();
+  // The same row of a task that is listed twice.
+  const i = rows().findIndex((r) => r.item.id === at?.item.id && r.section === at.section);
+  if (i >= 0) state.selIndex = i;
+}
+
+// The filter, the grouping, the search words and the tasks on hold ride along on every read and write of the full
 // view; the floater shows everything.
 const filterParams = () => (state.mode === 'full'
   ? { ...state.filter, ...(state.group ? { group: state.group } : {}), ...(state.query.trim() ? { q: state.query.trim() } : {}),
-    ...(inDone() ? { period: state.period } : showsDone() ? { done: 1 } : {}) } : {});
+    ...(inDone() ? { period: state.period } : showsDone() ? { done: 1 } : {}), ...(held.asks(listKey()).length ? { held: held.asks(listKey()) } : {}) } : {});
 
 // quiet: the notes changed by themselves, so the cursor following its task is no jump.
 async function load({ quiet = false } = {}) {
   try {
-    const query = new URLSearchParams({ ...(state.mode === 'full' && onScreen() ? { view: state.screen } : {}), ...filterParams() });
-    state.view = await request(`/api/view?${query}`);
+    const filter = filterParams();
+    const name = state.mode === 'full' && onScreen() ? { view: state.screen } : {};
+    show(await (filter.held ? request('/api/view', { ...name, filter }) : request(`/api/view?${new URLSearchParams({ ...name, ...filter })}`)));
     if (state.mode === 'full') loadFacets();
     if (quiet) cursor.changed();
     render();
@@ -184,15 +202,22 @@ function rows() {
   return list;
 }
 
+// The tasks on hold go where they belong once the cursor is on another row. While several are selected, they wait for all.
 function syncSelection() {
+  follow();
+  if (!held.any() || (!onTop() && [state.selId, ...(state.marked ?? [])].some(held.has))) return;
+  letGo();
+  follow();
+}
+function follow() {
   const list = rows();
   const items = list.map((r) => r.item);
-  const follow = (id) => movedId(id, state.shown, items);
+  const idNow = (id) => movedId(id, state.shown, items);
   const on = onTop();
-  state.selId = follow(state.selId);
-  state.anchorId = follow(state.anchorId);
-  if (state.link) state.link.id = follow(state.link.id);
-  if (state.marked) state.marked = new Set([...state.marked].map(follow));
+  state.selId = idNow(state.selId);
+  state.anchorId = idNow(state.anchorId);
+  if (state.link) state.link.id = idNow(state.link.id);
+  if (state.marked) state.marked = new Set([...state.marked].map(idNow));
   state.shown = items;
   if (state.selId === null) state.marked = null;
   // A task grouped under two tags is listed twice: stay on the row you are on.
@@ -320,7 +345,7 @@ function dateTitle(today) {
 // Why a task is back, one reason a line, with who and when.
 const newsText = (t) => t.news.reasons.map((r) => `${r.name}: ${r.text}${r.at ? `, ${timeLabel(r.at)}` : ''}`).join('\n');
 
-function meta(t, at, { tier = false, top3 = false, pin = true, wf = true } = {}) {
+function meta(t, at, { tier = false, pin = true, wf = true } = {}) {
   const out = [];
   if (t.back) out.push(`<span class="back ${t.back.replaceAll(' ', '-')} ${t.news.kind}" title="${esc(newsText(t))}">${esc(t.back)}</span>`);
   else if (t.ask) out.push(`<span class="back" title="It waited until ${esc(relativeLabel(t.start, state.view.today))} · w waits on">ask again</span>`);
@@ -331,19 +356,22 @@ function meta(t, at, { tier = false, top3 = false, pin = true, wf = true } = {})
   else if (t.slack) out.push(framed(`<a class="slack" href="${esc(t.slack)}" title="${state.slack ? 'Open in Slack' : 'Open the link'} (l)">${BUBBLE}</a>`));
   if (t.hub) out.push(`<a class="hub" href="${esc(t.hub)}" title="Open on GitHub" aria-label="Open on GitHub">${octicon(['mark-github', ''])}</a>`);
   if (pin && t.pinned) out.push('<span class="tag pin">pinned</span>');
-  if (top3 && t.top3) out.push('<span class="tag">top 3</span>');
   if (wf && t.wf) out.push('<span class="tag waiting">waiting</span>');
   for (const a of t.agenda) out.push(`<span class="tag">@${esc(a)}</span>`);
   for (const x of t.labels.filter((l) => !l.startsWith('#agenda/'))) out.push(`<span class="tag">${esc(x)}</span>`);
-  if (t.project) out.push(`<span class="tag">+${esc(t.project)}</span>`);
+  if (t.git) out.push(`<span class="tag git" title="From GitHub, not in your note">${esc(t.git)}</span>`);
+  if (t.subs?.all) out.push(`<span class="tag subs" title="${t.subs.done} of ${t.subs.all} subtasks done">${t.subs.done}/${t.subs.all}</span>`);
+  // Under its parent it says only what is its own.
+  const own = (key) => t[key] && !(t.depth && t.inherited?.[key] === t[key]);
+  if (own('project')) out.push(`<span class="tag">+${esc(t.project)}</span>`);
   if (t.recurrence) out.push(`<span title="${esc(t.recurrence)}">↻</span>`);
   if (t.age) out.push(`<span>${t.age} days old</span>`);
   if (t.done && inDone() && state.group) out.push(`<span>${esc(dayLabel(t.doneOn))}</span>`);
   if (t.deferred && !t.done) out.push(`<span>from ${esc(relativeLabel(t.start, state.view.today))}</span>`);
   if (t.dueLabel && !t.done) out.push(`<span class="when ${dueProximity(t.due, state.view.today)}">${CALENDAR}${esc(t.dueLabel)}</span>`);
-  if (t.area) out.push(`<span>${esc(t.area)}</span>`);
-  else if (inInbox() && t.areaGuess) out.push(`<span class="guess" title="from its folder, added when you process it">${esc(t.areaGuess)}</span>`);
-  else if (inInbox()) out.push('<span class="guess">no area</span>');
+  if (t.area) out.push(own('area') ? `<span>${esc(t.area)}</span>` : '');
+  else if (inInbox() && !t.depth && t.areaGuess) out.push(`<span class="guess" title="from its folder, added when you process it">${esc(t.areaGuess)}</span>`);
+  else if (inInbox() && !t.depth) out.push('<span class="guess">no area</span>');
   if (tier) out.push(`<span class="tier">${t.active ? 'active' : (t.tier ?? 'inbox')}</span>`);
   return out.join('');
 }
@@ -424,23 +452,48 @@ const ENVELOPE = '<svg viewBox="0 0 12 9" aria-hidden="true"><rect x="0.6" y="0.
 const BUBBLE = '<svg viewBox="0 0 12 10" aria-hidden="true"><path d="M2 0.6h8a1.4 1.4 0 0 1 1.4 1.4v4.2a1.4 1.4 0 0 1-1.4 1.4H5.4L2.8 9.4V7.6H2'
   + 'A1.4 1.4 0 0 1 0.6 6.2V2A1.4 1.4 0 0 1 2 0.6z"/></svg>';
 
+// A task of today's top 3 wears a podium, in front of its text.
+const PODIUM = '<span class="podium" role="img" aria-label="Top 3" title="Top 3"><svg viewBox="0 0 14 12" aria-hidden="true"><path d="M5 1h4v11H5zM.5 5h4v7h-4zM9.5 7h4v5h-4z"/></svg></span>';
+const podium = (t) => (t.top3 && !t.done ? PODIUM : '');
+
 // What l opens: the task's mail, Slack or web link, else its first GitHub reference when those are links.
 // A task that is back opens where its news is.
 const linkOf = (t) => (t?.news && t.news.kind !== 'done' ? t.news.url : t?.link) ?? (state.prefs.ghLinks ? t?.links[0]?.url : null) ?? null;
 
 // The question before a delete, in the place of the suggestions.
 const deleting = createDelete();
+// What it asks about: delete, or done and cancel of a task with open subtasks.
+let asksTo = 'delete';
 const deleteKey = () => targets().map((t) => `${t.id}\n${t.raw}`).join('\n') || null;
-const deleteStrip = (sel) => (sel && deleting.asked() ? `<div class="suggest ask" role="alert"><span><b>⌫ again</b>${esc(deleteQuestion(targets()))}</span></div>` : '');
+const question = () => (asksTo === 'delete' ? deleteQuestion(targets()) : endQuestion(asksTo, targets()) ?? '');
+const deleteStrip = (sel) => (sel && deleting.asked() ? `<div class="suggest ask" role="alert"><span><b>${command(asksTo).key} again</b>${esc(question())}</span></div>` : '');
+// All open subtasks go along; one that is selected itself counts once.
+const withSubs = (items) => (items.some((t) => t.subs?.open) ? { subs: true } : {});
 
 function deleteTasks({ key, repeat = false }) {
   const items = targets();
   if (!items.length) return null;
+  if (asksTo !== 'delete') deleting.cancel();
+  asksTo = 'delete';
   // From the command palette (⌘K) it always asks.
   if (key !== 'Backspace') deleting.ask(deleteKey());
-  else if (deleting.press(deleteKey(), repeat) === 'delete') return actOn(items, 'delete');
+  else if (deleting.press(deleteKey(), repeat) === 'delete') return actOn(items, 'delete', undefined, withSubs(items));
   render();
   return null;
+}
+
+// x and -: a task with open subtasks asks first, and the same key again takes them along.
+function endTasks(action, items, more = {}, { repeat = false } = {}) {
+  if (endQuestion(action, items) && !(asksTo === action && deleting.asked(deleteKey()))) {
+    if (repeat) return null;
+    asksTo = action;
+    deleting.ask(deleteKey());
+    render();
+    return null;
+  }
+  if (repeat && deleting.asked()) return null;
+  deleting.cancel();
+  return actOn(items, action, undefined, { ...withSubs(items), ...more });
 }
 
 // The suggestions for a task, under it: placed over the next row, so nothing moves when they come.
@@ -455,19 +508,21 @@ function suggestStrip(t, sel) {
     + `<span class="lead">suggest</span>${s.items.map((x) => `<span data-key="${x.key}"><b>${x.key}</b>${esc(x.label)}</span>`).join('')}</div>`;
 }
 
+// Its parent, where a subtask stands by itself.
+const parentName = (name) => (name ? ` <span class="of" title="Subtask of ${esc(name)}">${esc(name)}</span>` : '');
 const marked = (t) => (state.marked?.has(t.id) ? ' marked' : '');
-const row = (t, i, sel, opts) => `<div class="row${sel ? ' sel' : ''}${marked(t)}${t.wf ? ' wf' : ''}${t.done && !inDone() ? ' done' : ''}" data-i="${i}">`
+const row = (t, i, sel, opts) => `<div class="row${sel ? ' sel' : ''}${marked(t)}${t.wf ? ' wf' : ''}${t.done && !inDone() ? ' done' : ''}" data-i="${i}"${t.depth ? ` style="--depth: ${t.depth}"` : ''}>`
   + `<span class="prio">${PRIORITY_MARK[t.priority] ?? ''}</span>`
-  + `<span class="text">${t.done && !inDone() ? `<s>${textHtml(t, { at: sel && linkAt() })}</s>` : textHtml(t, { at: sel && linkAt() })}${t.step && !t.done ? `<span class="step" title="The first small step">${esc(whereText(t))}</span>` : ''}</span>`
+  + `<span class="text">${podium(t)}${t.done && !inDone() ? `<s>${textHtml(t, { at: sel && linkAt() })}</s>` : textHtml(t, { at: sel && linkAt() })}${t.step && !t.done ? `<span class="step" title="The first small step">${esc(whereText(t))}</span>` : ''}${parentName(t.of)}</span>`
   + `<span class="meta">${meta(t, sel && linkAt(), opts)}</span>${suggestStrip(t, sel)}</div>`;
 
 // Where you stopped, or the first small step.
 const whereText = (t) => (t.step ? `First: ${t.where}` : t.where);
 const activeCard = (t, sel) => `<div class="active-card${sel ? ' sel' : ''}${marked(t)}" data-i="0">`
   + '<div class="eyebrow">Working on</div>'
-  + `<div class="title">${textHtml(t, { at: sel && linkAt() })}</div>`
+  + `<div class="title">${podium(t)}${textHtml(t, { at: sel && linkAt() })}${parentName(t.parent?.text)}</div>`
   + (t.where ? `<div class="where" title="${esc(t.where)}">${esc(whereText(t))}</div>` : '')
-  + `<div class="meta">${meta(t, sel && linkAt(), { top3: true })}</div>${suggestStrip(t, sel)}</div>`;
+  + `<div class="meta">${meta(t, sel && linkAt())}</div>${suggestStrip(t, sel)}</div>`;
 
 function sectionTitle(id) {
   if (id === 'picked') return 'Picked';
@@ -496,7 +551,7 @@ const asked = () => meetingsHere().find((m) => m.questions.length)?.questions[0]
 const meetingOf = (item) => meetingsHere().find((m) => state.view.sections.some((s) => s.meeting === m.id && s.tasks.some((t) => t.id === item?.id)));
 async function meeting(body, message) {
   try {
-    state.view = await request('/api/meetings', { ...body, view: state.screen, filter: filterParams() });
+    show(await request('/api/meetings', { ...body, view: state.screen, filter: filterParams() }));
     render();
     if (message) toast(message);
   } catch (e) {
@@ -645,7 +700,6 @@ function comeBack() {
 }
 
 function renderList() {
-  syncSelection();
   if (rows().length) cursor.settle(listKey(), state.selIndex);
   if (!linkAt()) state.link = null;
   if (!state.link && !onTop()) el.said.textContent = '';
@@ -680,7 +734,7 @@ function renderList() {
       if (!meeting || state.group || v.meetings.find((m) => m.id === meeting)?.names.length > 1) html += `<div class="label">${esc(sectionTitle(section))}</div>`;
     }
     html += row(r.item, i, i === state.selIndex && !onTop(), {
-      tier: section === 'picked', pin: section !== 'pinned', wf: section !== 'waiting', top3: state.screen === 'daily',
+      tier: section === 'picked' || (r.item.depth ? r.item.tier !== (r.item.inherited?.tier ?? null) : held.has(r.item.id)), pin: section !== 'pinned', wf: section !== 'waiting',
     });
   }
   headsTo();
@@ -704,16 +758,23 @@ function renderList() {
 
 const k = (key, label) => `<b>${key}</b> ${label}`;
 const lead = (label) => `<span class="lead">${label}</span>`;
-const hintLine = (...parts) => parts.map((x) => `<span class="h">${x}</span>`).join('');
+// One line of one height: as many keys as fit, in their order (web/app.css); beside them the way back and the command palette,
+// which always show.
+const hintLine = (...parts) => {
+  const back = (x) => x.startsWith('<b>esc</b>');
+  const line = (list) => list.map((x) => `<span class="h">${x}</span>`).join('');
+  return `<div class="keys">${line(parts.filter((x) => !back(x)))}</div><div class="ways">${line(parts.filter(back))}`
+    + `<button type="button" class="menu" tabindex="-1">${k(command('commands').key, hintOf('commands'))}</button></div>`;
+};
 
 function hints() {
   const c = state.chord;
   if (c === 'due' || c === 'start') {
-    return hintLine(lead(forTasks(c === 'due' ? 'Due' : 'Snooze until')), k('t', 'today'), ...dayKeyLabels(state.view.today).map((label, i) => k(i + 1, label)), k('5–9', 'in days'), k('w', 'next week'), k('m', 'next month'), k('e', 'type it'), k('⌫', 'clear'), k('esc', 'back'));
+    return hintLine(lead(forTasks(c === 'due' ? 'Due' : 'Snooze until')), k('t', 'today'), ...dayKeyLabels(state.view.today).map((label, i) => k(i + 1, label)), k('w', 'next week'), k('m', 'in 4 weeks'), k('e', 'type it'), k('⌫', 'clear'), k('5–9', 'in days'), k('esc', 'back'));
   }
   if (c === 'until') {
     const n = state.until.items.length;
-    return hintLine(lead(n > 1 ? `${n} tasks wait until` : 'Waiting until'), ...dayKeyLabels(state.view.today).map((label, i) => k(i + 1, label)), k('5–9', 'in days'), k('m', 'next month'), k('e', 'type it'), k('⏎', 'no day'));
+    return hintLine(lead(n > 1 ? `${n} tasks wait until` : 'Waiting until'), ...dayKeyLabels(state.view.today).map((label, i) => k(i + 1, label)), k('m', 'in 4 weeks'), k('e', 'type it'), k('5–9', 'in days'), k('esc', 'no day'));
   }
   if (c === 'priority') return hintLine(lead(forTasks('Priority')), k('1', 'highest'), k('2', 'high'), k('3', 'medium'), k('4', 'low'), k('5', 'lowest'), k('0 ⌫', 'none'), k('esc', 'back'));
   if (c === 'review') return hintLine(lead('Review'), k('d', 'daily'), k('w', 'weekly'), k('m', 'monthly'), k('x', 'what did I get done'), k('esc', 'back'));
@@ -737,6 +798,7 @@ function hints() {
     if (p.giveUp) return hintLine(k('-', 'again cancels the task'), k('esc', 'keep it'));
     return hintLine(k('⏎', 'save'), ...(el.input.value.trim() ? [] : [k('-', 'give the task up')]), k('esc', 'skip'));
   }
+  if (p?.kind === 'sub') return hintLine(...(el.offers.hidden ? [] : [k('tab', 'takes it'), k('↑ ↓', 'choose')]), k('⏎', !el.input.value.trim() ? 'done' : !el.offers.hidden && p.pick >= 0 ? 'takes it' : 'add, then the next'), k('esc', el.offers.hidden ? 'done' : 'no list'));
   if (p?.kind === 'area') return hintLine(k('⏎', 'create'), k('esc', 'cancel'));
   const open = !el.offers.hidden;
   const choose = open ? [k('tab', 'takes it'), k('↑ ↓', 'choose')] : [];
@@ -746,11 +808,21 @@ function hints() {
     return hintLine(...choose, k('⏎', open && p.pick >= 0 ? 'takes it' : PROMPT_ENTER[p.kind] ?? 'save'), ...(NEW_KEY[p.kind] ? [k('⌘N', NEW_KEY[p.kind])] : []), k('esc', 'cancel'));
   }
   if (p) return hintLine(...choose, k('⏎', 'save'), k('esc', 'cancel'));
-  if (deleting.asked()) return hintLine(k('⌫', targets().length > 1 ? `delete ${targets().length} tasks` : 'delete'), k('esc', 'keep'));
-  const where = state.marked ? [lead(`${targets().length} tasks`)] : onScreen() ? [lead(SCREENS[state.screen])] : [];
-  const bar = hintBar(commandContext()).map(({ key, label }) => k(key, label));
-  const palette = bar.pop();
-  return `${hintLine(...where, ...bar)}<button type="button" class="menu" tabindex="-1">${palette}</button>`;
+  if (deleting.asked()) {
+    const verb = { delete: 'delete', done: 'finish all', cancel: 'cancel all' }[asksTo];
+    return hintLine(k(command(asksTo).key, asksTo === 'delete' && targets().length > 1 ? `delete ${targets().length} tasks` : verb), k('esc', 'keep'));
+  }
+  const where = state.marked ? [lead(`${targets().length} tasks`)] : [];
+  return hintLine(...where, ...hintBar(commandContext()).slice(0, -1).map(({ key, label }) => k(key, label)));
+}
+
+// Under the title line, or at the bottom of the window.
+function placeKeys() {
+  const at = state.prefs.keysAt;
+  if (el.hints.dataset.at === at) return;
+  el.hints.dataset.at = at;
+  if (at === 'top') $('#full .bar').after(el.hints);
+  else $('#full').append(el.hints);
 }
 
 // Scrolls to what is selected, when that changed or a key was pressed; what comes in meanwhile leaves the list where the
@@ -770,6 +842,7 @@ function reveal() {
 }
 
 function renderFull() {
+  syncSelection();
   const v = state.view;
   const c = v.counts;
   const q = state.prompt?.kind !== 'find' ? state.query.trim() : '';
@@ -780,13 +853,15 @@ function renderFull() {
     + (state.group ? ` <span class="filter">by ${esc(GROUP_LABELS[state.group])}</span>` : '')
     + (q ? ` <span class="filter">“${esc(q)}”</span>` : '');
   if (inAll()) {
-    const n = v.sections.reduce((sum, s) => sum + s.tasks.length, 0);
+    const n = new Set(v.sections.flatMap((s) => s.tasks.map((t) => t.id))).size;
     el.counts.textContent = `${n} ${n === 1 ? 'task' : 'tasks'}`;
   } else if (inDone()) el.counts.textContent = `${v.done?.count ?? 0} done`;
   else if (inInbox()) el.counts.textContent = c.inbox ? `${c.inbox} to process` : 'all processed';
   else if (inReview()) {
-    const n = v.sections.reduce((sum, s) => sum + s.tasks.length, 0);
-    el.counts.textContent = `${n} to review · last ${v.review.last ? dateTitle(v.review.last) : 'never'}`;
+    const n = new Set(v.sections.flatMap((s) => s.tasks.map((t) => t.id))).size;
+    // More than three is possible.
+    const top3 = state.screen === 'daily' ? [`top 3: ${c.top3 > 3 ? `${c.top3} tasks` : `${c.top3} of 3`}`] : [];
+    el.counts.textContent = [`${n} to review`, ...top3, `last ${v.review.last ? dateTitle(v.review.last) : 'never'}`].join(' · ');
   } else {
     const due = v.reviewsDue?.length ? [`<span class="due">${esc(v.reviewsDue.join(', '))} review due</span>`] : [];
     if (v.noAccount) due.push('<span class="due">GitHub needs an account: ⌘,</span>');
@@ -796,7 +871,15 @@ function renderFull() {
   renderList();
   reveal();
   renderPrompt();
+  placeKeys();
   el.hints.innerHTML = hints();
+  // The choices of a menu are all there: what doesn't fit the line hangs over the list, so nothing below moves.
+  el.hints.classList.toggle('menu-open', Boolean(state.chord));
+  const [keys, ways] = el.hints.children;
+  const over = Boolean(state.chord) && keys.offsetHeight > 30;
+  el.hints.classList.toggle('over', over);
+  // Its other lines run under the way back too.
+  if (over) keys.prepend(ways);
   renderSettings();
   if (state.commands) renderCommands();
 }
@@ -804,13 +887,13 @@ function renderFull() {
 function renderFloater() {
   const v = state.view;
   const a = v.active;
-  const list = state.floaterTop3 ? v.sections.filter((s) => s.id === 'pinned' || s.id === 'top3').flatMap((s) => s.tasks) : [];
+  const list = state.floaterTop3 ? v.sections.filter((s) => s.id === 'pinned' || s.id === 'top3').flatMap((s) => s.tasks.filter((t) => !t.depth)) : [];
   const met = inShort(v.meetings ?? []);
   const cls = (t) => [t.pinned && 'pin', t.overdue && 'late'].filter(Boolean).join(' ');
   el.floater.innerHTML = `<div class="f-inner${list.length ? ' with-list' : ''}${a?.where && !met ? ' with-where' : ''}" style="--n: ${list.length}">`
     + `<div class="f-active${met ? ' meeting' : a ? '' : ' empty'}"><span class="dot"></span><span class="txt">${met ? esc(met) : a ? textHtml(a, { brief: true }) : 'Nothing in progress'}</span></div>`
     + (a?.where && !met ? `<div class="f-where">${esc(whereText(a))}</div>` : '')
-    + (list.length ? `<ol class="f-list">${list.map((t) => `<li class="${cls(t)}">${textHtml(t, { brief: true })}</li>`).join('')}</ol>` : '')
+    + (list.length ? `<ol class="f-list">${list.map((t) => `<li class="${cls(t)}">${podium(t)}${textHtml(t, { brief: true })}</li>`).join('')}</ol>` : '')
     + '</div>';
 }
 
@@ -910,10 +993,11 @@ function stayAt({ index, section, next }) {
 
 async function act(item, action, value, { stay = null, ...extra } = {}) {
   if (!item) return null;
+  changing(action, [item]);
   try {
     const v = await request('/api/act', { id: item.id, raw: item.raw, action, value, ...extra, ...(action === 'start' && state.prefs.steps ? { steps: true } : {}), view: state.screen, filter: filterParams() });
     if (state.picked?.id === item.id) state.picked = v.touched;
-    state.view = v;
+    show(v);
     if (stay !== null) stayAt(stay);
     render();
     if (DONE_TOAST[action]) toast(`${DONE_TOAST[action]} · ⌘Z undoes`);
@@ -931,17 +1015,18 @@ async function act(item, action, value, { stay = null, ...extra } = {}) {
 // An action on the tasks the keys change, one or several: one request either way, so one ⌘Z.
 // valueFor gives each task a value of its own (the tags of several).
 async function actOn(items, action, value, { valueFor, stay = null, ...extra } = {}) {
-  if (items.length < 2) return act(items[0], action, valueFor && items[0] ? valueFor(items[0]) : value, { stay, ...extra });
+  if (items.length < 2 && !extra.subs) return act(items[0], action, valueFor && items[0] ? valueFor(items[0]) : value, { stay, ...extra });
+  changing(action, items);
   try {
     const list = items.map((t) => ({ id: t.id, raw: t.raw, ...(valueFor ? { value: valueFor(t) } : {}) }));
     const v = await request('/api/act', { items: list, action, value, ...extra, view: state.screen, filter: filterParams() });
     const picked = v.touched.find((t) => t.id === state.picked?.id);
     if (picked) state.picked = picked;
     else if (action === 'delete' && items.some((t) => t.id === state.picked?.id)) state.picked = null;
-    state.view = v;
+    show(v);
     if (stay !== null) stayAt(stay);
     render();
-    if (DONE_TOAST[action]) toast(`${DONE_TOAST[action]}: ${items.length} tasks · ⌘Z undoes`);
+    if (DONE_TOAST[action]) toast(`${DONE_TOAST[action]}: ${v.count ?? items.length} tasks · ⌘Z undoes`);
     if (action === 'pin') toast(`${v.touched[0]?.pinned ? 'Pinned' : 'Unpinned'} ${items.length} tasks`);
     ticked(v);
     return v;
@@ -954,18 +1039,18 @@ async function actOn(items, action, value, { valueFor, stay = null, ...extra } =
 // Where the cursor stays when a task leaves the old ones of the weekly review.
 const inOld = () => rows()[state.selIndex]?.section === 'letgo' && !onQuestion();
 const stayHere = () => ({ stay: inOld() ? { index: rows().findIndex((r) => r.item.id === targets()[0].id), section: 'letgo' } : null });
-const toTier = (tier) => actOn(targets(), 'tier', tier, stayHere());
+const toTier = (tier) => actOn(targets(), 'tier', tier);
 const keepOld = () => actOn(targets(), 'stay', undefined, stayHere());
 
 // x: done, or open again. A finished task that still shows would keep the cursor, so that goes on to the next open one.
-function doneOrOpen() {
+function doneOrOpen(e) {
   const items = targets();
   if (allDone()) return actOn(items, 'reopen');
   const list = rows();
   const last = list.findLastIndex((r) => items.some((t) => t.id === r.item.id));
-  const open = (r) => !r.item.done && !items.some((t) => t.id === r.item.id);
+  const open = (r) => !r.item.done && !items.some((t) => t.id === r.item.id || r.item.parents?.includes(t.id));
   const next = showsDone() ? (list.slice(last + 1).find(open) ?? list.slice(0, Math.max(last, 0)).findLast(open))?.item : null;
-  return actOn(items, 'done', undefined, next ? { stay: { next } } : {});
+  return endTasks('done', items, next ? { stay: { next } } : {}, e);
 }
 
 function toggleDone() {
@@ -995,24 +1080,21 @@ function toggleAll(action, has) {
 }
 
 // w: waiting for on or off; tasks that are back from waiting wait on, and others selected with them stay as they are.
-// Those leave their place, so the cursor stays there, on the next task, as after x; after the last one of a section on
-// the one before it. Then the bar asks until when; any other key goes on without a day.
+// Then the bar asks until when; any other key goes on without a day.
 async function waitOn() {
   const items = targets();
   const back = items.filter((t) => t.news || t.ask);
   const on = back.length || !items.every((t) => t.wf);
-  const index = rows().findIndex((r) => r.item.id === (back[0] ?? items[0])?.id);
-  const stay = { index, section: rows()[index]?.section };
-  const v = back.length ? await actOn(back, 'keep', undefined, { valueFor: (t) => t.news?.at, stay }) : await toggleAll('wf', (t) => t.wf);
+  const v = back.length ? await actOn(back, 'keep', undefined, { valueFor: (t) => t.news?.at }) : await toggleAll('wf', (t) => t.wf);
   if (!v || !on) return;
-  state.until = { items: [v.touched].flat().filter(Boolean), stay };
+  state.until = { items: [v.touched].flat().filter(Boolean) };
   if (state.until.items.length) state.chord = 'until';
   render();
 }
 
 // The day after w: the start date, in the same step, so one ⌘Z takes back both.
-async function waitUntil(date, { items, stay }) {
-  const v = await actOn(items, 'start', date, { join: true, stay });
+async function waitUntil(date, { items }) {
+  const v = await actOn(items, 'start', date, { join: true });
   if (v) toast(`Waiting until ${relativeLabel(date, v.today)} · ⌘Z undoes`);
 }
 
@@ -1027,7 +1109,7 @@ function movePin(item, action) {
 
 async function undo() {
   try {
-    state.view = await request('/api/undo', { view: state.screen, filter: filterParams() });
+    show(await request('/api/undo', { view: state.screen, filter: filterParams() }));
     const back = state.view.touched.map((t) => t.id).filter((id) => rows().some((r) => r.item.id === id));
     if (back.length) {
       // These ids are of the new view: nothing to follow from the last one.
@@ -1117,7 +1199,7 @@ function collapse() {
 const SIGNS_AFTER = 400;
 
 function openPrompt(kind, { label, value = '', placeholder = '', item = null, items = item ? [item] : [] }) {
-  state.prompt = { kind, item, items, given: value.trim(), pick: -1, closed: false, plain: [], taken: [], fresh: [] };
+  state.prompt = { kind, item, items, tasks: [], given: value.trim(), pick: -1, closed: false, plain: [], taken: [], fresh: [] };
   if (NAMING.includes(kind)) loadFacets();
   state.chord = null;
   el.label.textContent = label;
@@ -1159,10 +1241,10 @@ function askStep(item, { asked: by = true } = {}) {
 function giveUp(p) {
   if (p.giveUp) {
     closePrompt();
-    return act(p.item, 'cancel');
+    return actOn([p.item], 'cancel', undefined, withSubs([p.item]));
   }
   p.giveUp = true;
-  el.label.textContent = `Give it up? · ${p.item.text}`;
+  el.label.textContent = `${p.item.subs?.open ? 'Give it up, with its subtasks?' : 'Give it up?'} · ${p.item.text}`;
   whereClock.typed('');
   render();
   return null;
@@ -1184,6 +1266,8 @@ async function loadFacets() {
 
 const areaKeys = () => letterKeys(state.facets.areas.map(([a]) => a));
 const names = (list) => list.map(([x]) => x);
+// The tags to filter by: also the ones GitHub's states give, which no task can be given.
+const filterTags = () => [...new Set([...names(state.facets.tags), ...names(state.facets.git ?? [])])];
 const projectOf = (v) => v.trim().replace(/^#?(p\/)?/, '').replace(/\s+/g, '-');
 const tagOf = (v) => v.trim().replace(/^#?/, '#');
 const personOf = (v) => v.trim().replace(/^@|^#?agenda\//, '');
@@ -1191,12 +1275,14 @@ const personOf = (v) => v.trim().replace(/^@|^#?agenda\//, '');
 const people = () => names(state.facets.tags).filter((x) => x.startsWith('#agenda/')).map((x) => x.slice(8));
 
 // Prompts that complete with tab, what ⏎ says, and what ⌘N makes in them.
-const COMPLETING = ['tags', 'project', 'repeat', 'filterProject', 'filterTag', 'filterPerson', 'whoIs'];
-const PROMPT_ENTER = { project: 'set', filterProject: 'pick', filterTag: 'pick', filterPerson: 'pick', whoIs: 'that is it' };
+const COMPLETING = ['move', 'tags', 'project', 'repeat', 'filterProject', 'filterTag', 'filterPerson', 'whoIs'];
+const PROMPT_ENTER = { move: 'move', project: 'set', filterProject: 'pick', filterTag: 'pick', filterPerson: 'pick', whoIs: 'that is it' };
 const NEW_KEY = { project: 'new project', tags: 'save with new tags' };
 
 // Fields that understand @person, +project and #tag in the text, and in a new task the day at its end (core/quick.js).
-const QUICK = ['capture', 'title'];
+const QUICK = ['capture', 'sub', 'title'];
+// A new task, or a new subtask (b).
+const isNew = (p) => ['capture', 'sub'].includes(p?.kind);
 // These offer them too.
 const NAMING = [...QUICK, 'line'];
 
@@ -1207,8 +1293,9 @@ function offers(p) {
   const whole = (list, typed) => ({ from: 0, to: value.length, list: ranked(list, typed) });
   const some = () => {
     if (p.kind === 'repeat') return whole([...Object.values(REPEAT_KEYS), 'every 2 weeks', 'every week when done', 'every month on the 1st'], value.trim().toLowerCase());
+    if (p.kind === 'move') return { from: 0, to: value.length, list: moveOffers(value, p.items, p.tasks) };
     if (p.kind === 'project' || p.kind === 'filterProject') return whole(names(projects), projectOf(value));
-    if (p.kind === 'filterTag') return whole(names(tags), tagOf(value));
+    if (p.kind === 'filterTag') return whole(filterTags(), tagOf(value));
     if (p.kind === 'filterPerson' || p.kind === 'whoIs') return whole(people(), personOf(value));
     if (p.kind === 'tags') {
       const words = value.split(/\s+/);
@@ -1222,23 +1309,23 @@ function offers(p) {
       const list = { '@': () => people().map((x) => `@${x}`), '+': () => names(projects).map((x) => `+${x}`), '#': () => ['#now', '#next', '#later', ...names(areas).map((x) => `#a/${x}`), ...names(tags)] }[token.sign]();
       return { ...token, list: ranked(list, token.typed).filter((x) => x.name !== token.sign + token.typed) };
     }
-    if (p.kind !== 'capture') return { list: [] };
+    if (!isNew(p)) return { list: [] };
     const cursor = el.input.selectionStart;
     const values = valuesAt(value, cursor, state.view.today);
     if (values) return { ...values, list: values.list.map((x) => ({ ...x, at: [] })) };
     const { offer, found } = understood(p);
     const day = offer ? [{ name: offer.src, at: [], label: offer.label, day: true }] : [];
     // The signs, unless esc sent them away for this task; while words are typed they wait for a pause.
-    const signs = p.noSigns || p.typing ? null : signsAt(value, cursor, found);
+    const signs = p.noSigns || p.typing || (p.kind === 'sub' && !value.trim()) ? null : signsAt(value, cursor, found);
     return { ...signs, signs: Boolean(signs), list: [...day, ...(signs?.list ?? []).map((x) => ({ name: x.sign, at: [], label: x.meaning, sign: true }))] };
   };
   const o = some();
-  return { ...o, list: p.closed ? [] : o.list.slice(0, p.kind === 'capture' ? 8 : 6) };
+  return { ...o, list: p.closed ? [] : o.list.slice(0, isNew(p) || p.kind === 'move' ? 8 : 6) };
 }
 
 // What the text says, for a new task or a title. What was there before the person typed stays text.
 function understood(p) {
-  const known = { today: state.view.today, day: p.kind === 'capture', people: people(), projects: names(state.facets.projects), areas: names(state.facets.areas), tags: names(state.facets.tags) };
+  const known = { today: state.view.today, day: isNew(p), people: people(), projects: names(state.facets.projects), areas: names(state.facets.areas), tags: names(state.facets.tags) };
   const value = el.input.value;
   let { plain } = p;
   if (p.given && value.includes(p.given)) {
@@ -1257,6 +1344,10 @@ function pickOne(list, typed) {
 
 // Takes an offer into the text; in a field for one name that is the answer.
 async function take(p, o, x) {
+  if (p.kind === 'move') {
+    await moveTo(p.items, x);
+    return;
+  }
   // A sign is the start of something: its values come next.
   if (x.sign) {
     const { value } = el.input;
@@ -1349,7 +1440,7 @@ async function capture(text, start, set = []) {
   }
   try {
     const v = await request('/api/capture', { text, activate: start, set, view: state.screen, filter: filterParams() });
-    state.view = v;
+    show(v);
     closePrompt();
     pick(v.touched);
     render();
@@ -1371,6 +1462,25 @@ async function submitPrompt(p, value, withMeta, withNew = false) {
   if (p.kind === 'capture') {
     const q = understood(p);
     await capture(q.text, withMeta, given(q).map(({ kind, value: x, create }) => ({ kind, value: x, create })));
+    return;
+  }
+  // Each ⏎ writes one and is ready for the next; an empty one ends it.
+  if (p.kind === 'sub') {
+    if (!value.trim()) {
+      closePrompt();
+      return;
+    }
+    const q = understood(p);
+    const v = await act(p.item, 'sub', q.text, { set: given(q).map(({ kind, value: x, create }) => ({ kind, value: x, create })) });
+    if (v?.touched) breakDown(v.touched);
+    return;
+  }
+  if (p.kind === 'move') {
+    const [first] = moveOffers(value, p.items, p.tasks);
+    if (!first) toast('No open task has these words');
+    // Without a word only the top level is meant.
+    else if (!value.trim() && first.to) toast('Type a word of the task it goes under, or press ↓');
+    else await moveTo(p.items, first);
     return;
   }
   // The line stays in the field until it is written.
@@ -1410,7 +1520,7 @@ async function submitPrompt(p, value, withMeta, withNew = false) {
   if (p.kind === 'filterProject' || p.kind === 'filterTag') {
     const project = p.kind === 'filterProject';
     const typed = project ? projectOf(value) : tagOf(value);
-    const name = pickOne(names(project ? state.facets.projects : state.facets.tags), typed);
+    const name = pickOne(project ? names(state.facets.projects) : filterTags(), typed);
     if (!name) {
       toast(`No open task has ${project ? '+' : ''}${typed}`);
       return;
@@ -1484,6 +1594,35 @@ function editTask(item) {
   state.prompt.line = item.raw;
 }
 
+// b: one subtask after the other, below those it has.
+function breakDown(item) {
+  openPrompt('sub', { label: `Subtask of · ${item.text}`, placeholder: 'the next thing to do for it', item });
+}
+
+// m: the tasks another one can go under, in all notes.
+async function openMove(items) {
+  if (!items.length) return;
+  try {
+    const { tasks } = await request('/api/tasks');
+    openPrompt('move', { label: forTasks('Move under'), placeholder: 'words of an open task', item: items[0], items });
+    state.prompt.tasks = tasks;
+    render();
+  } catch (e) {
+    handleError(e);
+  }
+}
+async function moveTo(items, { name, to }) {
+  closePrompt();
+  const v = await actOn(items, 'move', to);
+  if (!v) return;
+  // The cursor goes along where the list still has it.
+  const at = rows().findIndex((r) => r.item.id === [v.touched].flat()[0]?.id);
+  if (at >= 0) Object.assign(state, { selIndex: at, selId: rows()[at].item.id, marked: null });
+  state.shown = rows().map((r) => r.item);
+  render();
+  toast(`${to ? `Moved under ${name}` : 'Moved to the top level'} · ⌘Z undoes`);
+}
+
 function switchEdit(p, value) {
   const toLine = p.kind === 'title';
   if (value.trim()) p.line = toLine ? setTitle(p.line, value) : setBody(p.line, value);
@@ -1493,10 +1632,6 @@ function switchEdit(p, value) {
 }
 
 const cap = (s) => s[0].toUpperCase() + s.slice(1);
-const firstOfNextMonth = (today) => {
-  const [y, m] = today.split('-').map(Number);
-  return m === 12 ? `${y + 1}-01-01` : `${y}-${String(m + 1).padStart(2, '0')}-01`;
-};
 
 function openCompleting(kind, label, placeholder, item = null, value = '', items = item ? [item] : []) {
   loadFacets();
@@ -1554,7 +1689,7 @@ el.input.addEventListener('input', () => {
     scheduleLoad();
   } else if (state.prompt) {
     const p = state.prompt;
-    Object.assign(p, { pick: -1, closed: false, typing: p.kind === 'capture' && el.input.value !== '' });
+    Object.assign(p, { pick: -1, closed: false, typing: isNew(p) && el.input.value !== '' });
     clearTimeout(p.pause);
     if (p.typing) {
       p.pause = setTimeout(() => {
@@ -1567,7 +1702,7 @@ el.input.addEventListener('input', () => {
 });
 // The cursor may have come to another word.
 el.input.addEventListener('click', () => state.prompt && render());
-el.input.addEventListener('keyup', (e) => state.prompt?.kind === 'capture' && ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key) && render());
+el.input.addEventListener('keyup', (e) => isNew(state.prompt) && ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key) && render());
 el.offers.addEventListener('mousedown', (e) => e.preventDefault());
 el.offers.addEventListener('click', async (e) => {
   const option = e.target.closest('[data-n]');
@@ -1625,7 +1760,7 @@ el.input.addEventListener('keydown', async (e) => {
     await take(p, o, o.list[Math.max(p.pick, 0)]);
     return;
   }
-  if (e.key === 'Tab' && (p.kind === 'capture' || COMPLETING.includes(p.kind))) {
+  if (e.key === 'Tab' && (isNew(p) || COMPLETING.includes(p.kind))) {
     e.preventDefault();
     return;
   }
@@ -1671,7 +1806,7 @@ el.input.addEventListener('keydown', async (e) => {
 
 // Chords: d, s, !, a and r take one more key
 
-const dayOf = (key) => (key === 'm' ? firstOfNextMonth(state.view.today) : /^[1-9tw]$/.test(key) ? resolveDate(key, state.view.today) : null);
+const dayOf = (key) => (key === 'm' ? addDays(state.view.today, 28) : /^[1-9tw]$/.test(key) ? resolveDate(key, state.view.today) : null);
 // What the bar offers after w. The other keys do what they always do, w too: w w w goes through tasks that are back.
 const UNTIL_RE = /^([1-9me]|Enter|Escape)$/;
 
@@ -1776,7 +1911,7 @@ async function openReview(kind) {
   state.selIndex = 0;
   try {
     const v = await request('/api/review', { kind, step: 'start', view: kind, filter: filterParams() });
-    state.view = v;
+    show(v);
     render();
     if (v.changed) toast(`Cleared yesterday's top 3 (${v.changed}) · ⌘Z undoes`);
   } catch (e) {
@@ -1792,7 +1927,7 @@ async function finishReview() {
     state.screen = 'focus';
     state.selId = null;
     state.selIndex = 0;
-    state.view = v;
+    show(v);
     render();
     toast(`${SCREENS[kind]} done`);
   } catch (e) {
@@ -1827,7 +1962,7 @@ function ticked(v) {
 const offered = () => !onScreen() && state.view?.tour === 'offer';
 async function tour(step) {
   try {
-    state.view = await request('/api/tour', { step, view: state.screen, filter: filterParams() });
+    show(await request('/api/tour', { step, view: state.screen, filter: filterParams() }));
     render();
     ticked(state.view);
     if (step === 'end') toast('Removed · ⌘Z undoes');
@@ -2239,6 +2374,11 @@ function changeSetting(row, step) {
     localStorage.setItem('tro.prefs', JSON.stringify(state.prefs));
     return;
   }
+  if (row.kind === 'keysAt') {
+    state.prefs.keysAt = state.prefs.keysAt === 'top' ? 'bottom' : 'top';
+    localStorage.setItem('tro.prefs', JSON.stringify(state.prefs));
+    return;
+  }
   if (row.kind === 'delay') {
     native.postMessage({ type: 'setCollapseDelay', seconds: nextDelay(state.settings.collapseDelay, step) });
     return;
@@ -2469,6 +2609,7 @@ function renderSettings() {
     if (row.kind === 'vault') return esc(state.settings.vault);
     if (row.kind === 'update') return row.key === 'version' ? esc(g.updates.version ?? '') : row.key === 'install' ? esc(state.view.update?.state === 'link' ? 'opens its page' : 'restarts Trotzdem') : g.updates.trouble ? `<span class="warn">${esc(g.updates.trouble)}</span>` : g.updates.checked ? `last checked ${timeLabel(g.updates.checked)}` : 'not checked yet';
     if (row.kind === 'areas') return esc(foldersText(g.settings.areas)) || 'none';
+    if (row.kind === 'keysAt') return `‹ ${state.prefs.keysAt} ›`;
     if (row.kind === 'delay') return `‹ ${delayLabel(state.settings.collapseDelay)} ›`;
     if (row.kind === 'model') {
       const m = g.models.find((x) => x.key === shownModel(state.settings.choice, g));
@@ -2535,7 +2676,7 @@ function renderSettings() {
     const label = typed ? lit(row.label, row.at) : esc(row.label);
     const tick = isSwitch(row) && !row.needs;
     return `${head}<div class="option${i === at ? ' sel' : ''}" data-row="${i}" tabindex="-1" ${tick ? `role="checkbox" aria-checked="${checked(row)}"` : 'role="button"'}>`
-      + (tick ? `<span class="box" aria-hidden="true">${TICK}</span><span class="is">${label}</span>` : `<span class="name${typed || row.does || ['hotkey', 'delay', 'github', 'meetings', 'link'].includes(row.kind) ? ' wide' : ''}">${label}</span><span class="value">${value(row)}</span>`)
+      + (tick ? `<span class="box" aria-hidden="true">${TICK}</span><span class="is">${label}</span>` : `<span class="name${typed || row.does || ['hotkey', 'delay', 'keysAt', 'github', 'meetings', 'link'].includes(row.kind) ? ' wide' : ''}">${label}</span><span class="value">${value(row)}</span>`)
       + (typed ? `<span class="on-page">${esc(row.place ?? pageName(row.page))}</span>` : '') + '</div>'
       + (typed ? (hasQuestion(row) || state.settings.failed?.on === row.id || (row.does && row.warn && i === at) ? about(row) : state.settings.choice?.key === row.key && isChoice(row) ? about(row) : row.by === 'note' && noteOf(row, said()) !== noteOf(list[i + 1] ?? {}, said()) ? plain(noteOf(row, said())) : '') : about(row, list[i + 1]));
   };
@@ -2580,8 +2721,9 @@ function toggleFloaterTop3() {
 
 // What each command does (web/commands.js has their keys and names), with the key that was pressed.
 const RUN = {
-  down: (e) => (e.key === 'j' && inOld() ? !e.repeat && keepOld() : e.shiftKey || e.key === 'J' ? extend(1) : move(1)),
-  up: (e) => (e.shiftKey || e.key === 'K' ? extend(-1) : move(-1)),
+  // An old task that was changed just now has its answer.
+  down: (e) => (e.key === 'j' && inOld() && !held.has(state.selId) ? !e.repeat && keepOld() : e.shiftKey || e.key === 'J' ? extend(1) : move(1)),
+  up: (e) => ((e.shiftKey && e.key !== 'Tab') || e.key === 'K' ? extend(-1) : move(-1)),
   first: (e) => (e.shiftKey ? extend(-Infinity) : move(-Infinity)),
   last: (e) => (e.shiftKey ? extend(Infinity) : move(Infinity)),
   linkNext: () => toLink(1),
@@ -2600,7 +2742,7 @@ const RUN = {
   pinUp: () => movePin(selected(), 'pinUp'),
   pinDown: () => movePin(selected(), 'pinDown'),
   done: doneOrOpen,
-  cancel: () => actOn(targets(), 'cancel'),
+  cancel: (e) => endTasks('cancel', targets(), {}, e),
   delete: deleteTasks,
   top3: () => toggleAll('top3', (t) => t.top3),
   now: () => toTier('now'),
@@ -2609,6 +2751,12 @@ const RUN = {
   stay: keepOld,
   firstStep: () => selected() && askStep(selected(), { asked: false }),
   showDone: toggleDone,
+  // All tasks, as one for later or in the inbox can be ready too.
+  readyToMerge: async () => {
+    state.filter = { tag: '#git/ready-to-merge' };
+    await setScreen('all');
+    toast('PRs ready to merge · ⌘F esc clears');
+  },
   gotDone: () => openDone(),
   suggestion: (e) => takeSuggestion(e.key),
   due: () => chord('due'),
@@ -2624,6 +2772,8 @@ const RUN = {
   person: () => openTagsPrompt(targets(), { person: true }),
   wait: waitOn,
   edit: () => selected() && editTask(selected()),
+  breakDown: () => selected() && breakDown(selected()),
+  move: () => openMove(targets()),
   new: () => openPrompt('capture', { label: 'New', placeholder: 'Buy bread fri @mira +kitchen #a/home' }),
   find: openFind,
   note: (e) => (linkAt() ? openAt(e) : selected() && openNote(selected())),
@@ -2708,6 +2858,7 @@ function commandOf(e) {
     return id;
   }
   if (e.ctrlKey) return key === 'z' ? 'undo' : null;
+  if (key === 'Tab' && e.shiftKey && !e.altKey) return 'up';
   return e.altKey ? null : BY_KEY.get(e.key);
 }
 
@@ -2716,7 +2867,7 @@ document.addEventListener('keydown', async (e) => {
   const id = commandOf(e);
   cursor.key(id ?? e.key);
   // Any other key ends the question before a delete, and does its own job; esc does only that.
-  if (deleting.asked() && id !== 'delete') {
+  if (deleting.asked() && id !== asksTo) {
     deleting.cancel();
     render();
     if (e.key === 'Escape') {
@@ -2793,7 +2944,7 @@ function commandContext() {
   const items = targets();
   const suggested = state.suggest?.id === selected()?.id ? state.suggest?.items ?? [] : [];
   return {
-    items, item: selected(), marked: Boolean(state.marked), screen: state.screen, filter: state.filter, group: state.group, active: state.view.active,
+    items, item: selected(), marked: Boolean(state.marked), screen: state.screen, query: state.query.trim(), filter: state.filter, group: state.group, active: state.view.active,
     link: linkOf(selected()), links: selected() ? stopsOf(selected()).length : 0, at: linkAt(), undo: state.view.undo, github: state.view.github, slack: state.slack, obsidian: state.obsidian, native: Boolean(native),
     floaterTop3: state.floaterTop3, today: state.view.today, areas: areaKeys(), suggestions: state.marked ? [] : suggested, hotkeys: state.hotkeys, reviewsDue: state.view.reviewsDue ?? [], tour: state.view.tour,
     update: state.view.update, updates: state.view.updates, onUpdate: onUpdate(), updateBusy: onUpdate() && updateBusy(updateLine()),
@@ -3006,7 +3157,8 @@ el.list.addEventListener('click', (e) => {
     return;
   }
   const r = e.target.closest('[data-i]');
-  if (!r) return;
+  // The second click of a double click is for the same task, though the rows may have moved after the first.
+  if (!r || e.detail > 1) return;
   if (e.shiftKey) {
     extend(Number(r.dataset.i) - state.selIndex);
     return;
@@ -3023,7 +3175,7 @@ el.list.addEventListener('click', (e) => {
 el.list.addEventListener('dblclick', async (e) => {
   const r = e.target.closest('[data-i]');
   if (!r || e.target.closest('a.gh, a.hub, a.mail, a.slack')) return;
-  const item = rows()[Number(r.dataset.i)]?.item;
+  const item = selected();
   if (item && !item.active && !item.done) await act(item, 'activate');
 });
 
@@ -3073,6 +3225,7 @@ el.floater.addEventListener('click', () => {
 
 function setMode(mode) {
   if (mode !== 'full' && mode !== 'floater') return;
+  held.drop();
   deleting.cancel();
   state.link = null;
   if (mode === 'floater') {

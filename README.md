@@ -145,15 +145,25 @@ two days, a hint of it within the week, grey after that.
 
 The counters top right say in red which reviews are due (daily if not done today, weekly after 7
 days, monthly after 30), once there is something to review: a review you never did waits until a task in it is as old as
-that. The hint bar at the bottom has `⏎`, `x` and
-`n` always in the same place, then three keys that fit the selected task (tier and area in the inbox, `d` and `s` on an
-overdue one, `l` on one with a link; `r` while a review is due), and `esc` where there is a way back. The last key is
+that.
+
+The hint bar, under the title line, shows what you mostly do on this screen, the most used key first and as many as fit in one
+line: `1` `2` `3` and `a` in the inbox, `j`, `t`, `s` and `d` in the daily review, `w` on a task that is back, `l` on one with a link. A
+wider window shows more. `esc` stands at the right where there is a way back, and the last key is always
 `⌘K`, the command palette, which finds every command and setting; a click on it works too.
-`?` lists every key (below). After a key that asks for a second one, it shows those in full.
+`?` lists every key (below). After a key that asks for a second one, it shows those; in a narrow window they hang over the list, so nothing below moves. `⌘,` › General › "Bar with the keys" puts it
+at the bottom of the window.
+
+A task you change keeps its place in the list, so you can change it again: snooze it, give it a day, a tier or an area, put it in the
+top 3 or let it wait. Its row shows the new values, and once you go to another row it goes where it belongs now, or out of the
+list. `↓` then goes to the task that was below it, `↑` to the one above. Only `x`, `-`, `⌫`, `⏎` and the order of pins act at
+once. If the note changes meanwhile, the row shows what it says now.
+
+A task of today's top 3 has a small podium in front of its text, in every list, on the card of the active task and in the floater.
 
 | Key | Does |
 | --- | --- |
-| `↑` `↓` or `j` `k` | move |
+| `↑` `↓` or `j` `k` | move; `tab` and `⇧tab` do the same |
 | `→` `←` | the links of the selected task: `→` highlights the first, then the next, `←` goes back, from the first to the task ([below](#links-by-keyboard)) |
 | `⌘←` | back to the row you were on before the cursor jumped (it followed a task, or after a new task, a click, a search, `⌘→`): the place in the list, not the task. Again: the first row |
 | `⌘→` | the last row |
@@ -162,11 +172,11 @@ overdue one, `l` on one with a link; `r` while a review is due), and `esc` where
 | `.` | pause, so nothing is active; asks where you stopped |
 | `p` | pin on or off; pinned tasks sit above the top 3 |
 | `⇧O` `⇧P` | move a pinned task up or down |
-| `x` / `-` | done / cancel: the line stays in the note, ticked or marked as cancelled (`⌘Z` undoes) |
-| `⌫` | delete: the line goes from the note, with where you stopped. It asks first, and `⌫` again does it; any other key keeps the task. Other lines under it stay, one level up; a repeating task goes without a next one (`⌘Z` brings it all back) |
+| `x` / `-` | done / cancel: the line stays in the note, ticked or marked as cancelled (`⌘Z` undoes). With open [subtasks](#subtasks) it asks first, and the same key again takes them along |
+| `⌫` | delete: the line goes from the note, with where you stopped. It asks first, and `⌫` again does it; any other key keeps the task. Its open subtasks go too; other lines under it stay, one level up; a repeating task goes without a next one (`⌘Z` brings it all back) |
 | `t` | top 3 on or off |
 | `1` `2` `3` | tier `#now`, `#next`, `#later` |
-| `d` then `t` `1`–`9` `w` `m` `e` `⌫` | due today, in n days (`1` is tomorrow; the hints name the days for `1`–`4`), next Monday, the 1st of next month, type a date, clear |
+| `d` then `t` `1`–`9` `w` `m` `e` `⌫` | due today, in n days (`1` is tomorrow; the hints name the days for `1`–`4`), next Monday, in 4 weeks, type a date, clear |
 | `s` then the same keys | snooze: set or clear the start date (`🛫`); the task stays out of the list until then |
 | `⇧R` then `d` `b` `w` `m` `y` `e` `⌫` | repeat every day, weekday, week, month, year, type a rule (`every 2 weeks`, `every month when done`), none |
 | `!` then `1`–`5`, `0` or `⌫` | priority, highest to lowest, or none |
@@ -176,6 +186,8 @@ overdue one, `l` on one with a link; `r` while a review is due), and `esc` where
 | `@` | a person: the tags with `#agenda/` typed, so the names in use complete |
 | `w` then `1`–`9` `m` `e`, or any other key | waiting for on or off, then [until when](#waiting-for), if you like; on a task that is back from waiting: keep waiting |
 | `e` | edit the title: the text without tags, dates and link targets. `tab` switches to the whole line and back; links keep their target, tags stay where they are |
+| `b` | break the task down: a [subtask](#subtasks), and after `⏎` the next one; `esc` or an empty line ends it |
+| `m` | move the task under another one, in any note, or a subtask to the top level ([below](#subtasks)) |
 | `n` | new task in the inbox, [typed in one go](#a-task-in-one-go) if you like: `Buy bread fri @mira +kitchen`; `⌘⏎` adds it and starts it |
 | `o` `⌘⏎` | open the highlighted link; without one the note the task is in: in Obsidian if the folder is a vault of it (at the task's line with its Advanced URI plugin), else in the app your Mac opens Markdown files with. In a review `⌘⏎` finishes it |
 | `/` | search the list you see (below) |
@@ -252,6 +264,32 @@ In your note it is a bullet under the task, `- 👣 find the key`, in the same p
 asked about, and neither are several snoozed at once. Pressing the same day again doesn't count as another snooze. How often a task was snoozed is kept on this Mac, not in your notes; with the second snooze a task
 gets a block id (`^tro-…`), so the count stays with it when you edit or move it.
 
+### Subtasks
+
+A task on an indented line under another one is its subtask, as in Obsidian:
+
+```markdown
+- [ ] Plan the summer party #now #p/party
+  - [x] Pick a day ✅ 2026-06-01
+  - [ ] Find a room
+  - [ ] Order the cake 📅 2026-06-12
+```
+
+In the lists the open subtasks stand indented under their parent, which says how many are done: `1/3`. A subtask takes its tier, area and
+project from the parent where it has none itself; that is for showing and filtering, and nothing is added to your note. It also stands
+by itself, with the parent's name in grey, when it is due, pinned or in the top 3, or has another tier than its parent. While you work
+on a task, its open subtasks are right below it. A subtask is no inbox item, and counts in the title line only with a tier of its own.
+
+`b` adds a subtask at the end, indented the way the note does it; days, people and projects work as in a [new task](#a-task-in-one-go). `⏎` saves it and is ready for
+the next, `esc` or an empty line ends it.
+
+`m` asks what the task goes under: type words of an open task, `↓` chooses. For a subtask the first choice is "To the top level", so
+`m` `⏎` takes it out; it then stands below its former parent's lines and keeps the tier, area and project it had from there. Everything under a task moves
+along, also into another note, and pins and links to it follow. `⌘Z` puts it all back in one step.
+
+`x` or `-` on a task with open subtasks asks first, and the same key again finishes or cancels them too; `esc` leaves everything as it is. A repeating task
+comes back without its subtasks: they stay with the finished one. A task from GitHub or a plugin that has subtasks stays when nobody waits for it any more.
+
 ### What is done
 
 `⇧X` also shows what you finished today, struck through where it was in the list, in the inbox and in All tasks. What had no place in the list
@@ -300,11 +338,11 @@ it is; only what you add to it is read. The list also comes in the fields of `@`
 ## Waiting for
 
 `w` marks a task as waiting (`#wf`) right away. The hint bar then offers the days known from `d`: `w` `3` waits for three
-days, `w` `m` until the 1st of next month, `w` `e` until a day you type. The task gets that start date (`🛫`) and is gone until
-then. Without a day, just go on: `⏎`, `esc` or any other key, which does what it always does. One `⌘Z` takes back both.
+days, `w` `m` for 4 weeks, `w` `e` until a day you type. The task gets that start date (`🛫`) and is gone until
+then. Without a day, just go on: `↓`, `esc` or any other key, which does what it always does. One `⌘Z` takes back both.
 
 On that day it stands under Today, at the bottom, still waiting, with "ask again" in front of its labels, until you change
-it. `w` sends it on and asks again until when, so `w` `w` `w` goes through several. It takes the old start date off the line.
+it. `w` sends it on and asks again until when, so `w` `↓` `w` `↓` goes through several. It takes the old start date off the line.
 
 Start dates from before you first ran this version don't count, so waiting tasks you snoozed long ago stay where they
 are. A task that repeats by its start date alone doesn't ask either: it needs that date for the next one.
@@ -400,9 +438,9 @@ waiting for and the inbox, with the search field open. A filter (`⌘F`) works h
 `i` (or a click on the counts) lists what is left to process: open tasks without `#now`,
 `#next`, `#later` or `#wf`, wherever they are in the vault. They are grouped by the note they
 come from, notes with the oldest task first. Every key of the list works here, and the hints show
-them all: `1` `2` `3` for a tier, `w` waiting for and `x` done or `-` cancel process a task; it drops
-out of the list and the next one is selected. Priority, due date, snooze, area, pin and text can be
-set first; the task stays until it is processed.
+them all: `1` `2` `3` for a tier, `w` waiting for and `x` done or `-` cancel process a task. After `x` or `-`
+it is gone and the next one is selected; after the others it stays until you go on with `↓`, so an area, a day or a priority can
+come before or after the tier.
 
 A task that gets a tier or `#wf` also gets the area of its folder when it has none
 (`Areas/Home/` gives `#a/home`, and so on). The rows show that area in italics beforehand; "no
@@ -507,12 +545,31 @@ decision of its own, there is no green check. Links to `github.com` count, and
 `acme/web-shop#12`, `web-shop#12` and `web-shop PR 12` where these are links (see [Links to GitHub](#links-to-github)).
 The floater shows only the state itself.
 
+An open pull request also gives its task a label:
+
+| the label | when |
+|---|---|
+| `#git/ready-to-merge` | no conflicts, the checks passed or there are none, the approvals its branch asks for are there, and GitHub would merge it now |
+| `#git/changes-requested` | someone asked for changes |
+| `#git/checks-failed` | a check failed |
+| `#git/has-conflicts` | it has conflicts |
+| `#git/waiting-for-review` | the approvals are not there yet |
+
+If several hold, the task shows the first in this order, also across all its links. So a task with one pull request to merge and one
+with failed checks says ready to merge. A draft has no label, nor has one where something isn't known: while checks run, while GitHub is still working it out,
+when it is behind a branch that wants it up to date, or when your key can't see how many approvals are needed.
+
+You can filter (`⌘F` `#`), search and group by these labels like tags. Searching (`/`) for `#git/` finds all that have one. "PRs ready to merge" in the command palette (`⌘K`) shows
+those among all your tasks. They are never written into your notes, and aren't offered when you give a task a tag.
+If you write such a tag into a note yourself, it is a tag like any other.
+
 A waiting task comes back under Today, with the reason in front of its labels. Each has its switch in the settings:
 
 | what happened | at first | the task says |
 |---|---|---|
 | all its pull requests and issues are merged or closed | on | merged, closed |
 | changes are requested | on | changes requested |
+| one is ready to merge | off | ready to merge |
 | one is approved | on | approved |
 | someone comments, also in a review or a reply | on | 1 comment, 3 comments, 9+ comments |
 | there are conflicts | off | conflicts |
@@ -553,6 +610,7 @@ click, needs no permission for it, and keeps no record of when you were there.
 | someone mentions you | off | Reply: … |
 | a team of yours is asked for a review | off | Review: … |
 | checks fail on your pull request | off | Fix the checks: … |
+| your pull request is ready to merge | off | Merge: … |
 
 Only what happens after you turn it on counts, so nothing old arrives. There is one task per pull request or issue: if an open task already has its
 link, there is no second one, and a waiting one comes back. What you ask of yourself doesn't count, from any of your accounts, nor
@@ -560,10 +618,10 @@ do requests of bots. A task you delete doesn't come back for the same request.
 
 When the request is over, because you reviewed it, it was merged or it went to someone else, a task you haven't touched goes by itself; a
 message says so, and `⌘Z` brings it back. A task you gave a tier, a date or another text stays and says why the
-request is over. Trotzdem asks as often as it does for your links, and only reads on GitHub.
+request is over. A task to merge goes once the pull request is merged or closed; it stays when new commits make it wait again. Trotzdem asks as often as it does for your links, and only reads on GitHub.
 
 If GitHub doesn't let an account ask for one of these, the others go on, and the settings say so under that kind and
-what to do. A key that only reads needs Pull requests for reviews and changes, Issues for what is assigned to you,
+what to do. A key that only reads needs Pull requests for reviews, changes and what is ready to merge, Issues for what is assigned to you,
 and both for mentions. GitHub doesn't show such keys all checks, whatever rights they have; for those take one key for
 everything or GitHub CLI.
 
@@ -641,7 +699,7 @@ marking it.
 
 - Daily: the `#now` tasks by due date (overdue, today, the next 7 days, later, none) and the ones that
   start later. Opening it does the ceremony's first step: yesterday's top 3 lose `#top3`, and a
-  `#top3` task without a tier gets `#now`. `t` picks today's top 3.
+  `#top3` task without a tier gets `#now`. `t` picks today's top 3, and the title line counts along ("top 3: 2 of 3").
 - Weekly: the `#next` tasks by area, then `#now` tasks older than a week without a due date. It
   notes how many `#next` tasks start later and which areas have no `#now` task.
 - Monthly: every `#later` task by area.
