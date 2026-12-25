@@ -121,7 +121,7 @@ test('a note that another app has only emptied or half written yet keeps its tas
 
 test('a note that is gone and there again keeps its tasks', async () => {
   const root = await fixture({ 'a.md': '- [ ] a\n' });
-  const v = new Vault(root);
+  const v = new Vault(root, { pauses: { shorter: 60_000, gone: 60_000 } });
   await v.load();
   const seen = [];
   v.on('change', () => seen.push(v.tasks().length));
@@ -165,7 +165,7 @@ test('a write waits for a note another app is saving, and loses neither', async 
   assert.equal(await readFile(join(edited.root, 'a.md'), 'utf8'), text.replace('Priya', 'Priya #now'));
 });
 
-test('what Trotzdem writes itself counts at once, shorter or not, also while it waits for the note', async () => {
+test('what Trotzdem writes itself counts at once, shorter or not', async () => {
   const root = await fixture({ 'a.md': '- [ ] a\n- [ ] b\n' });
   const v = new Vault(root, { pauses: { shorter: 60_000, gone: 60_000 } });
   await v.load();
