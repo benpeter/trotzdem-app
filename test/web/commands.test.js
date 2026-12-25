@@ -398,3 +398,9 @@ test('on the line about a new version the hint bar says what ⏎ does, and nothi
   assert.deepEqual(line({ state: 'plugin', says: false }), ['⏎ show it', '↓ to the tasks']);
   assert.ok(!bar({ onUpdate: true, updateBusy: true, update: { state: 'getting' }, back: null }).some((x) => /install|not now/.test(x)));
 });
+
+test('PRs ready to merge: in the menu with GitHub on, found by its words', () => {
+  assert.ok(!ids().includes('readyToMerge') && ids({ github: true }).includes('readyToMerge'));
+  assert.equal(found('merge', { github: true })[0], 'PRs ready to merge');
+  assert.equal(found('pull request ready', { github: true })[0], 'PRs ready to merge');
+});

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { backWord, finished, statusOf, statusWords } from '../../core/github.js';
+import { backWord, finished, gitTag, statusOf, statusWords } from '../../core/github.js';
 import { githubRefs } from '../../core/mentions.js';
 import { parseTaskLine, displayText } from '../../core/task.js';
 
@@ -111,4 +111,45 @@ test('the word for a task whose links are all finished: merged when every pull r
   assert.equal(backWord([s('pr', 'merged'), s('issue', 'completed')]), 'merged');
   assert.equal(backWord([s('pr', 'merged'), s('pr', 'closed')]), 'closed');
   assert.equal(backWord([s('issue', 'completed')]), 'closed');
+});
+
+const free = base();
+const tag = (...x) => gitTag([statusOf(pr({ headRefOid: 'c1', mergeStateStatus: 'CLEAN', ...free, ...Object.assign({}, ...x) }))]);
+
+test('the label of a pull request: ready to merge only when GitHub says so and the approvals are there', () => {
+  assert.equal(tag(), '#git/ready-to-merge');
+  assert.equal(tag({ statusCheckRollup: { state: 'SUCCESS' }, reviewDecision: 'APPROVED' }), '#git/ready-to-merge');
+  assert.equal(tag({ mergeStateStatus: 'HAS_HOOKS' }), '#git/ready-to-merge');
+  // Not known, or something is missing that GitHub names no better.
+  for (const mergeStateStatus of ['UNKNOWN', 'BLOCKED', 'BEHIND', 'UNSTABLE', 'DRAFT', undefined]) assert.equal(tag({ mergeStateStatus }), null, mergeStateStatus);
+  assert.equal(tag({ statusCheckRollup: { state: 'PENDING' } }), null);
+  assert.equal(tag({ mergeable: 'UNKNOWN' }), null);
+  // The rules can't be read, and GitHub gives no decision: someone who may merge without approvals sees CLEAN too.
+  assert.equal(tag({ baseRef: null }), null);
+  assert.equal(tag({ baseRef: null, reviewDecision: 'APPROVED' }), '#git/ready-to-merge');
+  assert.equal(tag(base({ classic: count(1) })), '#git/waiting-for-review');
+});
+
+test('the label of a pull request that is not ready says what matters most, and none for drafts, finished ones and issues', () => {
+  const asked = { reviewDecision: 'CHANGES_REQUESTED' };
+  const failed = { statusCheckRollup: { state: 'FAILURE' } };
+  const conflicts = { mergeable: 'CONFLICTING', mergeStateStatus: 'DIRTY' };
+  const required = { reviewDecision: 'REVIEW_REQUIRED', mergeStateStatus: 'BLOCKED' };
+  assert.equal(tag(conflicts, failed, asked), '#git/changes-requested');
+  assert.equal(tag(required, conflicts, failed), '#git/checks-failed');
+  assert.equal(tag(required, conflicts), '#git/has-conflicts');
+  assert.equal(tag(required), '#git/waiting-for-review');
+  for (const x of [{ isDraft: true }, { isDraft: true, ...failed }, { state: 'MERGED' }, { state: 'CLOSED' }]) assert.equal(tag(x), null);
+  assert.equal(gitTag([statusOf({ __typename: 'Issue', state: 'OPEN' })]), null);
+});
+
+test('with several links the task has one label: ready to merge first, a review others owe last', () => {
+  const of = (x) => statusOf(pr({ mergeStateStatus: 'BLOCKED', ...free, ...x }));
+  const clean = of({ mergeStateStatus: 'CLEAN' });
+  const failed = of({ statusCheckRollup: { state: 'FAILURE' } });
+  const required = of({ reviewDecision: 'REVIEW_REQUIRED' });
+  assert.equal(gitTag([failed, required, clean]), '#git/ready-to-merge');
+  assert.equal(gitTag([required, failed]), '#git/checks-failed');
+  assert.equal(gitTag([statusOf(pr({ state: 'MERGED' })), required]), '#git/waiting-for-review');
+  assert.equal(gitTag([]), null);
 });

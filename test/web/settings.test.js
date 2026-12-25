@@ -25,8 +25,8 @@ const off = (x = {}) => {
   return s;
 };
 const store = (s) => { s.huddles = null; s.slack = false; s.gateway.github.cli = false; s.gateway.updates = null; return s; };
-const MADE = ['someone asks you for a review', 'changes are requested on your pull request', 'an issue is assigned to you', 'someone mentions you', 'your team is asked for a review', 'checks fail on your pull request'].map((x) => `New task when ${x}`);
-const NEW = ['Bar with the keys', 'While you’re away', 'Create new tasks when someone on GitHub needs you', ...MADE, 'Look for a new version of Trotzdem once a day', 'Look for a new version of Trotzdem now'];
+const MADE = ['someone asks you for a review', 'changes are requested on your pull request', 'an issue is assigned to you', 'someone mentions you', 'your team is asked for a review', 'checks fail on your pull request', 'your pull request is ready to merge'].map((x) => `New task when ${x}`);
+const NEW = ['Waiting task comes back when a pull request is ready to merge', 'Bar with the keys', 'While you’re away', 'Create new tasks when someone on GitHub needs you', ...MADE, 'Look for a new version of Trotzdem once a day', 'Look for a new version of Trotzdem now'];
 const labels = (list) => list.map((r) => r.label);
 
 // Every row the settings had as one long page, up to 35dc903.
@@ -232,4 +232,9 @@ test('the bar with the keys stands at the top, or at the bottom if one likes, in
   assert.match(js, /keysAt: saved\.keysAt === 'bottom' \? 'bottom' : 'top'/);
   const page = readFileSync(new URL('../../web/index.html', import.meta.url), 'utf8');
   assert.ok(page.indexOf('class="hints"') < page.indexOf('class="prompt"'), 'at the top from the first moment');
+});
+
+test('ready to merge has a switch in both groups on the GitHub page', () => {
+  const all = labels(pageRows(on(), 'github'));
+  for (const x of ['New task when your pull request is ready to merge', 'Waiting task comes back when a pull request is ready to merge']) assert.ok(all.includes(x), x);
 });
