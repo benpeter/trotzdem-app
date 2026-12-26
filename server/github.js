@@ -53,8 +53,9 @@ const COMMITS = '... on PullRequest { commits(last: 10) { nodes { commit { oid a
 // What was read last (refs), which account reads which repository, and per waiting task since when each kind of news
 // brings it back (back), kept in a file. asleep: since when a waiting task has a start date to come. on: the kinds that were switched on in the last round.
 // make: since when each kind of request makes a task, and which failing checks and ready pull requests were there before.
+// quiet: the accounts whose key no longer works, which the person has put off hearing about.
 export async function openState(file) {
-  const state = { refs: {}, repos: {}, back: {}, asleep: {}, on: ['done'], make: {}, checked: null };
+  const state = { refs: {}, repos: {}, back: {}, asleep: {}, on: ['done'], make: {}, quiet: [], checked: null };
   try {
     Object.assign(state, JSON.parse(await readFile(file, 'utf8')));
   } catch {
@@ -126,10 +127,14 @@ export function createGithub({ api = GITHUB, tasks, repos, settings, save, state
 
   // The tokens pasted, then GitHub CLI's accounts that have none here.
   async function accounts({ fresh = false } = {}) {
+    if (settings().cli && cli) await askCli(fresh);
+    return listed();
+  }
+  // The same, as far as GitHub CLI has said.
+  function listed() {
     const { accounts: pasted, cli: useCli } = settings();
     const list = pasted.map((a) => ({ ...a, source: 'token' }));
     if (!useCli || !cli) return list;
-    await askCli(fresh);
     return [...list, ...logins.list.filter((x) => !pasted.some((a) => a.login === x)).map((login) => ({ id: `gh:${login}`, login, source: 'cli' }))];
   }
   const tokenOf = (a) => (a.source === 'cli' ? cli.token(a.login) : keychain?.get(a.id));
@@ -352,6 +357,8 @@ export function createGithub({ api = GITHUB, tasks, repos, settings, save, state
     switched();
     if (await requests(list, list.filter((a) => !paused(a) && (force || about(a.id).search.until - SLACK <= now())), { mine, works })) answered = true;
     if (answered) state.checked = time;
+    // One that works again may be spoken of the next time it doesn't.
+    state.quiet = state.quiet.filter((id) => list.some((a) => a.id === id) && about(id).state !== 'works');
     forget(new Set(wanted));
     await state.save();
     const line = `github: ${wanted.length} links, ${wanted.length - wanted.filter((key) => missed.has(key)).length} read; accounts: ${list.map((a) => about(a.id).state ?? 'not asked').join(', ') || 'none'}`;
@@ -700,6 +707,17 @@ export function createGithub({ api = GITHUB, tasks, repos, settings, save, state
       added = { login, replaced: over.length > 0, links: keys.length, read: mine.read?.size ?? null, unreadable: reposOf(mine.not ?? [], names) };
       check({ all: true });
       return { id, login };
+    },
+    // A key that GitHub refuses, or that is gone, for the line over the list. What passes by itself is not said.
+    line() {
+      const a = on() && listed().find((x) => about(x.id).state === 'refused' && !state.quiet.includes(x.id));
+      return a ? { state: 'key', id: a.id, login: a.login, source: a.source } : null;
+    },
+    // Not now: until it has worked again.
+    async later(id) {
+      if (!listed().some((a) => a.id === id)) throw new RangeError('there is no such account');
+      state.quiet = [...new Set([...state.quiet, id])];
+      await state.save();
     },
     async remove(id) {
       if (!account(id)) throw new RangeError('there is no such account');

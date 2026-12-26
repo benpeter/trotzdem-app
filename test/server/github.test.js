@@ -467,6 +467,52 @@ test('another token of a login takes the place of one that reads no more than it
   assert.equal(s.keychain.items.size, 1);
 });
 
+test('a key that no longer works is a line over the list, until it is put off, works again or is replaced', async (t) => {
+  const tokens = { [PRIYA]: reads('acme/web'), [OSKAR]: { login: 'oskar', repos: ['leo/app'] } };
+  const s = await setup(t, `- [ ] A ${link('acme/web#1')} #now\n- [ ] B ${link('leo/app#2')} #now\n`, { nodes: { 'acme/web#1': pr(), 'leo/app#2': pr() }, tokens });
+  const [priya, oskar] = await s.accounts();
+  const line = async (x = s) => (await x.view()).update;
+  const failed = (a) => ({ state: 'key', id: a.id, login: a.login, source: 'token' });
+  assert.equal(await line(), null);
+  // What passes by itself is no reason to say something.
+  for (const fail of ['down', 'error']) {
+    s.tokens[PRIYA].fail = fail;
+    await s.later(120);
+    assert.equal(await line(), null, fail);
+  }
+  s.tokens[PRIYA].fail = 'expired';
+  await s.later(120);
+  assert.deepEqual(await line(), failed(priya));
+  // Put off, it stays away over a restart, and doesn't hide another one.
+  assert.equal((await s.post('/api/github/later', { id: priya.id })).status, 200);
+  assert.equal(await line(), null);
+  const next = await setup(t, null, { dir: s.dir, gh: s.fake, keychain: s.keychain, tokens: s.tokens });
+  await next.later(120);
+  assert.equal(await line(next), null);
+  s.tokens[OSKAR].fail = 'expired';
+  await next.later(120);
+  assert.deepEqual(await line(next), failed(oskar));
+  delete s.tokens[OSKAR].fail;
+  // It works again: the next time it fails is news.
+  delete s.tokens[PRIYA].fail;
+  await next.later(120);
+  assert.equal(await line(next), null);
+  // Gone from the keychain is the same to the person.
+  s.keychain.items.delete(priya.id);
+  await next.later(120);
+  assert.deepEqual(await line(next), failed(priya));
+  s.tokens[FINE('d')] = reads('acme/web');
+  await next.post('/api/github/accounts', { token: FINE('d') });
+  await next.github.idle();
+  assert.equal(await line(next), null);
+  // With GitHub off no key is needed.
+  s.tokens[OSKAR].fail = 'expired';
+  await next.later(120);
+  await next.post('/api/settings', { github: { enabled: false } });
+  assert.equal(await line(next), null);
+  assert.equal((await s.post('/api/github/later', { id: 'none' })).status, 400);
+});
+
 test('a refused token is replaced; one that can not be asked now stays', async (t) => {
   const s = await setup(t, `- [ ] A ${link('acme/web#1')} #now\n`, { nodes: { 'acme/web#1': pr() }, tokens: { [PRIYA]: reads('acme/web') } });
   s.tokens[PRIYA].fail = 'error';

@@ -399,6 +399,7 @@ function keysFor(c) {
     return [{ key: 'y', label: 'yes' }, { key: '⇧Y', label: 'another tag' }, { key: '⇧N', label: c.question.meeting ? 'no' : 'nobody' }, ...(t ? ['activate', 'done', 'start', 'new'] : ['new']).map(h)];
   }
   if (c.onUpdate) {
+    if (c.update.state === 'key') return [{ key: '⏎', label: 'show it' }, { key: '↓', label: 'to the tasks' }];
     if (c.update.state === 'plugin') return [{ key: '⏎', label: 'show it' }, { key: '↓', label: 'to the tasks' }]; // download only
     const yes = c.updateBusy ? [] : [{ key: '⏎', label: c.update.ask ? 'yes' : c.update.state === 'link' ? 'open its page' : 'install' }];
     const news = ['out', 'link'].includes(c.update.state) ? [{ key: 'l', label: 'what’s new' }] : [];

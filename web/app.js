@@ -630,7 +630,8 @@ const updateBusy = (u) => ['getting', 'checking', 'ready', 'installing'].include
 function updateHtml() {
   const u = updateLine();
   if (!u) return '';
-  if (u.state === 'plugin') return pluginLine(u); // download only
+  if (u.state === 'key') return showLine(u.source === 'cli' ? `GitHub CLI’s sign-in for ${u.login} no longer works` : `The GitHub key for ${u.login} no longer works`);
+  if (u.state === 'plugin') return showLine(`${u.name} ${u.next} is out`); // download only
   const on = onUpdate();
   const button = (does, key, text) => `<button data-update="${does}">${key ? `<b>${key}</b> ` : ''}${text}</button>`;
   const yes = on ? '⏎' : '↑ ⏎';
@@ -642,12 +643,16 @@ function updateHtml() {
     : updateBusy(u) ? '' : button('yes', yes, u.state === 'link' ? 'opens page' : u.error ? 'tries again' : 'installs it') + button('news', on ? 'l' : '↑ l', 'what’s new') + button('no', no, 'not now');
   return `<p class="update${on ? ' sel' : ''}"><span>${esc(words)}</span>${buttons}</p>`;
 }
-// Download only, from here
-// A new version of a plugin (server/plugins/), in the same place: it leads to the question on its page.
-function pluginLine(u) {
+// Something else in the same place, which leads to where it is dealt with in the settings.
+function showLine(words) {
   const on = onUpdate();
-  return `<p class="update${on ? ' sel' : ''}"><span>${esc(`${u.name} ${u.next} is out`)}</span><button data-update="yes"><b>${on ? '⏎' : '↑ ⏎'}</b> shows it</button><button data-update="no">${on ? '<b>esc</b> ' : ''}not now</button></p>`;
+  return `<p class="update${on ? ' sel' : ''}"><span>${esc(words)}</span><button data-update="yes"><b>${on ? '⏎' : '↑ ⏎'}</b> shows it</button><button data-update="no">${on ? '<b>esc</b> ' : ''}not now</button></p>`;
 }
+// A key for GitHub that no longer works (server/github.js): its account, with what is wrong and the rows for a new key below.
+const keyNews = ({ id }) => openSettings('github', `github:account:${id}`);
+const keyLater = ({ id }) => request('/api/github/later', { id }).then(() => load(), handleError);
+// Download only, from here
+// A new version of a plugin (server/plugins/): it leads to the question on its page.
 const pluginNews = ({ id }) => openSettings(`plugins:${id}`, `plugin:update:${id}`, true);
 const pluginLater = ({ id, commit }) => request('/api/plugins', { step: 'later', id, commit }).then(() => load(), handleError);
 // to here.
@@ -665,12 +670,14 @@ async function update(body) {
 function updateYes() {
   const u = updateLine() ?? state.view?.update;
   if (!u || updateBusy(u)) return null;
+  if (u.state === 'key') return keyNews(u);
   if (u.state === 'plugin') return pluginNews(u); // download only
   if (u.ask) return update({ step: 'answer', yes: true });
   return u.state === 'link' ? openUrl(u.url) : update({ step: 'get' });
 }
 function updateNo() {
   const u = updateLine();
+  if (u.state === 'key') return keyLater(u);
   if (u.state === 'plugin') return pluginLater(u); // download only
   return u.ask ? update({ step: 'answer', yes: false }) : updateBusy(u) ? null : update({ step: 'hide' });
 }
@@ -2424,7 +2431,8 @@ function changeSetting(row, step) {
     if (row.key === 'look') update({ step: 'answer', yes: !g.settings.updates.check });
     else if (row.key === 'install') {
       state.settings = null;
-      updateYes();
+      if (state.view.update?.version) updateYes();
+      else update({ step: 'get' });
     } else if (row.key === 'now') update({ step: 'check' });
     return;
   }

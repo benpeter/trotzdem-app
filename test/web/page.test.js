@@ -98,3 +98,8 @@ test('what an empty home view says is on the home view only, not under the one t
   const js = readFileSync(new URL('../../web/app.js', import.meta.url), 'utf8');
   assert.match(js, /else if \(!onScreen\(\) && list\.length === \(v\.active \? 1 : 0\)\) html \+= offered\(\) \? '' : `<div class="empty-list">\$\{emptyHome\(v\.counts\)\}/);
 });
+
+test('installing from the settings gets the new version, also when its line was put off or another line is in its place', () => {
+  const js = readFileSync(new URL('../../web/app.js', import.meta.url), 'utf8');
+  assert.match(js, /else if \(row\.key === 'install'\) \{\n {6}state\.settings = null;\n {6}if \(state\.view\.update\?\.version\) updateYes\(\);\n {6}else update\(\{ step: 'get' \}\);/);
+});
