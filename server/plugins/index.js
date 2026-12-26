@@ -125,7 +125,8 @@ export async function createPlugins({ dir, github, keychain = null, sources, tas
       } catch (e) {
         const reason = why ?? (clean(e.says, 200) || (Date.now() >= until ? 'It took too long.' : clean(e.message, 300)));
         l.error = `${p.manifest.name} didn’t write the last title. The reason: ${reason}`;
-        log(`${source(id)}: ${l.error}`);
+        // The reason may have words of the message in it, so it is on the page only.
+        log(`${source(id)}: no title`);
       } finally {
         over.abort(new RangeError('It took too long.'));
         onChange();
@@ -378,7 +379,7 @@ export async function createPlugins({ dir, github, keychain = null, sources, tas
       }
       return { list, pending: pending && { id: pending.manifest.id, repo: pending.repo, commit: pending.commit, name: pending.manifest.name, version: pending.manifest.version, about: pending.manifest.about, rights: rightsOf(pending.manifest), privacy: pending.manifest.privacy ?? null } };
     },
-    on: () => Object.values(kept.plugins).some((p) => p.enabled && doesOf(p.manifest).includes('tasks')),
+    on: () => Object.values(kept.plugins).some((p) => p.enabled && rounds(p)),
     // The line over the list: { state: 'plugin', id, name, next: its version, commit, says: whether it says what is new }, or null.
     line() {
       const [id, p] = Object.entries(kept.plugins).find(([, x]) => x.enabled && x.latest && ![x.manifest.version, x.hidden].includes(x.latest.version)) ?? [];
