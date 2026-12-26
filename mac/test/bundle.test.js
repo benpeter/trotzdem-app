@@ -17,6 +17,8 @@ const plist = (key) => execFileSync('plutil', ['-extract', key, 'raw', join(cont
 const config = JSON.parse(readFileSync(join(contents, 'Resources/config.json'), 'utf8'));
 const { store } = config;
 const id = plist('CFBundleIdentifier');
+// Here and not in before(): after() runs also when that fails, and it takes the build's sign-ins out of the keychain.
+assert.ok(config.data !== 'TRO' && id !== 'com.benpeter.tro' && id !== 'com.benpeter.trotzdem', 'a build for tests only');
 const files = readdirSync(contents, { recursive: true }).map(String).filter((f) => statSync(join(contents, f)).isFile());
 const machO = files.filter((f) => execFileSync('file', ['-b', join(contents, f)], { encoding: 'utf8' }).startsWith('Mach-O'));
 const entitlements = (f) => spawnSync('codesign', ['-d', '--entitlements', '-', '--xml', f], { encoding: 'utf8' }).stdout;
@@ -158,7 +160,6 @@ const log = () => wholeLog().slice(earlier);
 const running = () => spawnSync('pgrep', ['-f', join(contents, 'MacOS')], { encoding: 'utf8' }).stdout.trim();
 
 before(async () => {
-  assert.ok(config.data !== 'TRO' && id !== 'com.benpeter.tro' && id !== 'com.benpeter.trotzdem', 'a build for tests only');
   vault = join(await realpath(await mkdtemp(join(homedir(), 'trotzdem-test-'))));
   await writeFile(join(vault, 'a.md'), [
     '- [ ] Ask Mira about the boiler #now #a/home', '- [ ] Pay the boiler invoice #next #a/home', '- [ ] Draft the slides for Leo #now #a/work',
