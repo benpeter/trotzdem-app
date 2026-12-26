@@ -2431,7 +2431,8 @@ function changeSetting(row, step) {
     if (row.key === 'look') update({ step: 'answer', yes: !g.settings.updates.check });
     else if (row.key === 'install') {
       state.settings = null;
-      updateYes();
+      if (state.view.update?.version) updateYes();
+      else update({ step: 'get' });
     } else if (row.key === 'now') update({ step: 'check' });
     return;
   }
