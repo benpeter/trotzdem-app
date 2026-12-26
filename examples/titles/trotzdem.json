@@ -1,0 +1,17 @@
+{
+  "trotzdem": 1,
+  "id": "acme-writer",
+  "name": "Acme Writer",
+  "version": "1.0.0",
+  "about": "The model of Acme Writer writes the titles of your Slack tasks.",
+  "main": "plugin.js",
+  "does": ["titles"],
+  "signIn": { "type": "app", "name": "Acme Writer", "socket": "~/Library/Application Support/Acme Writer/apps.sock" },
+  "privacy": {
+    "consent": "The Slack messages you turn into tasks leave your Mac.",
+    "sends": "The text of the message or thread, the names in it, the channel, and your name.",
+    "to": "Acme Writer on your Mac, which passes it on to Acme’s servers.",
+    "keeps": "Acme keeps nothing of it once the title is written.",
+    "page": "https://writer.acme.example/privacy"
+  }
+}
