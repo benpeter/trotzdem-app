@@ -210,6 +210,14 @@ test('put away, it stays away until the next version', async (t) => {
   assert.equal(s.updates.line().version, '1.3.2');
 });
 
+test('put away, it can still be installed from the settings', async (t) => {
+  const s = await setup(t);
+  await s.updates.answer(true);
+  await s.updates.hide();
+  await s.updates.get();
+  assert.equal(s.updates.line().state, 'ready');
+});
+
 test('installing: the file is checked, unpacked and handed to the swap, with the old one kept', async (t) => {
   const s = await setup(t);
   await s.updates.answer(true);
