@@ -1,7 +1,7 @@
 // Runs one call of a plugin in a process of its own, which can do nothing but talk to this one: no files, network, programs,
 // other processes or environment. macOS's sandbox keeps it so, in the kernel. Node's permission model is on as well, but alone it
 // would not do: Node 24 leaves the network open under it, and lets a process signal others.
-// A plugin asks for requests here (broker.js). It gets TIME, MEMORY and OUTPUT, and what goes wrong is its error, not ours.
+// A plugin asks for requests (broker.js) and for answers of an app (app.js) here. It gets TIME, MEMORY and OUTPUT, and what goes wrong is its error, not ours.
 import { execFile, spawn } from 'node:child_process';
 import { realpathSync } from 'node:fs';
 import { dirname } from 'node:path';
@@ -32,8 +32,9 @@ const memoryOf = (pid) => new Promise((done) => {
 });
 
 // request: ({ url, method, headers, body }) => { status, headers, body }, or throws. Resolves with what the function returned, or
-// undefined when the plugin has no such function.
-export function runPlugin({ code, call, context = {}, request, time = TIME, memory = MEMORY, node = realpathSync(process.execPath), sandbox = SANDBOX }) {
+// undefined when the plugin has no such function. ask: (question) => the answer of the app, or throws. An error that is the plugin's own
+// has what it said in `says`.
+export function runPlugin({ code, call, context = {}, request, ask = async () => { throw new Error('This plugin names no app to ask'); }, time = TIME, memory = MEMORY, node = realpathSync(process.execPath), sandbox = SANDBOX }) {
   const host = realpathSync(fileURLToPath(new URL('./host.mjs', import.meta.url)));
   return new Promise((resolve, reject) => {
     const child = spawn(sandbox, ['-D', `NODE=${node}`, '-D', `HOST=${host}`, '-p', PROFILE,
@@ -43,13 +44,13 @@ export function runPlugin({ code, call, context = {}, request, time = TIME, memo
     let size = 0;
     let complaint = '';
     let up = false;
-    const end = (error, value) => {
+    const end = (error, value, says) => {
       if (over) return;
       over = true;
       clearTimeout(clock);
       clearInterval(scale);
       child.kill('SIGKILL');
-      if (error) reject(new Error(error));
+      if (error) reject(Object.assign(new Error(error), { says }));
       else resolve(value);
     };
     const clock = setTimeout(() => end(LONG), time);
@@ -75,10 +76,10 @@ export function runPlugin({ code, call, context = {}, request, time = TIME, memo
         let x;
         try { x = JSON.parse(line); } catch { return end(UNCLEAR); }
         if (x?.up) up = true;
-        else if (x?.request && Number.isInteger(x.id)) {
-          Promise.resolve().then(() => request(x.request)).then((answer) => tell({ id: x.id, answer }), (e) => tell({ id: x.id, error: e.message }));
+        else if ((x?.request || x?.ask) && Number.isInteger(x.id)) {
+          Promise.resolve().then(() => (x.ask ? ask(x.ask) : request(x.request))).then((answer) => tell({ id: x.id, answer }), (e) => tell({ id: x.id, error: e.message }));
         } else if (x?.missing) return end(null, undefined);
-        else if (typeof x?.error === 'string') return end(failed(x.error.slice(0, 200) || 'none'));
+        else if (typeof x?.error === 'string') return end(failed(x.error.slice(0, 200) || 'none'), undefined, x.error.slice(0, 200));
         else if (x && 'result' in x) return end(null, x.result);
         else return end(UNCLEAR);
       }

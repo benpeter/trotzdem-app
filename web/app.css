@@ -448,7 +448,9 @@ html[data-mode="full"] #floater, html[data-mode="floater"] #full { display: none
 .settings .warn { color: var(--late); }
 /* A Reminders list that was looked at, and the question before anything moves. */
 .settings .options .ask { margin: 4px 8px 10px; padding: 8px 12px 10px; border-left: 3px solid var(--accent); color: var(--fg); }
-.settings .ask p { margin: 0 0 8px; }
+.settings .ask p { margin: 0 0 8px; overflow-wrap: anywhere; }
+/* In sight, however long the question is. */
+.settings .ask .answers { position: sticky; bottom: 0; margin-bottom: -10px; padding: 6px 0 10px; background: var(--surface); }
 .settings .ask button { margin: 0 8px 0 0; padding: 4px 10px; border: 1px solid var(--faint); border-radius: 6px; background: none; color: var(--fg); font: inherit; }
 .settings .ask button:first-of-type { border-color: var(--accent); }
 .settings .ask kbd { color: var(--muted); font: inherit; }

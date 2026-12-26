@@ -1,18 +1,20 @@
 // Plugins: sources of tasks from repositories on GitHub (the download only). One is installed at a fixed commit after a yes to what it may
 // do, and an update needs a yes of its own. It runs in a sandbox (run.js), asks its servers through Trotzdem (broker.js, signin.js) and
-// only says what is new and what is over; the tasks are written by server/sources.js.
+// only says what is new and what is over; the tasks are written by server/sources.js. Or it writes the titles of tasks from Slack.
 //
-// What its file exports, each async and with { request, settings, allowed: { top3, pins }, now }:
+// What its file exports, each async and with { request, ask, settings, allowed: { top3, pins }, now }:
 //   news()             { items: [{ id, url, name, title, lead, at, set }] }: all that wants something from the person right now
 //   state({ ids })     { gone: [{ id, word }] }: which of these, not in the news any more, are over, and why
 //   options({ name })  [{ value, label }]: what a setting can offer that only the plugin knows
+//   title({ user, where, messages, prompt })   a title for a task from Slack, as text
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { encodeParens } from '../../core/links.js';
 import { githubText } from '../../core/mentions.js';
 import { createBroker } from './broker.js';
-import { FILE, broken, clean, fieldsOf, newRights, readManifest, refuse, rightsOf, rowOf, valueOf } from './manifest.js';
+import { FILE, broken, clean, doesOf, fieldsOf, newRights, readManifest, refuse, rightsOf, rowOf, valueOf } from './manifest.js';
 import { runPlugin } from './run.js';
 import { createSignIn } from './signin.js';
 
@@ -26,6 +28,12 @@ const DAY = 24 * HOUR;
 const JUST = 5 * MINUTE;
 const MANIFEST = 128 * 1024;
 const CODE = 1024 * 1024;
+// A title is waited for this long, then the model on this Mac writes it (server/title.js).
+const TITLE = 10_000;
+// What a plugin may ask an app, per title and in size.
+const QUESTIONS = 5;
+const QUESTION = 256 * 1024;
+const ASKS = ['model', 'system', 'messages', 'max_output_tokens'];
 const REPO_RE = /^[A-Za-z0-9-]{1,39}\/[\w.-]{1,100}$/;
 const NEWER = 'A newer version has come out since you looked. Look again to see what it may do.';
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -34,8 +42,8 @@ const PRIORITY = { 1: '0', 2: '1', 3: '2', 4: '4', 5: '5' };
 const hash = (text) => createHash('sha256').update(text).digest('hex');
 
 // github: (path, { accept, most }) => text, or null when nobody may read it (server/github.js); tasks: () => the open ones;
-// run, insecure: for tests.
-export async function createPlugins({ dir, github, keychain = null, sources, tasks, now = Date.now, log = () => {}, onChange = () => {}, run = runPlugin, insecure = false }) {
+// app: the id of this app; run, insecure, home, titleTime: for tests.
+export async function createPlugins({ dir, github, keychain = null, sources, tasks, now = Date.now, log = () => {}, onChange = () => {}, run = runPlugin, insecure = false, app = 'trotzdem', home = homedir(), titleTime = TITLE }) {
   const file = join(dir, 'plugins.json');
   const hostOk = insecure ? (h) => /^127\.0\.0\.1:\d+$/.test(h) : undefined;
   const kept = { plugins: {} };
@@ -64,7 +72,7 @@ export async function createPlugins({ dir, github, keychain = null, sources, tas
     live.get(id)?.signIn.cancel();
     live.set(id, {
       tried: -Infinity, fails: 0, running: null, error: null, looking: null, lookError: null,
-      signIn: createSignIn({ id, manifest, keychain, now, insecure, log, onChange: () => { check(id).catch(() => {}); onChange(); } }),
+      signIn: createSignIn({ id, manifest, keychain, now, insecure, app, home, log, onChange: () => { live.get(id).error = null; check(id).catch(() => {}); onChange(); } }),
     });
     sources.add(source(id), keysOf);
   }
@@ -73,14 +81,58 @@ export async function createPlugins({ dir, github, keychain = null, sources, tas
   const settingsOf = (p) => Object.fromEntries(fieldsOf(p.manifest).map((f) => [f.key, valueOf(f, p.settings[f.key]) ?? f.default]));
   const allowedOf = (p) => ({ top3: p.manifest.touches.includes('top3') && p.allowed.top3 === true, pins: p.manifest.touches.includes('pins') && p.allowed.pins === true });
 
-  async function call(id, name, more = {}) {
+  // Whether there is something to ask it by itself, every few minutes.
+  const rounds = (p) => doesOf(p.manifest).includes('tasks') || fieldsOf(p.manifest).some((f) => f.options?.name);
+
+  async function call(id, name, more = {}, limits = {}) {
     const p = the(id);
     const { manifest } = p;
     const code = await readFile(join(dir, `${id}.js`), 'utf8').catch(() => '');
     if (hash(code) !== p.sha256) throw new Error('Something outside Trotzdem changed this plugin’s file on your Mac, so it won’t run. Remove it and add it again.');
     const { signIn } = live.get(id);
     const request = createBroker({ hosts: manifest.hosts, auth: (url, o) => signIn.headers(url, o), insecure });
-    return run({ code, call: name, request, context: { settings: settingsOf(p), allowed: allowedOf(p), now: new Date(now()).toISOString(), ...more } });
+    return run({ code, call: name, request, context: { settings: settingsOf(p), allowed: allowedOf(p), now: new Date(now()).toISOString(), ...more }, ...limits });
+  }
+
+  // What a plugin wants to ask its app: only what a question has, and the app and the key are none of it.
+  function questioner(signIn, signal) {
+    let asked = 0;
+    return async (q) => {
+      if (!q || typeof q !== 'object' || !Array.isArray(q.messages) || Object.keys(q).some((k) => !ASKS.includes(k))) throw new Error(`A question has ${ASKS.join(', ')}`);
+      if (JSON.stringify(q).length > QUESTION) throw new Error('The question is too long');
+      if (++asked > QUESTIONS) throw new Error('Too many questions at once');
+      return signIn.ask(q, signal);
+    };
+  }
+
+  // A title from the first plugin that has one, or null. What went wrong is on its page.
+  async function title(input) {
+    const until = Date.now() + titleTime;
+    for (const [id, p] of Object.entries(kept.plugins)) {
+      const l = live.get(id);
+      const time = until - Date.now();
+      if (time <= 0 || !p.enabled || !doesOf(p.manifest).includes('titles') || !(await l.signIn.ready().catch(() => false))) continue;
+      const over = new AbortController();
+      // What the app itself said says more than what the plugin made of it.
+      let why = null;
+      const ask = questioner(l.signIn, over.signal);
+      try {
+        const answer = await call(id, 'title', input, { time, ask: (q) => ask(q).catch((e) => { if (e instanceof RangeError) why = e.message; throw e; }) });
+        const text = typeof answer === 'string' ? answer.slice(0, 2000).split('\n').map((x) => clean(x, 2000).replaceAll('<', '‹').replaceAll('>', '›')).join('\n') : '';
+        if (!text.trim()) throw Object.assign(new Error(), { says: 'It sent no title.' });
+        l.error = null;
+        return text;
+      } catch (e) {
+        const reason = why ?? (clean(e.says, 200) || (Date.now() >= until ? 'It took too long.' : clean(e.message, 300)));
+        l.error = `${p.manifest.name} didn’t write the last title. The reason: ${reason}`;
+        // The reason may have words of the message in it, so it is on the page only.
+        log(`${source(id)}: no title`);
+      } finally {
+        over.abort(new RangeError('It took too long.'));
+        onChange();
+      }
+    }
+    return null;
   }
 
   // An item as Trotzdem takes it: the words cleaned, and only what the manifest says it sets. Null for one that has no id or address.
@@ -110,6 +162,16 @@ export async function createPlugins({ dir, github, keychain = null, sources, tas
     const l = live.get(id);
     l.tried = now();
     if (!(await l.signIn.ready())) { l.error = null; return; }
+    if (doesOf(p.manifest).includes('tasks') && !await tasksOf(id, p)) return;
+    const names = [...new Set(fieldsOf(p.manifest).map((f) => f.options?.name).filter(Boolean))];
+    for (const name of names) p.options[name] = optionsIn(await call(id, 'options', { name }));
+    p.checked = new Date(now()).toISOString();
+    l.fails = 0;
+    l.error = null;
+  }
+
+  // False when it was removed or turned off meanwhile.
+  async function tasksOf(id, p) {
     const answer = await call(id, 'news');
     if (!Array.isArray(answer?.items)) throw new Error('Trotzdem couldn’t read what the plugin sent. It tries again by itself.');
     const items = [...new Map(answer.items.slice(0, 500).map((x) => itemOf(p, x)).filter(Boolean).map((x) => [x.id, x])).values()];
@@ -125,19 +187,14 @@ export async function createPlugins({ dir, github, keychain = null, sources, tas
     const left = sources.live(source(id)).map((x) => x.id).filter((x) => !there.has(x));
     const over = left.length ? await call(id, 'state', { ids: left }) : null;
     const gone = (Array.isArray(over?.gone) ? over.gone : []).filter((g) => left.includes(g?.id)).map((g) => ({ id: g.id, word: clean(g.word, 60) || 'over' }));
-    // It may have been removed or turned off meanwhile.
-    if (kept.plugins[id] !== p || !p.enabled) return;
+    if (kept.plugins[id] !== p || !p.enabled) return false;
     await sources.take(source(id), { items, gone });
-    const names = [...new Set(fieldsOf(p.manifest).map((f) => f.options?.name).filter(Boolean))];
-    for (const name of names) p.options[name] = optionsIn(await call(id, 'options', { name }));
-    p.checked = new Date(now()).toISOString();
-    l.fails = 0;
-    l.error = null;
+    return true;
   }
 
   function check(id) {
     const l = live.get(id);
-    if (!l || !kept.plugins[id]?.enabled) return Promise.resolve();
+    if (!l || !kept.plugins[id]?.enabled || !rounds(kept.plugins[id])) return Promise.resolve();
     l.running ??= round(id).catch((e) => {
       l.fails += 1;
       l.error = clean(e.message, 400) || 'It failed.';
@@ -170,6 +227,9 @@ export async function createPlugins({ dir, github, keychain = null, sources, tas
     wake(manifest.id);
   }
 
+  // What it says about the data, when that changed: the new words, or 'gone'.
+  const newPrivacy = (before, after) => (JSON.stringify(before.privacy) === JSON.stringify(after.privacy) ? null : after.privacy ?? 'gone');
+
   // looked: when a look was finished; missed: when one failed after that, so the next is in an hour.
   async function lookOnce(id, p, l) {
     try {
@@ -178,7 +238,7 @@ export async function createPlugins({ dir, github, keychain = null, sources, tas
       if (kept.plugins[id] !== p) return;
       if (found && hash(found.code) === p.sha256 && JSON.stringify(found.manifest) === JSON.stringify(p.manifest)) Object.assign(p, { commit: found.commit, latest: null });
       else if (found) {
-        p.latest = { commit: found.commit, version: found.manifest.version, changes: newRights(p.manifest, found.manifest), says: found.manifest.changes ?? [] };
+        p.latest = { commit: found.commit, version: found.manifest.version, changes: newRights(p.manifest, found.manifest), says: found.manifest.changes ?? [], privacy: newPrivacy(p.manifest, found.manifest) };
         l.found = found;
       }
       Object.assign(p, { looked: now(), missed: null });
@@ -296,6 +356,7 @@ export async function createPlugins({ dir, github, keychain = null, sources, tas
 
   return {
     check,
+    title,
     async step({ step, ...body } = {}) {
       if (!Object.hasOwn(steps, step)) refuse(`step must be one of ${Object.keys(steps).join(', ')}`);
       try {
@@ -309,16 +370,16 @@ export async function createPlugins({ dir, github, keychain = null, sources, tas
         const signed = await l.signIn.ready().catch(() => false);
         const { waiting, error } = l.signIn.state();
         list.push({
-          id, name: p.manifest.name, version: p.manifest.version, about: p.manifest.about, repo: p.repo, commit: p.commit, enabled: p.enabled, rights: rightsOf(p.manifest),
-          signIn: { type: p.manifest.signIn.type, page: p.manifest.signIn.page ?? null, note: p.manifest.signIn.note ?? null, ready: signed, waiting, error },
+          id, name: p.manifest.name, version: p.manifest.version, about: p.manifest.about, repo: p.repo, commit: p.commit, enabled: p.enabled, does: doesOf(p.manifest), rights: rightsOf(p.manifest), privacy: p.manifest.privacy ?? null,
+          signIn: { type: p.manifest.signIn.type, page: p.manifest.signIn.page ?? null, note: p.manifest.signIn.note ?? null, app: p.manifest.signIn.type === 'app' ? p.manifest.signIn.name : null, ready: signed, waiting, error },
           touches: p.manifest.touches, allowed: allowedOf(p), pages: p.manifest.settings, settings: settingsOf(p), options: p.options, error: l.error, running: Boolean(l.running), checked: p.checked,
           skipped: p.skipped.length, untouched: await sources.release(source(id), '', { count: true }),
           update: p.latest, looked: new Date(p.looked).toISOString(), looking: Boolean(l.looking), lookError: l.lookError,
         });
       }
-      return { list, pending: pending && { id: pending.manifest.id, repo: pending.repo, commit: pending.commit, name: pending.manifest.name, version: pending.manifest.version, about: pending.manifest.about, rights: rightsOf(pending.manifest) } };
+      return { list, pending: pending && { id: pending.manifest.id, repo: pending.repo, commit: pending.commit, name: pending.manifest.name, version: pending.manifest.version, about: pending.manifest.about, rights: rightsOf(pending.manifest), privacy: pending.manifest.privacy ?? null } };
     },
-    on: () => Object.values(kept.plugins).some((p) => p.enabled),
+    on: () => Object.values(kept.plugins).some((p) => p.enabled && rounds(p)),
     // The line over the list: { state: 'plugin', id, name, next: its version, commit, says: whether it says what is new }, or null.
     line() {
       const [id, p] = Object.entries(kept.plugins).find(([, x]) => x.enabled && x.latest && ![x.manifest.version, x.hidden].includes(x.latest.version)) ?? [];

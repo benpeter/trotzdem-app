@@ -53,7 +53,7 @@ test('nothing is added, updated or removed without a question', async () => {
   const ui = { step: async (b) => said.push(b), ask: (id) => said.push(id), go() {}, plugin: () => null };
   const add = rows([], pending)[0];
   assert.equal(add.asking, true);
-  assert.deepEqual(add.question.lines, ['Asks desk.acme.example', 'Only add plugins from people you trust.']);
+  assert.deepEqual(add.question.lines, ['Asks desk.acme.example', 'Acme Desk doesn’t say what happens to your data.', 'Only add plugins from people you trust.']);
   await add.question.Enter[1](ui);
   const list = rows([plugin({ untouched: 2, update: { commit: 'b'.repeat(40), version: '1.1.0', changes: ['Wants to pin tasks'] } })]);
   const remove = row(list, 'Remove Acme Desk');
@@ -239,4 +239,50 @@ test('after adding, its page is there, on the row to sign in with; signed out, t
   assert.deepEqual(await at({ type: 'token', ready: false, page: 'https://desk.acme.example/keys' }, add), [[page, 'plugin:page:acme-desk']]);
   assert.deepEqual(await at({ type: 'none', ready: true }, add), [[page, 'plugin:on:acme-desk']]);
   assert.deepEqual(await at(signIn, row(rows([plugin()]), 'Sign out').does), [[page, 'plugin:sign:acme-desk']]);
+});
+
+const privacy = { consent: 'Messages leave your Mac.', sends: 'The text.', to: 'Acme.', keeps: 'Nothing.', page: 'https://writer.acme.example/privacy' };
+const said = ['“Messages leave your Mac.”', 'What it sends: “The text.”', 'Who gets it: “Acme.”', 'What is kept: “Nothing.”'];
+const writer = (x) => plugin({
+  id: 'acme-writer', name: 'Acme Titles', does: ['titles'], privacy, rights: ['It asks Acme Writer.'], touches: [], allowed: {}, pages: [], settings: {}, options: {}, checked: null,
+  signIn: { type: 'app', app: 'Acme Writer', ready: true, waiting: false, error: null }, ...x,
+});
+
+test('each plugin’s own words about the data are in the question before it is added, and on its page', async () => {
+  const pending = { repo: 'acme/writer-plugin', commit: 'a'.repeat(40), id: 'acme-writer', name: 'Acme Titles', version: '1.0.0', about: 'Titles.', rights: ['It asks Acme Writer.'], privacy };
+  assert.deepEqual(rows([], pending)[0].question.lines, ['Titles.', 'It asks Acme Writer.', 'What happens to your data, in the words of Acme Titles:', ...said, 'More at writer.acme.example/privacy', 'Only add plugins from people you trust.']);
+  const own = row(rows([writer()]), 'Privacy');
+  const did = [];
+  await own.does({ ask: (id) => did.push(id) });
+  assert.deepEqual(own.question.lines, ['It asks Acme Writer.', 'What happens to your data, in the words of Acme Titles:', ...said]);
+  await own.question.Enter[1]({ open: (x) => did.push(x) });
+  assert.deepEqual(did, [own.id, privacy.page]);
+  // Also before it is signed in to, and without a page of its own.
+  assert.ok(row(rows([writer({ signIn: { type: 'app', app: 'Acme Writer', ready: false } })]), 'Privacy'));
+  const none = row(rows([writer({ privacy: { ...privacy, page: undefined } })]), 'Privacy').question;
+  assert.deepEqual([none.Enter, none.Escape], [undefined, ['Close', null]]);
+});
+
+test('an update has what it says about the data only when that is new', () => {
+  const lines = (x) => rows([writer({ update: { commit: 'b'.repeat(40), version: '1.1.0', changes: [], says: [], ...x } })]).find((r) => r.key === 'update').question.lines;
+  const same = 'What it may do stays the same.';
+  assert.deepEqual(lines({ privacy: null }), [same]);
+  assert.deepEqual(lines({}), [same], 'kept by a version that didn’t know it');
+  assert.deepEqual(lines({ privacy }), [same, 'What it says about your data has changed:', ...said, 'More at writer.acme.example/privacy']);
+  assert.deepEqual(lines({ privacy: 'gone' }), [same, 'It no longer says what happens to your data.']);
+});
+
+test('one that writes titles has a page about titles: no check for tasks, and the app to allow it first', () => {
+  assert.deepEqual(inside([writer()]).map((r) => r.key), ['update', 'on', 'out', 'privacy', 'remove']);
+  const on = row(rows([writer()]), 'Write the titles of Slack tasks');
+  assert.equal(on.check, true);
+  assert.match(on.says, /model on this Mac/);
+  const out = { type: 'app', app: 'Acme Writer', ready: false, waiting: false, error: null };
+  const [sign] = inside([writer({ signIn: out })]);
+  assert.deepEqual([sign.key, sign.label, sign.shows], ['sign', 'Ask Acme Writer to allow Trotzdem', 'answer there']);
+  assert.equal(inside([writer({ signIn: { ...out, waiting: true } })])[0].shows, 'waiting for your answer in Acme Writer');
+  const state = (x) => { const [, r] = rows([writer(x)]); return [r.shows, Boolean(r.alert)]; };
+  assert.deepEqual([state(), state({ error: 'No.' }), state({ signIn: out })], [['on', false], ['couldn’t write a title', true], ['needs a yes in Acme Writer', true]]);
+  assert.deepEqual(inside([writer()]).at(-1).question.lines, ['Deletes settings and the key from Acme Writer.']);
+  assert.ok(row(rows([writer({ does: ['tasks', 'titles'] })]), 'Create tasks and write titles with Acme Titles'));
 });

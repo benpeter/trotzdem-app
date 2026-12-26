@@ -154,7 +154,7 @@ GitHub is the first source (`server/github-requests.js`): one search per kind th
 of which only those after the switch was turned on count. Failed checks and ready to merge have no time: what was so at an account's first look was before. A request that a search no longer finds isn't over for that; it is looked up, and only its state ends it.
 
 `server/plugins/`, in the download only, lets repositories on GitHub be sources ([plugins.md](plugins.md)). `manifest.js` checks what a plugin says of itself and puts its rights into words, `run.js` runs one call
-in a sandboxed process (`host.mjs` is what runs in there), `broker.js` makes its requests, `signin.js` does OAuth and tokens, and `index.js` installs, updates and removes, and hands what a plugin says is new to `server/sources.js`.
+in a sandboxed process (`host.mjs` is what runs in there), `broker.js` makes its requests, `app.js` talks to an app on this Mac that answers prompts, `signin.js` does OAuth, tokens and the yes in such an app, and `index.js` installs, updates and removes, and hands what a plugin says is new to `server/sources.js`.
 A plugin's file, its commit and its settings are in `plugins/` next to the settings file; the file only runs while its SHA-256 is the one that was installed. The page's side is `web/plugins.js`: rows that bring what they show and do, in a list and a page for each plugin (`plugins:<id>`).
 `mac/build.sh` leaves these files out of the App Store edition, and every line that ends in `// download only` or stands between `// Download only, from here` and `// to here.` A test looks for what is left.
 

@@ -128,7 +128,7 @@ final class Gateway {
         #if STORE
         args.append("--store")
         #else
-        args += ["--app", Bundle.main.bundlePath]
+        args += ["--app", Bundle.main.bundlePath, "--id", Bundle.main.bundleIdentifier ?? "trotzdem"]
         #endif
         p.arguments = args
         var env = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("NODE_") }

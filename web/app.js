@@ -2253,9 +2253,19 @@ lineOffers.addEventListener('click', (e) => {
   if (option) takeOffer(lineOffer(state.settings.typing).list[Number(option.dataset.n)]);
 });
 
+// ↓ and ↑ read a question that is longer than the page before they leave its row.
+function readsOn(key) {
+  const by = { ArrowDown: 1, ArrowUp: -1 }[key];
+  if (!by || !el.options.querySelector('.ask .answers')) return false;
+  const from = el.options.scrollTop;
+  el.options.scrollTop += by * 90;
+  return el.options.scrollTop !== from;
+}
+
 function settingsKey(key) {
   const s = state.settings;
   const row = currentSetting();
+  if (row && hasQuestion(row) && readsOn(key)) return;
   if (key !== 'Backspace') s.removing = null;
   const answer = row && hasQuestion(row) ? row.question[key] : null;
   if (answer) {
@@ -2593,7 +2603,7 @@ const TICK = '<svg viewBox="0 0 12 12"><path d="M2.5 6.3 5 8.8 9.6 3.6"/></svg>'
 // What a row asks before it does it: { title, lines, <key>: [label, what then] }.
 const KEY_LABEL = { Enter: '⏎', Escape: 'esc' };
 function questionHtml({ title, lines, ...keys }) {
-  return `<div class="note ask"><p><b>${esc(title)}</b></p>${lines.map((x) => `<p>${esc(x)}</p>`).join('')}${Object.entries(keys).filter(([, x]) => x).map(([key, [label]]) => `<button type="button" data-choice="${key}"><kbd>${KEY_LABEL[key] ?? key}</kbd> ${esc(label)}</button>`).join('')}</div>`;
+  return `<div class="note ask"><p><b>${esc(title)}</b></p>${lines.map((x) => `<p>${esc(x)}</p>`).join('')}<div class="answers">${Object.entries(keys).filter(([, x]) => x).map(([key, [label]]) => `<button type="button" data-choice="${key}"><kbd>${KEY_LABEL[key] ?? key}</kbd> ${esc(label)}</button>`).join('')}</div></div>`;
 }
 
 // Under the row: what is still to be confirmed, or the question.

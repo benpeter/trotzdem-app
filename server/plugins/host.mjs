@@ -9,11 +9,17 @@ for (const k of ['log', 'info', 'debug', 'warn', 'error', 'trace', 'dir', 'table
 
 const waiting = new Map();
 let asked = 0;
-const request = (url, { method = 'GET', headers = {}, body = null } = {}) => new Promise((resolve, reject) => {
+const send = (what, shape) => new Promise((resolve, reject) => {
   const id = ++asked;
-  waiting.set(id, { resolve, reject });
-  say({ id, request: { url: String(url), method, headers, body: body === null || typeof body === 'string' ? body : JSON.stringify(body) } });
+  waiting.set(id, { resolve: (x) => resolve(shape(x)), reject });
+  say({ id, ...what });
 });
+const request = (url, { method = 'GET', headers = {}, body = null } = {}) => send(
+  { request: { url: String(url), method, headers, body: body === null || typeof body === 'string' ? body : JSON.stringify(body) } },
+  (answer) => ({ ...answer, ok: answer.status >= 200 && answer.status < 300, json: () => JSON.parse(answer.body) }),
+);
+// To the app on this Mac that the plugin named.
+const ask = (question) => send({ ask: question ?? {} }, (answer) => answer);
 
 // Before anything of the plugin runs.
 await say({ up: true });
@@ -26,14 +32,14 @@ lines.on('line', async (line) => {
     const w = waiting.get(x.id);
     waiting.delete(x.id);
     if (x.error) w?.reject(new Error(x.error));
-    else w?.resolve({ ...x.answer, ok: x.answer.status >= 200 && x.answer.status < 300, json: () => JSON.parse(x.answer.body) });
+    else w?.resolve(x.answer);
     return;
   }
   started = true;
   try {
     const plugin = await import(`data:text/javascript;base64,${x.code}`);
     if (typeof plugin[x.call] !== 'function') await say({ missing: true });
-    else await say({ result: await plugin[x.call]({ ...x.context, request }) ?? null });
+    else await say({ result: await plugin[x.call]({ ...x.context, request, ask }) ?? null });
   } catch (e) {
     await say({ error: String(e?.message ?? e).slice(0, 300) });
   }

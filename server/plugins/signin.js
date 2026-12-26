@@ -1,7 +1,9 @@
-// The sign-in of a plugin: OAuth in the browser with PKCE and a client registered for it, a token pasted from the clipboard, or
-// none. What comes of it is kept in the Mac's keychain and only ever added to requests (broker.js).
+// The sign-in of a plugin: OAuth in the browser with PKCE and a client registered for it, a token pasted from the clipboard, a yes in
+// an app on this Mac (app.js), or none. What comes of it is kept in the Mac's keychain and only ever added to requests (broker.js).
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { createServer } from 'node:http';
+import { homedir } from 'node:os';
+import { appOnMac } from './app.js';
 
 const TIME = 20_000;
 const MOST = 256 * 1024;
@@ -15,14 +17,18 @@ const unreachable = (host) => `${host} can’t be reached. You may be offline, o
 const unusable = (name, detail) => `Trotzdem can’t sign you in to ${name}. Its maker has to fix this: ${detail}`;
 const page = (text) => `<!doctype html><meta charset="utf-8"><title>Trotzdem</title><meta name="color-scheme" content="light dark"><body style="font:17px system-ui;max-width:26em;margin:20vh auto;padding:0 1em"><p>${text}</p>`;
 
-// keychain: { get, set, remove }; onChange: after a sign-in in the browser came to an end; insecure: http, for tests.
-export function createSignIn({ id, manifest, keychain, now = Date.now, insecure = false, onChange = () => {}, log = () => {} }) {
+// keychain: { get, set, remove }; onChange: after a sign-in in the browser came to an end; insecure: http, for tests; app: the id of this
+// app, which an app on this Mac is asked with; home: for tests.
+export function createSignIn({ id, manifest, keychain, now = Date.now, insecure = false, app = 'trotzdem', home = homedir(), onChange = () => {}, log = () => {} }) {
   const { signIn: { type, resource, scope, host, scheme }, hosts, name } = manifest;
   const key = `plugin:${id}`;
   let kept;          // the secret, once it was read
   let open = null;   // a sign-in under way in the browser: { server, timer }
   let renewing = null;
   let error = null;
+  let asking = null; // the question in an app on this Mac: its AbortController
+  // Each plugin asks with an id of its own, so a yes to one is none to another.
+  const local = type === 'app' ? appOnMac({ ...manifest.signIn, app: `${app}.${id}`, home }) : null;
 
   const read = async () => {
     if (kept === undefined) kept = JSON.parse(await keychain?.get(key) ?? 'null');
@@ -79,6 +85,8 @@ export function createSignIn({ id, manifest, keychain, now = Date.now, insecure 
   }
 
   function close() {
+    asking?.abort(new RangeError('It was cancelled.'));
+    asking = null;
     if (!open) return;
     clearTimeout(open.timer);
     open.server.close();
@@ -86,8 +94,26 @@ export function createSignIn({ id, manifest, keychain, now = Date.now, insecure 
     open = null;
   }
 
+  // Goes on by itself until the person has answered in the app.
+  function startApp() {
+    if (!keychain) stop(NO_MAC);
+    close();
+    error = null;
+    const mine = new AbortController();
+    asking = mine;
+    local.allow(mine.signal).then(async (access) => { if (asking === mine) await keep({ access }); }).catch((e) => {
+      if (asking === mine) error = e instanceof RangeError ? e.message : 'Your Mac’s keychain couldn’t save the key. Try again.';
+    }).finally(() => {
+      if (asking !== mine) return;
+      asking = null;
+      log(`${key}: ${error ? 'not allowed' : 'allowed'}`);
+      onChange();
+    });
+  }
+
   // Resolves with the address to open. The browser comes back to a port of its own, once, within PATIENCE.
   async function start() {
+    if (type === 'app') return startApp();
     if (type !== 'oauth') unfit('it isn’t in the browser');
     if (!keychain) stop(NO_MAC);
     close();
@@ -165,10 +191,10 @@ export function createSignIn({ id, manifest, keychain, now = Date.now, insecure 
       error = null;
     },
     async ready() { return type === 'none' || Boolean(await read()); },
-    state: () => ({ waiting: Boolean(open), error }),
+    state: () => ({ waiting: Boolean(open ?? asking), error }),
     // The headers for an address: only for the server the sign-in is for.
     async headers(url, { renew: fresh = false } = {}) {
-      if (type === 'none' || url.host !== (host ?? new URL(resource).host)) return null;
+      if (['none', 'app'].includes(type) || url.host !== (host ?? new URL(resource).host)) return null;
       let secret = await read();
       if (type === 'oauth' && secret && (fresh || (secret.until && secret.until - EARLY < now()))) {
         await renew(secret);
@@ -176,6 +202,22 @@ export function createSignIn({ id, manifest, keychain, now = Date.now, insecure 
       }
       if (!secret) stop(`You aren’t signed in to ${name}. Sign in first.`);
       return { authorization: `${type === 'token' ? scheme : 'Bearer'} ${secret.access}` };
+    },
+    // A question for the app, with its key added here.
+    async ask(question, signal) {
+      if (!local) unfit('it names no app to ask');
+      const secret = await read();
+      if (!secret) stop(`${manifest.signIn.name} hasn’t allowed Trotzdem yet.`);
+      try {
+        return await local.ask(secret.access, question, signal);
+      } catch (e) {
+        if (e.code === 'not_allowed') {
+          kept = null;
+          await keychain?.remove(key);
+          error = `${manifest.signIn.name} no longer allows Trotzdem. Ask it again.`;
+        }
+        throw e;
+      }
     },
     async forget() {
       close();

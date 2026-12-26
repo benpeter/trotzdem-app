@@ -1046,7 +1046,10 @@ export function createApi({
       const messages = slackMessages(labels);
       need(messages.length, 'a Slack capture needs the text of the message');
       const where = conversationName(conversation);
-      const title = cleanTitle(await titler?.reply(titlePrompt({ user, where, messages })).catch(() => null));
+      const prompt = titlePrompt({ user, where, messages });
+      let title = null;
+      title = cleanTitle(await plugins?.title({ user, where, messages, prompt })); // download only
+      title ??= cleanTitle(await titler?.reply(prompt).catch(() => null));
       const patches = await capture({ text: slackTaskText({ title: title ?? wordsTitle(messages, user), where, permalink }) });
       remember(patches);
       return { ...viewWith(`${patches[0].path}:${patches[0].line}`, body?.view, filterOf(body?.filter)), titled: title ? 'model' : 'words' };

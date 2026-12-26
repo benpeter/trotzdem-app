@@ -14,6 +14,12 @@ const HOST_RE = /^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{
 const LOCAL_RE = /\.(?:local|localhost|internal|lan|home|arpa)$/;
 export const SETS = ['area', 'project', 'tags', 'person', 'priority', 'due', 'start', 'waiting'];
 export const TOUCHES = ['top3', 'pins'];
+// What it is for: tasks from a service, the titles of tasks from Slack, or both.
+export const DOES = ['tasks', 'titles'];
+// An app on this Mac (app.js), by a socket in the home folder.
+const SOCKET_RE = /^~(?:\/(?!\.\.?\/)[\w .@+-]+)+\.sock$/;
+// Short enough that all of it is seen before the yes.
+const PRIVACY = { consent: 120, sends: 200, to: 200, keeps: 200 };
 export const COLUMNS = ['project', 'area', 'tags', 'person', 'priority'];
 const TYPES = ['switch', 'choice', 'text', 'list', 'table'];
 const FROM = ['areas', 'projects', 'tags', 'people', 'plugin'];
@@ -96,28 +102,46 @@ export function valueOf(f, x) {
 export function readManifest(text, { hostOk = () => false } = {}) {
   let m;
   try { m = JSON.parse(text); } catch { need(false, `${FILE} isn’t JSON`); }
-  only(m, ['trotzdem', 'id', 'name', 'version', 'about', 'main', 'hosts', 'signIn', 'sets', 'touches', 'settings', 'changes'], FILE);
+  only(m, ['trotzdem', 'id', 'name', 'version', 'about', 'main', 'hosts', 'signIn', 'sets', 'touches', 'settings', 'changes', 'does', 'privacy'], FILE);
   if (m.trotzdem > API) newer(`it is made for another version of Trotzdem (${clean(String(m.trotzdem), 10)}, not ${API})`);
   need(m.trotzdem === API, `it is made for another version of Trotzdem (${clean(String(m.trotzdem), 10)}, not ${API})`);
   need(ID_RE.test(m.id ?? '') && m.id !== 'github', 'it has no id of its own');
   need(VERSION_RE.test(m.version ?? ''), 'its version isn’t like 1.2.3');
   need(MAIN_RE.test(m.main ?? '') && !m.main.includes('..'), 'it doesn’t name its JavaScript file');
-  need(Array.isArray(m.hosts) && m.hosts.length && m.hosts.length <= 10 && m.hosts.every((h) => typeof h === 'string' && ((HOST_RE.test(h) && !LOCAL_RE.test(h)) || hostOk(h))), 'it doesn’t name its servers');
+  need(m.does === undefined || m.does?.length, 'it does nothing');
+  const does = some(m.does ?? ['tasks'], DOES, 'what it does');
   const s = m.signIn ?? { type: 'none' };
-  only(s, { oauth: ['type', 'resource', 'scope'], token: ['type', 'host', 'scheme', 'page', 'note'] }[s?.type] ?? ['type'], 'the sign-in');
-  need(['none', 'oauth', 'token'].includes(s.type), 'its sign-in is none of oauth, token and none');
+  // One that asks an app needs no server.
+  const hosts = m.hosts ?? (s?.type === 'app' ? [] : null);
+  need(Array.isArray(hosts) && (hosts.length || s?.type === 'app') && hosts.length <= 10 && hosts.every((h) => typeof h === 'string' && ((HOST_RE.test(h) && !LOCAL_RE.test(h)) || hostOk(h))), 'it doesn’t name its servers');
+  only(s, { app: ['type', 'name', 'socket'], oauth: ['type', 'resource', 'scope'], token: ['type', 'host', 'scheme', 'page', 'note'] }[s?.type] ?? ['type'], 'the sign-in');
+  need(['none', 'oauth', 'token', 'app'].includes(s.type), 'its sign-in is none of oauth, token, app and none');
   const signIn = { type: s.type };
   const hostOf = (url) => (URL.canParse(url) && !new URL(url).username && (new URL(url).protocol === 'https:' || hostOk(new URL(url).host)) ? new URL(url).host : null);
   if (s.type === 'oauth') {
-    need(m.hosts.includes(hostOf(s.resource)), 'the sign-in is for a server it doesn’t name');
+    need(hosts.includes(hostOf(s.resource)), 'the sign-in is for a server it doesn’t name');
     Object.assign(signIn, { resource: s.resource, scope: clean(s.scope, 200) || null });
   }
   if (s.type === 'token') {
-    need(m.hosts.includes(s.host), 'the token is for a server it doesn’t name');
+    need(hosts.includes(s.host), 'the token is for a server it doesn’t name');
     need(s.scheme === undefined || /^[A-Za-z-]{1,20}$/.test(s.scheme), 'the token’s scheme doesn’t fit');
     need(s.page === undefined || hostOf(s.page), 'the page for a token isn’t a web page');
     Object.assign(signIn, { host: s.host, scheme: s.scheme ?? 'Bearer', page: s.page ?? null, note: clean(s.note, 300) || null });
   }
+  if (s.type === 'app') {
+    need(SOCKET_RE.test(s.socket ?? ''), 'the app’s socket isn’t like ~/Library/Application Support/Acme/apps.sock');
+    Object.assign(signIn, { name: words(s.name, 40, 'the name of the app'), socket: s.socket });
+  }
+  // What happens to the data, in its own words. Messages leave Trotzdem for a title, so there it has to say.
+  need(m.privacy !== undefined || !does.includes('titles'), 'it writes titles, so “privacy” has to say what happens to the data');
+  let privacy;
+  if (m.privacy !== undefined) {
+    only(m.privacy, [...Object.keys(PRIVACY), 'page'], 'what it says about privacy');
+    privacy = Object.fromEntries(Object.entries(PRIVACY).map(([k, most]) => [k, words(m.privacy[k], most, `“${k}” of its privacy`)]));
+    need(m.privacy.page === undefined || (typeof m.privacy.page === 'string' && hostOf(m.privacy.page)), 'its page about privacy isn’t a web page');
+    if (m.privacy.page) privacy.page = new URL(m.privacy.page).href;
+  }
+  need(does.includes('tasks') || !(m.sets?.length || m.touches?.length), 'it makes no tasks, so it can’t set or touch any');
   need(m.settings === undefined || (Array.isArray(m.settings) && m.settings.length <= 10), 'it has too many settings');
   // Its own words about this version: a few lines, or none.
   need(m.changes === undefined || (Array.isArray(m.changes) && m.changes.length && m.changes.length <= 5), 'what changed is a list of one to five lines');
@@ -129,21 +153,24 @@ export function readManifest(text, { hostOk = () => false } = {}) {
     return { title: words(p.title, 60, 'the title of settings'), fields: p.fields.map((f) => field(f, seen, touches)) };
   });
   return {
-    id: m.id, name: words(m.name, 40, 'its name'), version: m.version, about: clean(m.about, 300) || null, main: m.main, hosts: [...new Set(m.hosts)], signIn,
+    id: m.id, name: words(m.name, 40, 'its name'), version: m.version, about: clean(m.about, 300) || null, main: m.main, hosts: [...new Set(hosts)], signIn,
     sets: some(m.sets, SETS, 'what it sets'), touches, settings, ...(m.changes && { changes: m.changes.map((x) => words(x, 160, 'a line about what changed')) }),
+    // Left out where it is as it always was, so a manifest kept by an older version is still the same.
+    ...((does.length > 1 || does[0] !== 'tasks') && { does }), ...(privacy && { privacy }),
   };
 }
 
+export const doesOf = (manifest) => manifest.does ?? ['tasks'];
 export const fieldsOf = (manifest) => manifest.settings.flatMap((p) => p.fields);
 
 const list = (xs) => new Intl.ListFormat('en-GB').format(xs);
 const SAY = { area: 'area', project: 'project', tags: 'tags', person: 'person', priority: 'priority', due: 'due date', start: 'start date', waiting: '“waiting for”' };
 // The server it signs in at, if any.
-const homeOf = ({ signIn: { type, host, resource } }) => (type === 'none' ? null : host ?? new URL(resource).host);
+const homeOf = ({ signIn: { type, host, resource, name } }) => (type === 'none' ? null : type === 'app' ? name : host ?? new URL(resource).host);
 // Each right on its own, to compare by. rightsOf puts several into a sentence.
 function keysOf(m) {
-  const { type, scope } = m.signIn;
-  return ['tasks', ...m.hosts.map((h) => `host ${h}`), ...(type === 'none' ? [] : [`sign-in ${type} ${homeOf(m)} ${scope ?? ''}`]), ...m.sets.map((k) => `sets ${k}`), ...m.touches.map((k) => `touches ${k}`)];
+  const { type, scope, socket } = m.signIn;
+  return ['runs', ...(m.settings.length ? ['settings'] : []), ...doesOf(m).map((k) => `does ${k}`), ...m.hosts.map((h) => `host ${h}`), ...(type === 'none' ? [] : [`sign-in ${type} ${homeOf(m)} ${scope ?? socket ?? ''}`]), ...m.sets.map((k) => `sets ${k}`), ...m.touches.map((k) => `touches ${k}`)];
 }
 // What it may do, in sentences. had: keys of what it may do already, which is left out.
 export function rightsOf(m, had = []) {
@@ -154,12 +181,14 @@ export function rightsOf(m, had = []) {
   const others = some('host', m.hosts.filter((h) => h !== home));
   const sets = some('sets', m.sets).map((k) => SAY[k]);
   const touches = some('touches', m.touches).map((k) => ({ top3: 'to put tasks in your top 3', pins: 'to pin tasks' })[k]);
+  const chosen = `what you choose in its settings, and could send that to ${list([...(type === 'app' ? [home] : []), ...m.hosts])}.`;
   const how = { oauth: 'You sign in with your browser; the plugin never sees your password.', token: 'You give Trotzdem an access key (“token”) for it, which the plugin never sees.' }[type];
   return [
-    fresh.some((k) => k.startsWith('sign-in ')) && `It uses your account at ${home} and can do there whatever you can. ${how}`,
+    fresh.some((k) => k.startsWith('sign-in ')) && (type === 'app' ? `It asks ${home}, an app on your Mac that has to allow Trotzdem first. Trotzdem can’t see what that app does with it.` : `It uses your account at ${home} and can do there whatever you can. ${how}`),
     others.length && (home ? `It also exchanges data with ${list(others)}.` : `It exchanges data with ${list(others)}, without an account.`),
-    fresh.includes('tasks') && `It runs apart from your notes and files. It does get what you choose in its settings, and could send that to ${list(m.hosts)}.`,
-    fresh.includes('tasks') ? `It creates tasks in your inbox${sets.length ? ` and can fill in their ${list(sets)}` : ''}. Once a task no longer needs you, it is removed, unless you have changed it.`
+    fresh.includes('runs') ? `It runs apart from your notes and files.${m.settings.length ? ` It does get ${chosen}` : ''}` : fresh.includes('settings') && `It gets ${chosen}`,
+    fresh.includes('does titles') && 'It writes the titles of tasks you make from Slack, and gets the text of the message or thread for it, where it was written and your name.',
+    fresh.includes('does tasks') ? `It creates tasks in your inbox${sets.length ? ` and can fill in their ${list(sets)}` : ''}. Once a task no longer needs you, it is removed, unless you have changed it.`
       : sets.length && `It can also fill in the ${list(sets)} of its tasks.`,
     touches.length && `It asks ${list(touches)}. ${touches.length > 1 ? 'Both are off until you allow them.' : 'That is off until you allow it.'}`,
   ].filter(Boolean);

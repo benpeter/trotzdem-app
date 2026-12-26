@@ -419,7 +419,7 @@ Store version of Slack: macOS keeps Trotzdem out of its folder without asking (2
 
 In Slack, `⌥⌘]` takes the message with the keyboard focus, else the one the pointer moved onto in
 the last 10 seconds, else the thread open beside the channel, else the message under the pointer. A
-small model in the gateway writes the title from the message or the whole thread, and the channel or
+small model in the gateway writes the title from the message or the whole thread, unless a [plugin](#plugins) does, and the channel or
 the people follow in brackets: `[Review the preflight PR (#web-dev)](https://….slack.com/archives/…)`.
 The model is Gemma 3 1B, downloaded on first use (879 MB, into `~/Library/Caches/TRO/models`). It
 takes about 1.1 GB while loaded and is let go after 10 minutes unused. A capture waits up to 20
@@ -657,17 +657,18 @@ for the organisation first; the settings say when, and `⏎` on the account open
 
 ## Plugins
 
-A plugin makes tasks from another service, the way Trotzdem does it with GitHub. This is in the download only.
+A plugin makes tasks from another service, the way Trotzdem does it with GitHub, or writes the titles of the tasks you make from Slack. This is in the download only.
 
-- Add one in the settings (`⌘,`) under Plugins: `⏎` on "Add a plugin", then type its address on GitHub right there, such as `acme/desk-plugin`. Before you say yes you see which servers it asks, how you sign in and what it may do to your tasks.
+- Add one in the settings (`⌘,`) under Plugins: `⏎` on "Add a plugin", then type its address on GitHub right there, such as `acme/desk-plugin`. Before you say yes you see which servers or which app on your Mac it asks, how you sign in and what it may do to your tasks, and then in the plugin's own words what happens to your data. Both stay on its page, under Privacy.
 - Under Plugins, each one has a row that says how it stands: a new version, a sign-in it needs, a problem, on or off. `⏎` opens its page, and `esc` goes back to the list. After a sign-in in the browser the settings are back at that page when you open Trotzdem again within ten minutes.
 - Its page has its own settings, such as which customer means which project and area. In such a table, `⏎` on a row lets you type what the tasks get: `+bakery #a/work !2`. The names in use are offered.
 - It can put tasks in your top 3 or pin them only if you allow that. Pick a setting that needs it, and the question is right there.
 - Trotzdem checks for new tasks every 5 minutes, and once an hour while you're away. "Check for new tasks now" does it at once.
 - A new version is one line over the list: `↑` `⏎` shows what is new in what it may do and asks, `esc` puts it off until the next version. Trotzdem looks once a day and when you open Plugins in the settings, and "Look for a new version" does it at once; nothing is installed without your yes.
+- One that writes titles gets the Slack message or thread you turn into a task. When it has no title within 10 seconds, the model on this Mac writes it. Label suggestions always stay on this Mac.
 - When you remove it, you choose whether the tasks you haven't changed stay.
 
-A plugin runs apart from everything else. It can't read your notes, your files or your sign-in, and reaches only the servers it named. It does get what you choose in its own settings, including names of projects, areas, tags and people, and could send that to those servers. It also acts there as you, so add only plugins you trust.
+A plugin runs apart from everything else. It can't read your notes, your files or your sign-in, and reaches only the servers and the one app on your Mac it named. It does get what you choose in its own settings, including names of projects, areas, tags and people, and could send that to those servers or that app. It also acts there as you, so add only plugins you trust.
 [docs/plugins.md](docs/plugins.md) has the details, and how to write one.
 
 ## Shortcuts and Spotlight

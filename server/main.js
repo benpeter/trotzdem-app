@@ -5,7 +5,7 @@
 //   [--reminders <the Mac app's tro-reminders helper>]
 //   [--calendar <the Mac app's tro-calendar helper>]
 //   [--keychain <the Mac app's tro-keychain helper, for GitHub tokens>]
-//   [--app <the Mac app itself, which updates then replace; the download only>]
+//   [--app <the Mac app itself, which updates then replace; the download only>] [--id <its bundle id, by which other apps know it>]
 //   [--models <folder with models that ship with the app>] [--no-suggest]
 //   [--store: the App Store edition, with the shipped model only, nothing from Slack and no GitHub CLI]
 //   [--with-parent: end when stdin closes, so the gateway never outlives the app that started it]
@@ -44,6 +44,7 @@ const { values } = parseArgs({
     calendar: { type: 'string' },
     keychain: { type: 'string' },
     app: { type: 'string' },
+    id: { type: 'string' },
     models: { type: 'string' },
     'no-suggest': { type: 'boolean', default: false },
     store: { type: 'boolean', default: false },
@@ -142,6 +143,7 @@ const plugins = store ? null : await (await import('./plugins/index.js')).create
   keychain: values.keychain ? keychainBridge(values.keychain) : null,
   sources,
   tasks: () => vault.tasks(),
+  ...(values.id ? { app: values.id } : {}),
   log: (line) => console.log(line),
   onChange: () => vault.emit('change', null),
 });
