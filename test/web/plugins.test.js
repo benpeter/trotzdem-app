@@ -260,7 +260,7 @@ test('each plugin’s own words about the data are in the question before it is 
   // Also before it is signed in to, and without a page of its own.
   assert.ok(row(rows([writer({ signIn: { type: 'app', app: 'Acme Writer', ready: false } })]), 'Privacy'));
   const none = row(rows([writer({ privacy: { ...privacy, page: undefined } })]), 'Privacy').question;
-  assert.deepEqual([none.Enter[1], none.Escape], [null, undefined]);
+  assert.deepEqual([none.Enter, none.Escape], [undefined, ['Close', null]]);
 });
 
 test('an update has what it says about the data only when that is new', () => {

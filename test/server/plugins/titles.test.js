@@ -124,6 +124,14 @@ test('when it can’t, the model here writes the title, and its page says why', 
   assert.match((await s.info()).error, /Acme Writer isn’t open/);
 });
 
+test('nothing in its title can hide or be HTML in a note', mac, async (t) => {
+  const s = await setup(t);
+  await s.add();
+  await s.allow();
+  s.app.answer = 'Review\u202e <img src=x> the\u0007 prices\nand more';
+  assert.equal(await s.capture(), 'Review  ‹img src=x› the  prices'.replace(/ +/g, ' '));
+});
+
 test('one that takes too long is not waited for', mac, async (t) => {
   const s = await setup(t, { titleTime: 400 });
   await s.add();

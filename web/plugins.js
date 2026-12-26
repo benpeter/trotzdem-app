@@ -42,6 +42,12 @@ export function offersFor(text, at, columns, names) {
   return { ...token, list: ranked(known, token.typed).filter((x) => x.name !== token.sign + token.typed).slice(0, 6) };
 }
 
+// What a plugin says about the data, in its own words and marked as such.
+const privacyLines = (x) => [`“${x.consent}”`, `What it sends: “${x.sends}”`, `Who gets it: “${x.to}”`, `What is kept: “${x.keeps}”`];
+const pageLine = ({ page }) => (page ? [`More at ${page.replace(/^https:\/\//, '')}`] : []);
+const says = (name, x) => (x ? [`${name} says about your data:`, ...privacyLines(x)] : [`${name} doesn’t say what happens to your data.`]);
+const doing = ({ does = ['tasks'] }) => ({ tasks: does.includes('tasks'), titles: does.includes('titles') });
+
 // Each has a page of its own inside this one.
 const pageOf = (id) => `plugins:${id}`;
 // Where one goes on once it is there: to the sign-in, if it needs one.
@@ -51,10 +57,10 @@ const toStart = (ui, id) => {
 };
 
 // What matters most about it, for the list: { shows, alert: whether someone has to do something }.
-function stateOf({ update, version, enabled, signIn, error, lookError, looking, running }) {
+function stateOf({ update, version, enabled, signIn, error, lookError, looking, running, does }) {
   if (looking || running) return { shows: looking ? 'looking…' : 'checking…' };
   if (update) return { shows: update.version === version ? 'changed since you installed it' : `${update.version} is out` };
-  const wrong = enabled && !signIn.ready ? 'sign in' : enabled && error ? 'couldn’t check for tasks' : lookError ? 'couldn’t look for a new version' : null;
+  const wrong = enabled && !signIn.ready ? (signIn.type === 'app' ? `needs a yes in ${signIn.app}` : 'sign in') : enabled && error ? (doing({ does }).tasks ? 'couldn’t check for tasks' : 'couldn’t write a title') : lookError ? 'couldn’t look for a new version' : null;
   return { shows: wrong ?? (enabled ? 'on' : 'off'), alert: Boolean(wrong) };
 }
 
@@ -67,11 +73,11 @@ export function pluginRows(s) {
 
   add('add', null, 'Add a plugin', {
     act: true, shows: 'from GitHub', busy: 'adding…',
-    says: list.length ? null : 'Creates tasks from another service. You review what it may do first.',
+    says: list.length ? null : 'Creates tasks from another service, or writes the titles of Slack tasks. You review what it may do first.',
     does: (ui) => ui.type({ label: 'Address of the plugin on GitHub', placeholder: 'GitHub address, e.g. acme/desk-plugin', waits: 'looking it up…', done: (value) => ui.step({ step: 'look', repo: value }) }),
     asking: Boolean(pending),
     question: pending && {
-      title: `Add ${pending.name} from ${pending.repo}?`, lines: [pending.about, ...pending.rights, 'Only add plugins from people you trust.'].filter(Boolean),
+      title: `Add ${pending.name} from ${pending.repo}?`, lines: [pending.about, ...pending.rights, ...says(pending.name, pending.privacy), ...pageLine(pending.privacy ?? {}), 'Only add plugins from people you trust.'].filter(Boolean),
       Enter: ['Add plugin', (ui) => ui.step({ step: 'install', commit: pending.commit }).then(() => toStart(ui, pending.id))], Escape: ['Cancel', (ui) => ui.step({ step: 'no' })],
     },
   });
@@ -84,8 +90,15 @@ export function pluginRows(s) {
     const step = (body) => (ui) => ui.step({ id, ...body });
     const own = (key, label, more) => add(key, id, label, { page: pageOf(id), place: name, ...more });
     const signedOut = p.enabled && !ready;
+    const { tasks, titles } = doing(p);
     if (signedOut) {
       if (type === 'oauth') own('sign', `Sign in to ${name}`, { act: true, shows: waiting ? 'finish in your browser, ⏎ opens it again' : 'opens your browser', warn: error, says: `Sign in on ${name}’s page. Keys stay in this Mac’s keychain; the plugin gets neither key nor password.`, does: step({ step: 'signIn' }) });
+      if (type === 'app') {
+        own('sign', `Ask ${p.signIn.app} to allow Trotzdem`, {
+          act: true, shows: waiting ? `waiting for your answer in ${p.signIn.app}` : 'answer there', warn: error, does: step({ step: 'signIn' }),
+          says: `${p.signIn.app} has to be open. Its key stays in this Mac’s keychain; the plugin never gets it.`,
+        });
+      }
       if (type === 'token') {
         const key = ['An access key lets Trotzdem in without your password. Some services call it a “token”. It is kept in this Mac’s keychain, and the plugin never sees it.', note].filter(Boolean).join(' ');
         if (page) own('page', 'Create an access key', { act: true, shows: 'opens your browser', says: key, does: (ui) => ui.open(page) });
@@ -102,6 +115,8 @@ export function pluginRows(s) {
           title: `Install ${what}?`, lines: [
             ...(p.update.says?.length ? [`${name} says what’s new:`, ...p.update.says.map((x) => `“${x}”`)] : []),
             ...(p.update.changes.length ? ['New in what it may do:', ...p.update.changes] : ['What it may do stays the same.']),
+            ...(p.update.privacy === 'gone' ? ['It no longer says what happens to your data.']
+              : p.update.privacy ? ['What it says about your data has changed:', ...privacyLines(p.update.privacy), ...pageLine(p.update.privacy)] : []),
           ],
           Enter: ['Install', step({ step: 'update', commit: p.update.commit })], Escape: [same ? 'Not now' : `Keep ${p.version}`, step({ step: 'later', commit: p.update.commit })],
         },
@@ -113,21 +128,41 @@ export function pluginRows(s) {
       });
     }
     if (!signedOut) {
-      own('on', `Create tasks from ${name}`, { check: p.enabled, warn: p.enabled ? p.error : null, says: [p.about, 'Only new items count. Tasks go when they no longer need you, unless you changed them.'].filter(Boolean).join(' '), does: step({ step: 'set', enabled: !p.enabled }) });
+      own('on', titles ? (tasks ? `Create tasks and write titles with ${name}` : 'Write the titles of Slack tasks') : `Create tasks from ${name}`, {
+        check: p.enabled, warn: p.enabled ? p.error : null,
+        says: [p.about, tasks && 'Only new items count. Tasks go when they no longer need you, unless you changed them.', titles && 'When it has no title in 10 seconds, the model on this Mac writes it.'].filter(Boolean).join(' '),
+        does: step({ step: 'set', enabled: !p.enabled }),
+      });
       if (p.enabled) {
         if (type === 'token' && p.error && s.native) own('sign', 'Replace the access key', { act: true, shows: 'with the one you copied', does: (ui) => ui.token(id) });
         if (p.skipped) own('all', p.skipped === 1 ? 'Also create a task for 1 older item' : `Also create tasks for ${p.skipped} older items`, { act: true, shows: 'in your inbox', busy: 'creating…', does: step({ step: 'all' }) });
-        own('check', 'Check for new tasks now', { act: true, shows: p.running ? 'checking…' : p.checked ? { time: p.checked } : 'not checked yet', busy: 'checking…', says: 'Checks every 5 minutes, hourly when away.', does: step({ step: 'check' }) });
+        if (tasks) own('check', 'Check for new tasks now', { act: true, shows: p.running ? 'checking…' : p.checked ? { time: p.checked } : 'not checked yet', busy: 'checking…', says: 'Checks every 5 minutes, hourly when away.', does: step({ step: 'check' }) });
         for (const part of p.pages) for (const f of part.fields) field(p, f, part.title);
         for (const k of p.touches) own(k, may(name)[k], { section: about, check: p.allowed[k], does: step({ step: 'set', allowed: { [k]: !p.allowed[k] } }) });
-        if (type !== 'none') own('out', 'Sign out', { section: about, act: true, shows: 'signed in', does: (ui) => step({ step: 'signOut' })(ui).then(() => toStart(ui, id)) });
+        if (type !== 'none') own('out', type === 'app' ? `Stop asking ${p.signIn.app}` : 'Sign out', {
+          section: about, act: true, shows: type === 'app' ? 'allowed' : 'signed in', says: type === 'app' ? `Trotzdem forgets the key. In ${p.signIn.app} you can take the permission back, too.` : null,
+          does: (ui) => step({ step: 'signOut' })(ui).then(() => toStart(ui, id)),
+        });
       }
+    }
+    // What was agreed to stays there to be read.
+    if (p.rights) {
+      own('privacy', 'Privacy', {
+        section: signedOut ? null : about, act: true, shows: 'what it gets, and what happens to it', does: (ui) => ui.ask(`plugin:privacy:${id}`),
+        question: {
+          title: `${name} and your data`, lines: [...p.rights, ...says(name, p.privacy)],
+          ...(p.privacy?.page && { Enter: ['Open its privacy page', (ui) => ui.open(p.privacy.page)] }), Escape: ['Close', null],
+        },
+      });
     }
     own('remove', `Remove ${name}`, {
       section: signedOut ? null : about, act: true, shows: 'asks first', busy: 'removing…', does: (ui) => ui.ask(`plugin:remove:${id}`),
       question: {
         title: `Remove ${name}?`,
-        lines: [type !== 'none' && ready ? 'Deletes settings and signs you out.' : 'Deletes settings.', p.untouched ? `Remove ${p.untouched} unchanged ${p.untouched === 1 ? 'task' : 'tasks'} too? Changed tasks stay.` : 'Its tasks stay.'],
+        lines: [
+          type === 'none' || !ready ? 'Deletes settings.' : type === 'app' ? `Deletes settings and the key from ${p.signIn.app}.` : 'Deletes settings and signs you out.',
+          p.untouched ? `Remove ${p.untouched} unchanged ${p.untouched === 1 ? 'task' : 'tasks'} too? Changed tasks stay.` : tasks && 'Its tasks stay.',
+        ].filter(Boolean),
         Enter: [p.untouched ? `Remove, keep the ${p.untouched === 1 ? 'task' : 'tasks'}` : 'Remove', step({ step: 'remove', tasks: 'keep' })],
         ...(p.untouched && { t: [p.untouched === 1 ? 'Remove with that task' : 'Remove with those tasks', step({ step: 'remove', tasks: 'take' })] }), Escape: ['Cancel', null],
       },
