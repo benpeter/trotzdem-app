@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { behind, offersFor, parseSet, setText, pluginRows } from '../../web/plugins.js';
+import { behind, lacks, offersFor, parseSet, pluginRows, sameTask, setText } from '../../web/plugins.js';
 import { above, firstOf, pageName, pageRows, search, tabOf } from '../../web/settings.js';
 import { readManifest } from '../../server/plugins/manifest.js';
 
@@ -323,14 +323,27 @@ test('what a plugin suggests comes behind what is there, on the free keys', () =
   const x = (kind, value, key) => ({ kind, value, label: String(value), ...(key && { key }) });
   const shown = [x('area', 'home', '4'), x('project', 'kitchen', '5')];
   const more = [x('area', 'work', '4'), x('project', 'kitchen', '5'), x('tag', '#shop', '6')];
-  const { items, last } = behind({ items: shown }, more, 'Acme');
+  const items = behind(shown, more, 'Acme');
   assert.deepEqual(items.slice(0, 2), shown);
   assert.deepEqual(items.slice(2).map((i) => [i.key, i.value, i.from]), [['6', 'work', 'Acme'], ['7', '#shop', 'Acme']]);
-  assert.equal(last, '7');
-  assert.deepEqual(behind({ items: [] }, more, 'Acme').items.map((i) => i.key), ['4', '5', '6']);
-  // A key that was just pressed doesn't get another label.
-  assert.deepEqual(behind({ items: [shown[1]], last: '5', taken: [shown[0]] }, more, 'Acme').items.map((i) => [i.key, i.value]), [['5', 'kitchen'], ['6', '#shop']]);
-  assert.deepEqual(behind({ items: [], last: '4', taken: [x('tag', '#shop')] }, more, 'Acme').items.map((i) => i.value), ['work', 'kitchen']);
+  assert.deepEqual(behind([], more, 'Acme').map((i) => i.key), ['4', '5', '6']);
   const many = Array.from({ length: 9 }, (_, i) => x('tag', `#t${i}`));
-  assert.deepEqual(behind({ items: shown }, many, 'Acme').items.map((i) => i.key), ['4', '5', '6', '7', '8', '9', '0']);
+  assert.deepEqual(behind(shown, many, 'Acme').map((i) => i.key), ['4', '5', '6', '7', '8', '9', '0']);
+});
+
+test('while a task stays selected, one that was taken leaves its key empty, and comes back when it is undone', () => {
+  const items = [['area', 'home'], ['area', 'work'], ['project', 'kitchen'], ['tag', '#shop'], ['tag', '#shop/new'], ['wf', true]].map(([kind, value]) => ({ kind, value }));
+  const left = (raw, more = {}) => items.filter((x) => lacks({ raw, area: null, wf: false, ...more }, x)).map((x) => x.value);
+  assert.deepEqual(left('- [ ] Plan'), items.map((x) => x.value));
+  assert.deepEqual(left('- [ ] Plan #a/work #shop/new'), ['kitchen', '#shop', true]);
+  assert.deepEqual(left('- [ ] Plan #p/other #wf', { wf: true, area: 'home' }), ['work', '#shop', '#shop/new']);
+});
+
+test('the same task is its text in its note, whatever its labels and dates', () => {
+  const at = { path: 'A.md', text: 'Plan' };
+  assert.equal(sameTask(at, { ...at, raw: 'x', id: 'A.md:7' }), true);
+  assert.equal(sameTask(at, { ...at, text: 'Plan it' }), false);
+  assert.equal(sameTask(at, { ...at, path: 'B.md' }), false);
+  assert.equal(sameTask(null, at), false);
+  assert.equal(sameTask(at, null), false);
 });

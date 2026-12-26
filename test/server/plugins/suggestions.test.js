@@ -1,7 +1,7 @@
 // A plugin that suggests labels, by way of an app on this Mac: what is sent, when, and what becomes of the answer.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, readdir, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { facets } from '../../../core/views.js';
@@ -43,17 +43,18 @@ async function setup(t, { does = BOTH, code = CODE, titleTime, at = () => Date.n
   const log = [];
   const dir = join(root, '.s/plugins');
   const sources = createSources({ notes: () => api.notes, tasks: () => vault.tasks(), state: await openOffers(join(root, '.s/sources.json')), today: () => '2026-12-15', now: Date.now });
-  const start = () => createPlugins({ dir, github, keychain, sources, tasks: () => vault.tasks(), home: root, now: at, app: 'com.example.tasks', log: (line) => log.push(line), ...(titleTime && { titleTime }) });
-  const s = { app, repo, log, dir, plugins: await start() };
+  const start = () => createPlugins({ dir, github, keychain, sources, tasks: () => vault.tasks(), home: root, now: at, app: 'com.example.tasks', answers: join(root, '.c/answers.json'), log: (line) => log.push(line), ...(titleTime && { titleTime }) });
+  const s = { app, repo, log, dir, vault, root, file: join(root, '.c/answers.json'), plugins: await start() };
   const suggester = createSuggester({
     allTasks: () => vault.allTasks(), facets: () => facets(vault.tasks()),
     loadLocal: async () => async (texts) => { if (embedFails) throw new Error('no model'); return texts.map((x) => [/kitchen/i.test(x) ? 1 : 0, /mira|budget/i.test(x) ? 1 : 0, 0.1]); },
   });
   await suggester.warm().catch(() => {});
-  const api = createApi({ vault, sources, plugins: { step: (b) => s.plugins.step(b), info: () => s.plugins.info(), on: () => s.plugins.on(), line: () => null, title: (x) => s.plugins.title(x), suggests: () => s.plugins.suggests(), suggest: (x) => s.plugins.suggest(x) }, suggester, today: () => '2026-12-15', inbox: 'Inbox.md', pinsFile: 'pins.md' });
+  const api = createApi({ vault, sources, plugins: { step: (b) => s.plugins.step(b), info: () => s.plugins.info(), on: () => s.plugins.on(), line: () => null, title: (x) => s.plugins.title(x), suggests: (x) => s.plugins.suggests(x), suggest: (x) => s.plugins.suggest(x) }, suggester, today: () => '2026-12-15', inbox: 'Inbox.md', pinsFile: 'pins.md' });
   const task = (words) => vault.tasks().find((x) => x.raw.includes(words));
   const body = (words) => { const { id, raw } = task(words); return { id, raw }; };
   return Object.assign(s, {
+    code: (x) => { code = x; },
     again: async () => { s.plugins = await start(); },
     mine: async (step, x = {}) => { const r = await s.plugins.step({ step, id: 'acme-writer', ...x }); await s.plugins.idle(); return r; },
     info: async () => (await s.plugins.info()).list[0],
@@ -187,11 +188,12 @@ test('at most 15 a minute, so titles have room in what the app allows', mac, asy
   const s = await setup(t, { at: () => time });
   await s.ready();
   const read = () => ({});
-  for (let i = 0; i < 15; i += 1) assert.ok(await s.plugins.suggest({ prompt: [{ content: 's' }], read }));
-  assert.equal(await s.plugins.suggest({ prompt: [{ content: 's' }], read }), null);
+  let n = 0;
+  for (let i = 0; i < 15; i += 1) assert.ok(await s.plugins.suggest({ about: `${n += 1}`, prompt: [{ content: 's' }], read }));
+  assert.equal(await s.plugins.suggest({ about: `${n += 1}`, prompt: [{ content: 's' }], read }), null);
   assert.equal(s.asks().length, 15);
   time += 60_000;
-  assert.ok(await s.plugins.suggest({ prompt: [{ content: 's' }], read }));
+  assert.ok(await s.plugins.suggest({ about: `${n += 1}`, prompt: [{ content: 's' }], read }));
 });
 
 test('a title goes first', mac, async (t) => {
@@ -251,4 +253,105 @@ test('without the model on this Mac there is nothing to go by, so nothing is sen
   assert.deepEqual(await s.more('Plan'), { suggestions: [] });
   assert.equal(s.asks().length, 0);
   assert.ok((await readdir(s.dir)).includes('plugins.json'));
+});
+
+const change = async (s, from, to) => {
+  const file = join(s.root, 'Tasks.md');
+  await writeFile(file, (await readFile(file, 'utf8')).replace(from, to));
+  await s.vault.load();
+};
+const values = (r) => r.suggestions.map((x) => `${x.key} ${x.value}`);
+
+test('once answered, it is shown at once in place of the local ones, and asks nothing', mac, async (t) => {
+  const s = await setup(t);
+  await s.ready();
+  const first = await s.local('Plan the kitchen');
+  assert.deepEqual([values(first), first.more, first.source], [['4 kitchen', '5 home'], true, 'neighbours']);
+  await s.more('Plan the kitchen');
+  const next = await s.local('Plan the kitchen');
+  assert.deepEqual([values(next), next.more, next.source, next.from], [['4 work', '5 kitchen'], undefined, 'plugin', 'Acme Writer']);
+  await s.again();
+  assert.deepEqual(values(await s.local('Plan the kitchen')), ['4 work', '5 kitchen'], 'also after a restart');
+  assert.equal(s.asks().length, 1);
+});
+
+test('a label, a date or a tier costs no new question; another text or note does', mac, async (t) => {
+  const s = await setup(t);
+  await s.ready();
+  await s.more('Plan the kitchen');
+  await change(s, 'Plan the kitchen call #now', 'Plan the kitchen call #next #a/work ⏫ 📅 2026-12-20');
+  const next = await s.local('Plan the kitchen');
+  assert.deepEqual([values(next), next.more], [['4 kitchen'], undefined], 'what it has by now is left out');
+  await change(s, '#next #a/work', '#next #a/work #p/kitchen');
+  const none = await s.local('Plan the kitchen');
+  assert.deepEqual([none.source, none.more], ['neighbours', undefined], 'nothing left of it: the local ones, and no question');
+  await change(s, 'Plan the kitchen call', 'Plan the kitchen party');
+  assert.equal((await s.local('Plan the kitchen')).more, true);
+  await s.more('Plan the kitchen');
+  await writeFile(join(s.root, 'Other.md'), '- [ ] Plan the kitchen party #now');
+  await change(s, '- [ ] Plan the kitchen party', '- [ ] Something else');
+  assert.equal((await s.local('Plan the kitchen')).more, true);
+  assert.equal(s.asks().length, 2);
+});
+
+test('kept answers have no task text in clear, are for this user only, and end after 30 days', mac, async (t) => {
+  let time = new Date(2026, 11, 15, 12).getTime();
+  const s = await setup(t, { at: () => time });
+  await s.ready();
+  await s.more('Plan the kitchen');
+  const text = await readFile(s.file, 'utf8');
+  assert.doesNotMatch(text, /Plan|call|Tasks/);
+  assert.equal((await stat(s.file)).mode & 0o777, 0o600);
+  time += 29 * 864e5;
+  assert.equal((await s.local('Plan the kitchen')).source, 'plugin');
+  time += 2 * 864e5;
+  assert.equal((await s.local('Plan the kitchen')).more, true);
+});
+
+test('a label nobody uses any more is dropped from a kept answer', mac, async (t) => {
+  const s = await setup(t);
+  await s.ready();
+  await s.more('Plan the kitchen');
+  await change(s, '#a/work #p/launch', '#p/launch');
+  assert.deepEqual(values(await s.local('Plan the kitchen')), ['4 kitchen']);
+});
+
+test('at most 2000 are kept, the oldest go', mac, async (t) => {
+  const s = await setup(t);
+  await s.ready();
+  await s.more('Plan the kitchen');
+  const kept = JSON.parse(await readFile(s.file, 'utf8'));
+  const { answers } = kept['acme-writer'];
+  const [mine] = Object.keys(answers);
+  for (let i = 0; i < 2000; i += 1) answers[`x${i}`] = { at: Date.now() + i, picks: {} };
+  await writeFile(s.file, JSON.stringify(kept));
+  await s.again();
+  await s.more('shop');
+  const after = JSON.parse(await readFile(s.file, 'utf8'))['acme-writer'].answers;
+  assert.deepEqual([Object.keys(after).length, mine in after], [2000, false]);
+});
+
+test('turning it off, or removing the plugin, deletes them; a new version or model starts anew', mac, async (t) => {
+  const s = await setup(t);
+  await s.ready();
+  const gone = async () => !/picks/.test(await readFile(s.file, 'utf8').catch(() => ''));
+  await s.more('Plan the kitchen');
+  assert.equal(await gone(), false);
+  await s.mine('set', { allowed: { suggestions: false } });
+  assert.equal(await gone(), true);
+  assert.equal((await s.local('Plan the kitchen')).source, 'neighbours');
+  await s.on();
+  await s.more('Plan the kitchen');
+  // The app has a newer model now: what the old one said goes with its first answer.
+  s.app.models = [{ id: 'acme-2' }];
+  await s.more('shop');
+  assert.equal((await s.local('Plan the kitchen')).more, true);
+  s.code(`${CODE}\n// asks in other words`);
+  Object.assign(s.repo, { commit: 'b'.repeat(40), manifest: { ...s.repo.manifest, version: '1.1.0' } });
+  await s.mine('lookForUpdate');
+  await s.mine('update', { commit: s.repo.commit });
+  assert.equal((await s.local('shop')).more, true);
+  await s.more('shop');
+  await s.mine('remove', { tasks: 'keep' });
+  assert.equal(await gone(), true);
 });
