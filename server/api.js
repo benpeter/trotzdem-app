@@ -154,6 +154,7 @@ export function createApi({
     if (focus && !focus.lifted && ['focus', 'inbox', 'all'].includes(viewName(name))) filter = { ...filter, focus };
     filter = { ...filter, gitTag: github?.tag };
     const v = { undo: undoStack.length > 0, went, update: updates?.line() ?? null, updates: updates?.info().available ?? false, tour: tour(), presence: watching(), focus, huddles: Boolean(meetings && settings.get().meetings.enabled && settings.get().meetings.slack), meetings: met.map(({ groups, size, people, me, ...m }) => ({ ...m, names: groups.map((g) => g.name) })), github: github?.on() ?? false, ...groupView(views[viewName(name)](vault.tasks(), today(), { pins: pins(), filter, github, sources, repos: vault.repos(), asks: asks(), meetings: met, old: memory.picked, ...(filter.done ? { done: doneTasks(today()) } : {}) }), group, today()) };
+    v.update ??= github?.line() ?? null;
     v.update ??= plugins?.line() ?? null; // download only
     // The app's own inbox note goes by what it is, whatever its file is called.
     const own = v.sections.find((s) => s.id === inbox);
@@ -956,6 +957,12 @@ export function createApi({
     'POST /api/github/remove': async ({ body }) => {
       need(github, 'GitHub is not set up');
       await refused(() => github.remove(body?.id));
+      return settingsBody();
+    },
+    // The line about a key that no longer works, put off until the key has worked again.
+    'POST /api/github/later': async ({ body }) => {
+      need(github, 'GitHub is not set up');
+      await refused(() => github.later(body?.id));
       return settingsBody();
     },
     // A new version (server/update.js): { step: 'answer', yes } to the question whether to look, 'check' now, 'get' it, 'install'

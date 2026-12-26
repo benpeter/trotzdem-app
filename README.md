@@ -655,6 +655,8 @@ many of your links it reads and which repositories it can't. A new key takes the
 login that reads nothing more; keys for different owners stay side by side. With single sign-on you may have to approve a key for everything
 for the organisation first; the settings say when, and `⏎` on the account opens the page. Keys are kept in this Mac's keychain, and `⌫` on an account removes its key.
 
+When a key no longer works, a line over the list says so: `↑` `⏎` shows the account in the settings, where you can create and add a new key, and `esc` puts the line off until the key has worked again.
+
 ## Plugins
 
 A plugin makes tasks from another service, the way Trotzdem does it with GitHub, or writes the titles of the tasks you make from Slack. This is in the download only.
