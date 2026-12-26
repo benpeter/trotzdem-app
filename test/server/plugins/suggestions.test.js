@@ -143,7 +143,7 @@ test('the suggestions from this Mac don’t wait for it', mac, async (t) => {
   await s.ready();
   s.app.silent = true;
   s.more('Plan').catch(() => {});
-  assert.deepEqual(labels(await s.local('Plan the kitchen')), ['+kitchen', 'area home']);
+  assert.deepEqual(labels(await s.local('Plan the kitchen')), ['area home', '+kitchen']);
 });
 
 test('it is asked once for a line, one at a time, and of those that wait only for the last', mac, async (t) => {
@@ -266,7 +266,7 @@ test('once answered, it is shown at once in place of the local ones, and asks no
   const s = await setup(t);
   await s.ready();
   const first = await s.local('Plan the kitchen');
-  assert.deepEqual([values(first), first.more, first.source], [['4 kitchen', '5 home'], true, 'neighbours']);
+  assert.deepEqual([values(first), first.more, first.source], [['4 home', '5 kitchen'], true, 'neighbours']);
   await s.more('Plan the kitchen');
   const next = await s.local('Plan the kitchen');
   assert.deepEqual([values(next), next.more, next.source, next.from], [['4 work', '5 kitchen'], undefined, 'plugin', 'Acme Writer']);

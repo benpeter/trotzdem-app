@@ -165,6 +165,8 @@ html[data-mode="full"] #floater, html[data-mode="floater"] #full { display: none
 .suggest [data-key] { cursor: pointer; }
 .suggest.ask { max-width: calc(100% - 36px); white-space: normal; animation: none; }
 .suggest.ask, .suggest.ask b { color: var(--late); }
+/* More came to the ones that are there. */
+.suggest.grown { animation: none; }
 @keyframes suggest-in { from { opacity: 0; transform: translateY(-2px); } }
 @media (prefers-reduced-motion: reduce) { .suggest { animation: none; } }
 

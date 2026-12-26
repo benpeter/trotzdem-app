@@ -49,7 +49,8 @@ note), so it is two patches that undo together.
 | `POST /api/view` | the same with `{ view, filter }`. The filter there, as in every action, can have `held`: `[{ id, raw }]` of tasks the page keeps in their place; the answer's `held` has `{ was, now }` for each: the id asked for, and the task as it is now, or `null` when it is done or gone |
 | `GET /api/inbox` | the inbox view: unprocessed tasks, one section per file |
 | `GET /api/facets` | the areas, projects and free tags of open tasks, with counts, most used first; `git`: the labels their pull requests give them, to filter by and not to give |
-| `GET /api/suggest?id=&raw=` | labels suggested for a task from similar tasks (or a chat model), keyed `4` to `0`, and where they came from (`neighbours`, `model`, `off`) |
+| `GET /api/suggest?id=&raw=` | labels suggested for a task from similar tasks (or a chat model), keyed `4` to `0`, and where they came from (`neighbours`, `model`, `off`; `plugin`: what a plugin said about this task before). With a plugin that may suggest, `from` is its name, and `more` says it can be asked |
+| `POST /api/suggest` | `{ id, raw }`, only in the download: asks the plugin that may suggest labels, and answers with its suggestions, or none |
 | `GET /api/settings` | this Mac's settings (the suggestion model, the bar per kind of label, the Reminders harvest), the models on offer, and Reminders: whether the helper is there, its lists once the harvest is on, or why not, and `top3`: the title of the top 3's list, whether it is in iCloud, or what is in the way |
 | `POST /api/settings` | `{ suggest: { model, bars: { area, project, tag, wf } }, reminders: { enabled, after, top3: { enabled } } }`, any part of it; loads a new model in the background, and puts the top 3 in Reminders or takes them out |
 | `GET /api/reminders/list?id=` | what a Reminders list would give, without taking it: `{ id, title, open, repeating }` |
@@ -97,6 +98,10 @@ schema of the labels in use. While a model downloads, a question gets no suggest
 that says how far it is. It takes one question at a time and remembers answers per task line and
 settings. Being behind the API, suggestions reach every surface, a relayed one too, while the
 models stay on the Mac.
+
+In the download a plugin can suggest labels as well, if its switch is on; `suggests` and `suggest` in `server/plugins/index.js` check that for each question. `textPrompt` in `core/suggest.js` is what it is asked, `picksOf` keeps only labels in use, and
+`server/plugins/answers.js` keeps the picks per plugin, under a hash of the task's text and note. They go through `suggestions` each time they are shown, so what the task has by now is left out. The page asks
+with a second request and adds the answer with `behind` in `web/plugins.js`; while the task stays selected, no key changes its meaning.
 
 `web/links.js` puts the links of a task in the order they are on screen (`links`, `refs` and `web` of a task from the gateway,
 and the mail or Slack icon), for `→` `←` and for the frame `web/app.js` draws. A state icon and the reference behind it are one.

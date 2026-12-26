@@ -659,7 +659,7 @@ When a key no longer works, a line over the list says so: `↑` `⏎` shows the 
 
 ## Plugins
 
-A plugin makes tasks from another service, the way Trotzdem does it with GitHub, or writes the titles of the tasks you make from Slack. This is in the download only.
+A plugin makes tasks from another service, the way Trotzdem does it with GitHub, writes the titles of the tasks you make from Slack, or suggests labels. This is in the download only.
 
 - Add one in the settings (`⌘,`) under Plugins: `⏎` on "Add a plugin", then type its address on GitHub right there, such as `acme/desk-plugin`. Before you say yes you see which servers or which app on your Mac it asks, how you sign in and what it may do to your tasks, and then in the plugin's own words what happens to your data. Both stay on its page, under Privacy.
 - Under Plugins, each one has a row that says how it stands: a new version, a sign-in it needs, a problem, on or off. `⏎` opens its page, and `esc` goes back to the list. After a sign-in in the browser the settings are back at that page when you open Trotzdem again within ten minutes.
@@ -667,10 +667,11 @@ A plugin makes tasks from another service, the way Trotzdem does it with GitHub,
 - It can put tasks in your top 3 or pin them only if you allow that. Pick a setting that needs it, and the question is right there.
 - Trotzdem checks for new tasks every 5 minutes, and once an hour while you're away. "Check for new tasks now" does it at once.
 - A new version is one line over the list: `↑` `⏎` shows what is new in what it may do and asks, `esc` puts it off until the next version. Trotzdem looks once a day and when you open Plugins in the settings, and "Look for a new version" does it at once; nothing is installed without your yes.
-- One that writes titles gets the Slack message or thread you turn into a task. When it has no title within 10 seconds, the model on this Mac writes it. Label suggestions always stay on this Mac.
+- One that writes titles gets the Slack message or thread you turn into a task. When it has no title within 10 seconds, the model on this Mac writes it.
+- One that suggests labels does so only after you turn that on, on its page. Then the task you select, up to eight similar ones with their labels and the names of their notes, and the names of all your areas, projects, tags and people go to it. Until then, suggestions stay on this Mac. See [Suggestions](#suggestions).
 - When you remove it, you choose whether the tasks you haven't changed stay.
 
-A plugin runs apart from everything else. It can't read your notes, your files or your sign-in, and reaches only the servers and the one app on your Mac it named. It does get what you choose in its own settings, including names of projects, areas, tags and people, and could send that to those servers or that app. It also acts there as you, so add only plugins you trust.
+A plugin runs apart from everything else. It can't open your notes, your files or your sign-in, and reaches only the servers and the one app on your Mac it named. It does get what you choose in its own settings, including names of projects, areas, tags and people, and the messages or tasks named above, and could send that to those servers or that app. It also acts there as you, so add only plugins you trust.
 [docs/plugins.md](docs/plugins.md) has the details, and how to write one.
 
 ## Shortcuts and Spotlight
@@ -729,6 +730,10 @@ It works like this, all on this Mac:
    tasks that have it are, and a label is offered when it reaches the bar of its kind: half the
    weight for an area, tags and waiting for, 30% for a project. Only areas, projects and tags that
    open tasks use count.
+
+A plugin can suggest labels, too, once you turn that on (download only, see [Plugins](#plugins)). The suggestions from this Mac still come at once. When the task has been selected for a second, the plugin is asked, and what it adds comes
+behind them on the next keys. The next time you select the task, its suggestions come first, from `4` on, without another question; when they have nothing to add, the ones from this Mac show. They are kept
+until the task's text or note changes, for 30 days at most. Other labels, a date or a tier don't matter, and what the task has by now is left out.
 
 The model runs in the gateway, with transformers.js. multilingual-e5-small is in the app. Another model comes
 from Hugging Face into `~/Library/Caches/TRO/models` when you choose it with `⏎` (`←` `→` only look); until it is there, the line under

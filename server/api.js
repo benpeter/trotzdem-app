@@ -789,6 +789,12 @@ export function createApi({
     };
   };
 
+  // The task suggestions are asked for: { id, raw }.
+  const suggestFor = (x) => {
+    const t = vault.tasks().find((y) => y.id === x?.id);
+    if (!t || t.raw !== x.raw) throw new ApiError(409, 'The task changed since it was shown; refreshed.');
+    return t;
+  };
   // What a module says is wrong with a request.
   const refused = async (fn) => {
     try {
@@ -851,12 +857,31 @@ export function createApi({
       tasks: vault.tasks().map((t) => ({ id: t.id, raw: t.raw, text: displayText(t), note: t.path.split('/').pop().replace(/\.md$/, ''), of: t.parent?.text ?? null, parents: t.parents })),
     }),
     // Labels the local model suggests for a task (server/suggest.js); raw guards against a stale line.
-    'GET /api/suggest': ({ query }) => {
-      const t = vault.tasks().find((x) => x.id === query?.id);
-      if (!t || t.raw !== query?.raw) throw new ApiError(409, 'The task changed since it was shown; refreshed.');
+    'GET /api/suggest': async ({ query }) => {
+      const t = suggestFor(query);
       if (!suggester) return { source: 'off', suggestions: [], reason: 'suggestions are not set up' };
-      return suggester.suggest(t);
+      const local = await suggester.suggest(t);
+      // Download only, from here
+      // With a plugin that may suggest: what it said about this task before goes first, else more says that it can be asked.
+      const own = local.source === 'off' ? null : await plugins?.suggests(suggester.about(t));
+      if (own) {
+        const list = own.kept ? await suggester.picked(t, own.kept) : [];
+        return list.length ? { source: 'plugin', suggestions: list, from: own.name } : { ...local, from: own.name, ...(!own.kept && { more: true }) };
+      }
+      // to here.
+      return local;
     },
+    // Download only, from here
+    // Asks the plugin, if it may, which sends the task to where that says: { id, raw } as above.
+    'POST /api/suggest': async ({ body }) => {
+      const t = suggestFor(body);
+      const about = suggester?.about(t);
+      const own = suggester && await plugins?.suggests(about);
+      const question = own && !own.kept ? await suggester.question(t) : null;
+      const picks = own?.kept ?? (question && await plugins.suggest({ about, ...question }));
+      return picks ? { suggestions: await suggester.picked(t, picks), from: own.name } : { suggestions: [] };
+    },
+    // to here.
     // This Mac's settings (server/settings.js) and the models they offer; a change loads the new model.
     'GET /api/settings': () => settingsBody(),
     'POST /api/settings': async ({ body }) => {
@@ -1156,7 +1181,7 @@ export function createApi({
   };
 
   // The store edition reads nothing from Slack; its links still open.
-  if (!plugins) delete routes['POST /api/plugins']; // download only
+  if (!plugins) for (const k of ['POST /api/plugins', 'POST /api/suggest']) delete routes[k]; // download only
   if (!slack) for (const r of ['POST /api/capture/slack', 'POST /api/slack/workspace']) delete routes[r];
 
   async function handle(req) {

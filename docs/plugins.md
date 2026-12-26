@@ -1,6 +1,6 @@
 # Plugins
 
-A plugin makes tasks from a service Trotzdem doesn't know, or writes the titles of the tasks you make from Slack. It is a repository on GitHub with two files: `trotzdem.json`, which says what the plugin is and may do, and one
+A plugin makes tasks from a service Trotzdem doesn't know, writes the titles of the tasks you make from Slack, or suggests labels for the task you select. It is a repository on GitHub with two files: `trotzdem.json`, which says what the plugin is and may do, and one
 JavaScript file. [examples/plugin](../examples/plugin) is a whole one that makes tasks, for a made-up service; [examples/titles](../examples/titles) writes titles, with a made-up app.
 
 Plugins are in the download only. Apple doesn't allow an app in the App Store to load code that isn't in it, so that edition is built without them.
@@ -11,7 +11,18 @@ Plugins are in the download only. Apple doesn't allow an app in the App Store to
 already, doesn't bring back one you deleted, and takes out an untouched one when nobody waits for it any more.
 
 **Titles:** it gets the text of a Slack message or thread you turn into a task and returns the title. When it has none within 10 seconds, or fails, the model on this Mac writes the title as without a plugin,
-and the plugin's page says why. With several such plugins the first that has a title wins, in the order of the settings. Label suggestions always come from the model on this Mac.
+and the plugin's page says why. With several such plugins the first that has a title wins, in the order of the settings.
+
+**Suggestions:** it gets a prompt about the selected task and returns the labels it would give it. This has a switch on the plugin's page, off at first and after an update that brings it. Turning it on asks, and says what leaves the Mac: the task,
+up to eight similar tasks with their labels and the names of their notes, and the names of all areas, projects, tags and people in use. While it is off, Trotzdem sends none of this. The similar tasks are found by the model on this Mac, and its own suggestions show at once.
+What the plugin says is added behind them, and comes first the next time the task is selected. Trotzdem
+
+- takes only labels in use, of the right kind, and at most 3 tags; a project, a tag or "waiting for" also has to be on similar tasks, or be named in the task,
+- asks when a task has been selected for a second, one at a time, at most 15 times a minute and 300 a day, and waits up to 10 seconds; titles go first,
+- keeps the answer for a task until its text or note changes, for 30 days and up to 2000 tasks, in `~/Library/Caches`, with a hash in place of the task. New code in the plugin or another model starts anew; turning the switch off or removing the plugin deletes the answers,
+- keeps its own suggestions when something goes wrong, and says why on the plugin's page.
+
+With several such plugins it asks the first one that is on, allowed to and signed in.
 
 The code runs in a process of its own that can't read files, open connections, start programs, see other processes or read the environment. macOS's sandbox enforces that, and Node's permission model does too.
 Node alone would not be enough: Node 24, which Trotzdem ships, leaves the network open under it. If the sandbox doesn't start, neither does the plugin.
@@ -27,6 +38,7 @@ What this doesn't cover, so only add a plugin you trust:
 
 - With your sign-in it can do on that service whatever your account can, unless the sign-in itself allows less.
 - One that writes titles gets messages of other people, and can send them to its servers and its app. What an app on this Mac does with them, Trotzdem can't see.
+- One that suggests labels gets the tasks you select and ones like them, once you turn that on, and can send them there as well.
 - What it reads on one of its servers it can send to another of its servers.
 - It gets what is chosen in its own settings, including the names of projects, areas, tags and people from your notes, and can send that to its servers. Names that aren't chosen there stay with Trotzdem.
 - A service that repeats the headers of a request in its answer would show the plugin your token.
@@ -40,16 +52,16 @@ What this doesn't cover, so only add a plugin you trust:
 | `id` | its name for Trotzdem: lower case letters, digits and `-`. It can't change in an update |
 | `name`, `version`, `about` | what people see. The version is like `1.2.3` |
 | `main` | the JavaScript file, in one piece: it can't import others |
-| `does` | `tasks`, `titles` or both, as a list; `["tasks"]` when it is left out |
+| `does` | `tasks`, `titles`, `suggestions` or several, as a list; `["tasks"]` when it is left out |
 | `hosts` | the servers it asks, by name. One that asks an app on this Mac can leave it out |
 | `signIn` | `{ "type": "none" }`, `oauth`, `token` or `app`, see below |
-| `privacy` | what happens to the data, see below. One that writes titles has to have it |
+| `privacy` | what happens to the data, see below. One that writes titles or suggests labels has to have it |
 | `sets` | only with `tasks`: what it sets on a task, of `area`, `project`, `tags`, `person`, `priority`, `due`, `start`, `waiting`. Anything else it sets is dropped |
 | `touches` | only with `tasks`: `top3`, `pins` or both, if it wants to put tasks there. Each has a switch in the settings, off at first. An option of a `choice` can say `"needs": "top3"` or `"pins"`; picked while that switch is off, the settings ask right there, and after a no its row says what is missing |
 | `settings` | groups of settings: `[{ "title", "fields": [ … ] }]` |
 | `changes` | optional: what changed in this version, as one to five lines of plain text, up to 160 characters each. The question before a new version is installed shows them first, as the plugin's own words. Leave it out when there is nothing to say, so the last version's lines aren't shown again |
 
-A field that isn't in this list is an error, not ignored. That goes for older versions of Trotzdem, too: `changes`, `does` and `privacy` came after the others, and a version that doesn't know one refuses the plugin. The settings then say that it needs a newer Trotzdem.
+A field that isn't in this list is an error, not ignored. That goes for older versions of Trotzdem, too, and for a value in `does` they don't know (`suggestions` came with 1.11): `changes`, `does` and `privacy` came after the others, and a version that doesn't know one refuses the plugin. The settings then say that it needs a newer Trotzdem.
 
 **Privacy.** Each plugin says itself what one agrees to and what happens to the data:
 
@@ -96,7 +108,7 @@ What goes wrong is `{ id, error: { code, message } }`; `message` is shown to the
 
 ## The JavaScript file
 
-It exports `news` and `state` if it makes tasks, `title` if it writes titles, and `options` if a setting needs it. Each gets `{ request, ask, settings, allowed, now }`; `allowed` is `{ top3, pins }`, what the person said yes to.
+It exports `news` and `state` if it makes tasks, `title` if it writes titles, `suggest` if it suggests labels, and `options` if a setting needs it. Each gets `{ request, ask, settings, allowed, now }`; `allowed` is `{ top3, pins }`, and `suggestions` if it does that: what the person said yes to.
 
 ```js
 export async function news({ request, settings, allowed }) {
@@ -111,6 +123,9 @@ export async function options({ request, name }) {
 export async function title({ ask, request, user, where, messages, prompt }) {
   return 'Review the prices';
 }
+export async function suggest({ ask, request, prompt }) {
+  return { area: 'work', project: 'launch', tags: ['#agenda/mira'], waiting: false };
+}
 ```
 
 - `news` returns everything that waits for the person now, each time. `id` stands for the request, so if the same thing can come back later, put into the `id` what makes it a new request, such as the time.
@@ -119,7 +134,8 @@ export async function title({ ask, request, user, where, messages, prompt }) {
 - `state` is asked about requests whose tasks are open and that aren't in the news any more. Only the ones in `gone` are over; `word` says why. If something can't be looked up, leave it out.
 - `options` returns what a setting offers.
 - `title` gets who the task is for, the channel or people, the messages as `Name: text`, and in `prompt` what Trotzdem asks its own model, as `[{ role, content }]` with the instructions first. The first line of what it returns is the title.
-- `ask({ system, messages, model, max_output_tokens })` asks the app of the sign-in and resolves with `{ text, stop, model }`. Only `messages` is needed; without `model` it is the first one the app has. Up to 5 questions a title.
+- `suggest` gets only `prompt`, in the same form. It says which labels there are, and asks for JSON. Return that as an object or as the text a model wrote; text around the JSON doesn't matter.
+- `ask({ system, messages, model, max_output_tokens })` asks the app of the sign-in and resolves with `{ text, stop, model }`. Only `messages` is needed; without `model` it is the first one the app has. Up to 5 questions a title, one for suggestions.
 - `request(url, { method, headers, body })` resolves with `{ status, ok, headers, body, json() }`, `body` as text. It rejects when the server can't be reached or isn't in `hosts`.
 - Throw an `Error` with a sentence for the person when something is wrong. The settings show it, no task changes, and Trotzdem waits longer before the next try.
 

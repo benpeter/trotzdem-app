@@ -139,6 +139,7 @@ const updates = values.app && !store ? (await import('./update.js')).createUpdat
 // Plugins (server/plugins/), which need macOS's sandbox for themselves.
 const plugins = store ? null : await (await import('./plugins/index.js')).createPlugins({
   dir: join(dirname(settingsFile), 'plugins'),
+  answers: join(caches, 'plugin-suggestions.json'),
   github: github.file,
   keychain: values.keychain ? keychainBridge(values.keychain) : null,
   sources,

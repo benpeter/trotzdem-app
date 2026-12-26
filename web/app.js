@@ -12,6 +12,7 @@ import { createIdle } from '/idle.js';
 import { linkStep, linkStops, linkWords } from '/links.js';
 import { moveOffers } from '/move.js';
 import { browse, modelNote, questionOf, shown as shownChoice, shownModel } from '/choice.js';
+import { behind, lacks, sameTask } from '/plugins.js'; // download only
 import { LINKS, OPTIONS, PAGES, above, asCommands, firstOf, lacksOf, noteOf, pageName, pageRows, search as findSettings, settingRows, tabOf, delayLabel, nextDelay } from '/settings.js';
 import { asking, headline, inShort, notice, withThings } from '/meetings.js';
 import { obsidianUrl, parseTaskUrl, slackLink, taskUrl } from '/core/links.js';
@@ -66,6 +67,7 @@ const FREE_CHORDS = ['review', 'filter', 'filterArea', 'group'];
 const BAR_STEP = 0.05;
 // Wait this long on a task before asking the model about it.
 const SUGGEST_DELAY_MS = 350;
+const SUGGEST_REST_MS = 1000; // download only
 const loadPrefs = () => {
   const saved = JSON.parse(localStorage.getItem('tro.prefs') ?? '{}');
   // keysAt: where the bar with the keys stands.
@@ -105,6 +107,10 @@ const state = {
   prefs: loadPrefs(),
   settings: null,
   // Suggestions for the selected task: { key, id, items } (items null while the model thinks).
+  // Download only, from here
+  // With a plugin that suggests, too: from: its name; items stay as they are while the task is selected; more: it can still be asked;
+  // path, text, since: the task, and when it was selected.
+  // to here.
   suggest: null,
 };
 
@@ -497,16 +503,27 @@ function endTasks(action, items, more = {}, { repeat = false } = {}) {
   return actOn(items, action, undefined, { ...withSubs(items), ...more });
 }
 
+// The suggestions there are for a task now.
+function suggestedFor(t) {
+  const s = state.suggest;
+  if (!t || s?.id !== t.id) return [];
+  if (s.from) return (s.items ?? []).filter((x) => lacks(t, x)); // download only
+  return s.items ?? [];
+}
+
 // The suggestions for a task, under it: placed over the next row, so nothing moves when they come.
 function suggestStrip(t, sel) {
   const s = state.suggest;
   if (deleting.asked()) return deleteStrip(sel);
   if (!sel || state.marked || state.prompt || state.chord || s?.id !== t.id || t.done) return '';
-  if (!s.items?.length) {
+  const items = suggestedFor(t);
+  if (!items.length) {
     return s.source === 'off' && s.reason ? `<div class="suggest wait"><span class="lead">suggest</span><span>${esc(s.reason)}</span></div>` : '';
   }
-  return `<div class="suggest" title="${s.source === 'model' ? 'from the chat model' : 'from similar tasks'}">`
-    + `<span class="lead">suggest</span>${s.items.map((x) => `<span data-key="${x.key}"><b>${x.key}</b>${esc(x.label)}</span>`).join('')}</div>`;
+  let from = s.source === 'model' ? 'from the chat model' : 'from similar tasks';
+  if (s.source === 'plugin') from = `from ${esc(s.from)}`; // download only
+  return `<div class="suggest${s.grown ? ' grown' : ''}" title="${from}">`
+    + `<span class="lead">suggest</span>${items.map((x) => `<span data-key="${x.key}"${x.from ? ` title="from ${esc(x.from)}"` : ''}><b>${x.key}</b>${esc(x.label)}</span>`).join('')}</div>`;
 }
 
 // Its parent, where a subtask stands by itself.
@@ -970,6 +987,13 @@ function scheduleSuggest() {
   const item = at?.done || /^tour-/.test(at?.blockId ?? '') ? null : at;
   const key = item ? `${item.id}\n${item.raw}` : null;
   if (state.suggest?.key === key) return;
+  // Download only, from here
+  // The same task with other labels or dates: what is offered stays, and so do its keys.
+  if (state.suggest?.from && sameTask(state.suggest, item)) {
+    Object.assign(state.suggest, { key, id: item.id });
+    return;
+  }
+  // to here.
   clearTimeout(suggestTimer);
   state.suggest = key ? { key, id: item.id, items: null } : null;
   if (!key) return;
@@ -977,10 +1001,15 @@ function scheduleSuggest() {
 }
 
 async function fetchSuggest(item, key) {
+  const since = Date.now() - SUGGEST_DELAY_MS; // download only
   try {
     const r = await request(`/api/suggest?${new URLSearchParams({ id: item.id, raw: item.raw })}`);
     if (state.suggest?.key !== key) return;
     state.suggest = { ...state.suggest, items: r.suggestions, source: r.source, reason: r.reason };
+    // Download only, from here
+    if (r.from) Object.assign(state.suggest, { from: r.from, more: r.more, path: item.path, text: item.text, since });
+    if (r.more) askLater();
+    // to here.
     render();
     // While the model loads, ask again: the strip shows how far it got, then the suggestions.
     if (r.source === 'off' && /^loading/.test(r.reason ?? '')) suggestTimer = setTimeout(() => fetchSuggest(item, key), 2000);
@@ -989,17 +1018,46 @@ async function fetchSuggest(item, key) {
   }
 }
 
+// Download only, from here
+// A plugin that suggests is asked once the task has been selected for a second, one task at a time. What it says comes behind the
+// suggestions that are there; the next time the task is selected, it comes first (GET /api/suggest).
+let askingMore = false;
+function askLater() {
+  clearTimeout(suggestTimer);
+  suggestTimer = setTimeout(askMore, Math.max(0, state.suggest.since + SUGGEST_REST_MS - Date.now()));
+}
+async function askMore() {
+  const s = state.suggest;
+  const item = selected();
+  if (askingMore || !s?.more || item?.id !== s.id || state.mode !== 'full') return;
+  s.more = false;
+  askingMore = true;
+  try {
+    const r = await request('/api/suggest', { id: item.id, raw: item.raw });
+    if (state.suggest === s && r.suggestions.length) {
+      Object.assign(s, { items: behind(s.items, r.suggestions, r.from), grown: s.items.length > 0 });
+      render();
+    }
+  } catch {
+    // a stale line or no gateway: what there is stays
+  } finally {
+    askingMore = false;
+    if (state.suggest?.more) askLater();
+  }
+}
+// to here.
+
 // 4 to 0 take the suggestion with that key; the others keep theirs.
 async function takeSuggestion(key) {
   const item = selected();
   const s = state.suggest;
-  const x = s?.id === item?.id ? s.items?.find((y) => y.key === key) : null;
+  const x = suggestedFor(item).find((y) => y.key === key);
   if (!x) return;
   const change = { area: ['area', x.value], project: ['project', x.value], tag: ['tags', [...item.labels, x.value]], wf: ['wf'] }[x.kind];
   const before = state.suggest;
   const v = await act(item, ...change);
   if (!v) return;
-  if (v.touched && before.id === v.touched.id) {
+  if (v.touched && before.id === v.touched.id && !before.from) {
     clearTimeout(suggestTimer);
     state.suggest = { ...before, key: `${v.touched.id}\n${v.touched.raw}`, items: before.items.filter((y) => y !== x) };
     render();
@@ -2034,7 +2092,7 @@ function openSettings(page = state.view?.noAccount ? 'github' : lastPage, on = n
 }
 
 // The rows that show: those of the page, or what was found.
-const said = () => ({ ...state.settings, facets: { ...state.facets, people: people() }, slack: state.slack, native: Boolean(native) });
+const said = () => ({ ...state.settings, facets: { ...state.facets, people: people() }, slack: state.slack, native: Boolean(native), suggest: state.prefs.suggest });
 const shownSettings = () => (el.find.value.trim() ? findSettings(el.find.value, said()) : pageRows(said(), state.settings.page));
 // A row can be gone, or have moved, since one was on it.
 function currentSetting() {
@@ -2135,7 +2193,8 @@ function stopRecording() {
 const hasQuestion = (row) => Boolean(row.question) && (row.asking || state.settings.ask === row.id);
 const settingsUi = {
   // Download only, from here
-  step: (body) => request('/api/plugins', body).then((g) => { showSettings(g); if (g.open) settingsUi.open(g.open); }),
+  // Who may suggest labels can be another now.
+  step: (body) => request('/api/plugins', body).then((g) => { if (['set', 'update', 'remove'].includes(body.step)) state.suggest = null; showSettings(g); if (g.open) settingsUi.open(g.open); }),
   plugin: (id) => state.settings?.gateway?.plugins.list.find((p) => p.id === id),
   token: (id) => native.postMessage({ type: 'pluginToken', id }),
   // to here.
@@ -2986,7 +3045,7 @@ const recentCommands = () => JSON.parse(localStorage.getItem('tro.recent') ?? '[
 
 function commandContext() {
   const items = targets();
-  const suggested = state.suggest?.id === selected()?.id ? state.suggest?.items ?? [] : [];
+  const suggested = suggestedFor(selected());
   return {
     items, item: selected(), marked: Boolean(state.marked), screen: state.screen, query: state.query.trim(), filter: state.filter, group: state.group, active: state.view.active,
     link: linkOf(selected()), links: selected() ? stopsOf(selected()).length : 0, at: linkAt(), undo: state.view.undo, github: state.view.github, slack: state.slack, obsidian: state.obsidian, native: Boolean(native),

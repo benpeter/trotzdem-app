@@ -1,18 +1,21 @@
 // Plugins: sources of tasks from repositories on GitHub (the download only). One is installed at a fixed commit after a yes to what it may
 // do, and an update needs a yes of its own. It runs in a sandbox (run.js), asks its servers through Trotzdem (broker.js, signin.js) and
-// only says what is new and what is over; the tasks are written by server/sources.js. Or it writes the titles of tasks from Slack.
+// only says what is new and what is over; the tasks are written by server/sources.js. Or it writes the titles of tasks from Slack, or suggests labels.
 //
 // What its file exports, each async and with { request, ask, settings, allowed: { top3, pins }, now }:
 //   news()             { items: [{ id, url, name, title, lead, at, set }] }: all that wants something from the person right now
 //   state({ ids })     { gone: [{ id, word }] }: which of these, not in the news any more, are over, and why
 //   options({ name })  [{ value, label }]: what a setting can offer that only the plugin knows
 //   title({ user, where, messages, prompt })   a title for a task from Slack, as text
+//   suggest({ prompt })   the labels for a task: { area, project, tags, waiting }, or text with that as JSON
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { encodeParens } from '../../core/links.js';
+import { ymd } from '../../core/dates.js';
 import { githubText } from '../../core/mentions.js';
+import { openAnswers } from './answers.js';
 import { createBroker } from './broker.js';
 import { FILE, broken, clean, doesOf, fieldsOf, newRights, readManifest, refuse, rightsOf, rowOf, valueOf } from './manifest.js';
 import { runPlugin } from './run.js';
@@ -33,6 +36,9 @@ const TITLE = 10_000;
 // What a plugin may ask an app, per title and in size.
 const QUESTIONS = 5;
 const QUESTION = 256 * 1024;
+// Suggestions leave room for titles in what an app allows, such as 20 a minute and 500 a day.
+const LABELS_DAY = 300;
+const LABELS_MINUTE = 15;
 const ASKS = ['model', 'system', 'messages', 'max_output_tokens'];
 const REPO_RE = /^[A-Za-z0-9-]{1,39}\/[\w.-]{1,100}$/;
 const NEWER = 'A newer version has come out since you looked. Look again to see what it may do.';
@@ -42,8 +48,8 @@ const PRIORITY = { 1: '0', 2: '1', 3: '2', 4: '4', 5: '5' };
 const hash = (text) => createHash('sha256').update(text).digest('hex');
 
 // github: (path, { accept, most }) => text, or null when nobody may read it (server/github.js); tasks: () => the open ones;
-// app: the id of this app; run, insecure, home, titleTime: for tests.
-export async function createPlugins({ dir, github, keychain = null, sources, tasks, now = Date.now, log = () => {}, onChange = () => {}, run = runPlugin, insecure = false, app = 'trotzdem', home = homedir(), titleTime = TITLE }) {
+// answers: the file for what was suggested (answers.js); app: the id of this app; run, insecure, home, titleTime: for tests.
+export async function createPlugins({ dir, answers = null, github, keychain = null, sources, tasks, now = Date.now, log = () => {}, onChange = () => {}, run = runPlugin, insecure = false, app = 'trotzdem', home = homedir(), titleTime = TITLE }) {
   const file = join(dir, 'plugins.json');
   const hostOk = insecure ? (h) => /^127\.0\.0\.1:\d+$/.test(h) : undefined;
   const kept = { plugins: {} };
@@ -51,6 +57,7 @@ export async function createPlugins({ dir, github, keychain = null, sources, tas
   const live = new Map();   // id: { signIn, tried, fails, running, error, looking, lookError, found }
   let pending = null;       // what was looked at and waits for a yes
   let away = false;
+  const said = await openAnswers(answers, { now, log });
 
   let last = Promise.resolve();
   const save = () => {
@@ -71,7 +78,7 @@ export async function createPlugins({ dir, github, keychain = null, sources, tas
     const { manifest } = kept.plugins[id];
     live.get(id)?.signIn.cancel();
     live.set(id, {
-      tried: -Infinity, fails: 0, running: null, error: null, looking: null, lookError: null,
+      tried: -Infinity, fails: 0, running: null, error: null, suggestError: null, suggesting: null, times: [], looking: null, lookError: null,
       signIn: createSignIn({ id, manifest, keychain, now, insecure, app, home, log, onChange: () => { live.get(id).error = null; check(id).catch(() => {}); onChange(); } }),
     });
     sources.add(source(id), keysOf);
@@ -79,7 +86,10 @@ export async function createPlugins({ dir, github, keychain = null, sources, tas
   for (const id of Object.keys(kept.plugins)) wake(id);
 
   const settingsOf = (p) => Object.fromEntries(fieldsOf(p.manifest).map((f) => [f.key, valueOf(f, p.settings[f.key]) ?? f.default]));
-  const allowedOf = (p) => ({ top3: p.manifest.touches.includes('top3') && p.allowed.top3 === true, pins: p.manifest.touches.includes('pins') && p.allowed.pins === true });
+  const suggester = (p) => doesOf(p.manifest).includes('suggestions');
+  // What it asks to be allowed: each has a switch, off at first.
+  const mayAsk = (m) => [...m.touches, ...(doesOf(m).includes('suggestions') ? ['suggestions'] : [])];
+  const allowedOf = (p) => ({ top3: p.manifest.touches.includes('top3') && p.allowed.top3 === true, pins: p.manifest.touches.includes('pins') && p.allowed.pins === true, ...(suggester(p) && { suggestions: p.allowed.suggestions === true }) });
 
   // Whether there is something to ask it by itself, every few minutes.
   const rounds = (p) => doesOf(p.manifest).includes('tasks') || fieldsOf(p.manifest).some((f) => f.options?.name);
@@ -95,18 +105,26 @@ export async function createPlugins({ dir, github, keychain = null, sources, tas
   }
 
   // What a plugin wants to ask its app: only what a question has, and the app and the key are none of it.
-  function questioner(signIn, signal) {
+  function questioner(signIn, signal, most = QUESTIONS) {
     let asked = 0;
     return async (q) => {
       if (!q || typeof q !== 'object' || !Array.isArray(q.messages) || Object.keys(q).some((k) => !ASKS.includes(k))) throw new Error(`A question has ${ASKS.join(', ')}`);
       if (JSON.stringify(q).length > QUESTION) throw new Error('The question is too long');
-      if (++asked > QUESTIONS) throw new Error('Too many questions at once');
+      if (++asked > most) throw new Error('Too many questions at once');
       return signIn.ask(q, signal);
     };
   }
 
+  // Titles go first: a suggestion waits until those under way are there.
+  const writing = new Set();
+  function title(input) {
+    const p = titleOf(input);
+    writing.add(p);
+    return p.finally(() => writing.delete(p));
+  }
+
   // A title from the first plugin that has one, or null. What went wrong is on its page.
-  async function title(input) {
+  async function titleOf(input) {
     const until = Date.now() + titleTime;
     for (const [id, p] of Object.entries(kept.plugins)) {
       const l = live.get(id);
@@ -133,6 +151,90 @@ export async function createPlugins({ dir, github, keychain = null, sources, tas
       }
     }
     return null;
+  }
+
+  // The plugin that suggests labels: the first that is on, allowed to and signed in. { id, p, l }, or null.
+  const maySuggest = (id, p) => kept.plugins[id] === p && p.enabled && allowedOf(p).suggestions === true;
+  async function labeller() {
+    for (const [id, p] of Object.entries(kept.plugins)) {
+      const l = live.get(id);
+      if (maySuggest(id, p) && await l.signIn.ready().catch(() => false) && maySuggest(id, p)) return { id, p, l };
+    }
+    return null;
+  }
+  // Whether one can be asked about a task, and what it said before: { name, kept: its picks or null }, or null.
+  async function suggests(about) {
+    const own = await labeller();
+    return own && { name: own.p.manifest.name, kept: said.get(own.id, own.p.sha256, about) };
+  }
+
+  // Its picks for a task, as read(answer) gives them, or null. One question at a time; of those that wait, only the last is asked, as
+  // nobody looks at the others any more. What went wrong is on its page.
+  let turn = 0;
+  let asking = Promise.resolve();
+  function suggest(input) {
+    const mine = ++turn;
+    const p = asking.then(async () => {
+      while (writing.size) await Promise.allSettled([...writing]);
+      return mine === turn ? suggestOnce(input) : null;
+    });
+    asking = p.catch(() => {});
+    return p;
+  }
+
+  async function suggestOnce({ about, prompt, read }) {
+    const own = await labeller();
+    if (!own) return null;
+    const { id, p, l } = own;
+    // Another page may have asked meanwhile.
+    const before = said.get(id, p.sha256, about);
+    if (before) return before;
+    const until = Date.now() + titleTime;
+    const over = new AbortController();
+    l.suggesting = over;
+    let why = null;
+    let model = null;
+    try {
+      const day = ymd(new Date(now()));
+      const count = p.asked?.day === day ? p.asked.count : 0;
+      l.times = l.times.filter((x) => now() - x < MINUTE);
+      if (count >= LABELS_DAY) why = `Trotzdem asks for labels at most ${LABELS_DAY} times a day. It goes on tomorrow.`;
+      else if (l.times.length >= LABELS_MINUTE) why = `Trotzdem asks for labels at most ${LABELS_MINUTE} times a minute.`;
+      if (why) throw new Error(why);
+      p.asked = { day, count: count + 1 };
+      l.times.push(now());
+      await save();
+      const ask = questioner(l.signIn, over.signal, 1);
+      const answer = await call(id, 'suggest', { prompt }, {
+        time: titleTime,
+        // Turned off since: nothing goes out any more.
+        ask: (q) => (maySuggest(id, p) ? ask(q) : Promise.reject(new Error('off'))).then((x) => { model = x.model; return x; }, (e) => { if (e instanceof RangeError) why = e.message; throw e; }),
+      });
+      const picks = read(answer);
+      if (!maySuggest(id, p)) return null;
+      if (!picks) throw Object.assign(new Error(), { says: 'Trotzdem couldn’t read its answer.' });
+      await said.put(id, { sha256: p.sha256, model }, about, picks);
+      l.suggestError = null;
+      return picks;
+    } catch (e) {
+      if (!maySuggest(id, p)) return null;
+      const reason = why ?? (clean(e.says, 200) || (Date.now() >= until ? 'It took too long.' : clean(e.message, 300)));
+      l.suggestError = `${p.manifest.name} had no suggestions for the last task. The reason: ${reason}`;
+      // As with a title: the reason may have words of a task in it.
+      log(`${source(id)}: no suggestions`);
+      return null;
+    } finally {
+      l.suggesting = null;
+      over.abort(new RangeError('It took too long.'));
+      onChange();
+    }
+  }
+  // What it was allowed to is over, and so is what it said.
+  function noLabels(id) {
+    const l = live.get(id);
+    l.suggesting?.abort(new RangeError('It was turned off.'));
+    l.suggestError = null;
+    return said.forget(id);
   }
 
   // An item as Trotzdem takes it: the words cleaned, and only what the manifest says it sets. Null for one that has no id or address.
@@ -290,13 +392,13 @@ export async function createPlugins({ dir, github, keychain = null, sources, tas
       if (live.get(id).found?.commit !== commit) await lookForUpdate(id);
       const { found } = live.get(id);
       if (found?.commit !== commit) refuse(NEWER);
-      const { signIn, touches } = p.manifest;
+      const { signIn } = p.manifest;
       // Another way to sign in, or at another server: the old secret is not for that.
       if (JSON.stringify(signIn) !== JSON.stringify(found.manifest.signIn)) await live.get(id).signIn.forget();
-      await put(found, { ...p, allowed: Object.fromEntries(Object.entries(p.allowed).filter(([k]) => touches.includes(k) && found.manifest.touches.includes(k))) });
+      await put(found, { ...p, allowed: Object.fromEntries(Object.entries(p.allowed).filter(([k]) => mayAsk(p.manifest).includes(k) && mayAsk(found.manifest).includes(k))) });
       check(id);
     },
-    // { enabled, allowed: { top3, pins }, settings: { <key>: value }, row: { key, of, value } }, any of them.
+    // { enabled, allowed: { top3, pins, suggestions }, settings: { <key>: value }, row: { key, of, value } }, any of them.
     async set({ id, enabled, allowed = {}, settings = {}, row = null }) {
       const p = the(id);
       const fields = fieldsOf(p.manifest);
@@ -311,10 +413,11 @@ export async function createPlugins({ dir, github, keychain = null, sources, tas
         next[k] = valueOf(f, v);
         if (next[k] === undefined) refuse(`What you entered isn’t allowed for “${f.label}”.`);
       }
-      for (const [k, v] of Object.entries(allowed)) if (!p.manifest.touches.includes(k) || typeof v !== 'boolean') refuse('It doesn’t ask for that');
+      for (const [k, v] of Object.entries(allowed)) if (!mayAsk(p.manifest).includes(k) || typeof v !== 'boolean') refuse('It doesn’t ask for that');
       if (enabled !== undefined && typeof enabled !== 'boolean') refuse('enabled must be true or false');
       Object.assign(p.settings, next);
       Object.assign(p.allowed, allowed);
+      if (allowed.suggestions === false) await noLabels(id);
       if (enabled !== undefined && enabled !== p.enabled) Object.assign(p, { enabled, ...(enabled && { first: true, since: now() }) });
       await save();
       // Asked again once the running round is over, with the new settings.
@@ -346,6 +449,7 @@ export async function createPlugins({ dir, github, keychain = null, sources, tas
       await live.get(id).signIn.forget();
       const taken = what === 'take' ? await sources.release(source(id), `${p.manifest.name} was removed`) : 0;
       await sources.forget(source(id));
+      await noLabels(id);
       delete kept.plugins[id];
       live.delete(id);
       await rm(join(dir, `${id}.js`), { force: true });
@@ -357,6 +461,8 @@ export async function createPlugins({ dir, github, keychain = null, sources, tas
   return {
     check,
     title,
+    suggests,
+    suggest,
     async step({ step, ...body } = {}) {
       if (!Object.hasOwn(steps, step)) refuse(`step must be one of ${Object.keys(steps).join(', ')}`);
       try {
@@ -372,7 +478,7 @@ export async function createPlugins({ dir, github, keychain = null, sources, tas
         list.push({
           id, name: p.manifest.name, version: p.manifest.version, about: p.manifest.about, repo: p.repo, commit: p.commit, enabled: p.enabled, does: doesOf(p.manifest), rights: rightsOf(p.manifest), privacy: p.manifest.privacy ?? null,
           signIn: { type: p.manifest.signIn.type, page: p.manifest.signIn.page ?? null, note: p.manifest.signIn.note ?? null, app: p.manifest.signIn.type === 'app' ? p.manifest.signIn.name : null, ready: signed, waiting, error },
-          touches: p.manifest.touches, allowed: allowedOf(p), pages: p.manifest.settings, settings: settingsOf(p), options: p.options, error: l.error, running: Boolean(l.running), checked: p.checked,
+          touches: p.manifest.touches, allowed: allowedOf(p), pages: p.manifest.settings, settings: settingsOf(p), options: p.options, error: l.error, suggestError: l.suggestError, running: Boolean(l.running), checked: p.checked,
           skipped: p.skipped.length, untouched: await sources.release(source(id), '', { count: true }),
           update: p.latest, looked: new Date(p.looked).toISOString(), looking: Boolean(l.looking), lookError: l.lookError,
         });
