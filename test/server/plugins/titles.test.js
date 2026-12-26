@@ -20,22 +20,22 @@ const read = (change = {}) => readManifest(JSON.stringify({ ...structuredClone(e
 
 const SLACK = { permalink: 'https://sample-team.slack.com/archives/C1/p1700000000000100', conversation: '#shop (channel)', user: 'Priya Nair', messages: ['Oskar Lind: @Priya Nair can you review the prices? 10:02.'] };
 
-async function setup(t, { code = CODE, titleTime } = {}) {
+async function setup(t, { code = CODE, titleTime, change = {} } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'tro-titles-'));
   await writeFile(join(root, 'Inbox.md'), '');
   const vault = new Vault(root);
   await vault.load();
   const app = await fakeApp(t, join(root, 'w.sock'));
-  const repo = { commit: 'a'.repeat(40), manifest: { ...structuredClone(example), signIn: { ...example.signIn, socket: '~/w.sock' } } };
+  const repo = { commit: 'a'.repeat(40), manifest: { ...structuredClone(example), signIn: { ...example.signIn, socket: '~/w.sock' }, ...change } };
   const github = async (path) => (path.includes('/commits/') ? repo.commit : path.includes('/contents/trotzdem.json') ? JSON.stringify(repo.manifest) : code);
   const secrets = new Map();
   const keychain = { get: async (k) => secrets.get(k) ?? null, set: async (k, v) => { secrets.set(k, v); }, remove: async (k) => { secrets.delete(k); } };
-  const own = { asked: 0 };
+  const own = { asked: 0, log: [] };
   const titler = { reply: async () => { own.asked += 1; return 'From the model here'; } };
   const settings = await openSettings(join(root, '.s/settings.json'));
   const sources = createSources({ notes: () => api.notes, tasks: () => vault.tasks(), state: await openOffers(join(root, '.s/sources.json')), today: () => '2026-12-15', now: Date.now });
   const dir = join(root, '.s/plugins');
-  const plugins = await createPlugins({ dir, github, keychain, sources, tasks: () => vault.tasks(), home: root, app: 'com.example.tasks', ...(titleTime && { titleTime }) });
+  const plugins = await createPlugins({ dir, github, keychain, sources, tasks: () => vault.tasks(), home: root, app: 'com.example.tasks', log: (line) => own.log.push(line), ...(titleTime && { titleTime }) });
   const api = createApi({ vault, settings, sources, plugins, titler, today: () => '2026-12-15', inbox: 'Inbox.md', pinsFile: 'pins.md' });
   const post = (path, body) => api.handle({ method: 'POST', path, body, query: {} });
   const s = {
@@ -180,6 +180,21 @@ test('it is not checked for tasks, and nobody has to be watched for it', mac, as
   await s.plugins.tick();
   await s.mine('check');
   assert.deepEqual([(await s.info()).error, (await s.info()).checked, s.plugins.on()], [null, null, false]);
+  // Unless it is asked for what its settings can offer.
+  const settings = [{ title: 'A', fields: [{ key: 'tone', type: 'choice', label: 'Tone', options: { from: 'plugin', name: 'tones' } }] }];
+  const offers = await setup(t, { change: { settings } });
+  await offers.add();
+  assert.equal(offers.plugins.on(), true);
+});
+
+test('what went wrong with a title is on the page, but not in the log: it may have words of the message', mac, async (t) => {
+  const s = await setup(t, { code: 'export async function title({ messages }) { throw new Error(messages[0]); }' });
+  await s.add();
+  await s.allow();
+  await s.capture();
+  assert.match((await s.info()).error, /review the prices/);
+  assert.ok(s.own.log.some((line) => /no title/.test(line)));
+  assert.doesNotMatch(s.own.log.join(), /prices/);
 });
 
 test('an update shows what it says about the data only when that changed', mac, async (t) => {
