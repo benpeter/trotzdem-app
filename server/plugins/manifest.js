@@ -18,7 +18,8 @@ export const TOUCHES = ['top3', 'pins'];
 export const DOES = ['tasks', 'titles'];
 // An app on this Mac (app.js), by a socket in the home folder.
 const SOCKET_RE = /^~(?:\/(?!\.\.?\/)[\w .@+-]+)+\.sock$/;
-const PRIVACY = { consent: 200, sends: 300, to: 300, keeps: 300 };
+// Short enough that all of it is seen before the yes.
+const PRIVACY = { consent: 120, sends: 200, to: 200, keeps: 200 };
 export const COLUMNS = ['project', 'area', 'tags', 'person', 'priority'];
 const TYPES = ['switch', 'choice', 'text', 'list', 'table'];
 const FROM = ['areas', 'projects', 'tags', 'people', 'plugin'];
@@ -169,7 +170,7 @@ const homeOf = ({ signIn: { type, host, resource, name } }) => (type === 'none' 
 // Each right on its own, to compare by. rightsOf puts several into a sentence.
 function keysOf(m) {
   const { type, scope, socket } = m.signIn;
-  return ['runs', ...doesOf(m).map((k) => `does ${k}`), ...m.hosts.map((h) => `host ${h}`), ...(type === 'none' ? [] : [`sign-in ${type} ${homeOf(m)} ${scope ?? socket ?? ''}`]), ...m.sets.map((k) => `sets ${k}`), ...m.touches.map((k) => `touches ${k}`)];
+  return ['runs', ...(m.settings.length ? ['settings'] : []), ...doesOf(m).map((k) => `does ${k}`), ...m.hosts.map((h) => `host ${h}`), ...(type === 'none' ? [] : [`sign-in ${type} ${homeOf(m)} ${scope ?? socket ?? ''}`]), ...m.sets.map((k) => `sets ${k}`), ...m.touches.map((k) => `touches ${k}`)];
 }
 // What it may do, in sentences. had: keys of what it may do already, which is left out.
 export function rightsOf(m, had = []) {
@@ -180,12 +181,13 @@ export function rightsOf(m, had = []) {
   const others = some('host', m.hosts.filter((h) => h !== home));
   const sets = some('sets', m.sets).map((k) => SAY[k]);
   const touches = some('touches', m.touches).map((k) => ({ top3: 'to put tasks in your top 3', pins: 'to pin tasks' })[k]);
+  const chosen = `what you choose in its settings, and could send that to ${list([...(type === 'app' ? [home] : []), ...m.hosts])}.`;
   const how = { oauth: 'You sign in with your browser; the plugin never sees your password.', token: 'You give Trotzdem an access key (“token”) for it, which the plugin never sees.' }[type];
   return [
-    fresh.some((k) => k.startsWith('sign-in ')) && (type === 'app' ? `It asks ${home}, an app on your Mac. That app has to allow Trotzdem first, and the plugin never gets its key. Trotzdem can’t see what the app does with what it gets.` : `It uses your account at ${home} and can do there whatever you can. ${how}`),
+    fresh.some((k) => k.startsWith('sign-in ')) && (type === 'app' ? `It asks ${home}, an app on your Mac that has to allow Trotzdem first. Trotzdem can’t see what that app does with it.` : `It uses your account at ${home} and can do there whatever you can. ${how}`),
     others.length && (home ? `It also exchanges data with ${list(others)}.` : `It exchanges data with ${list(others)}, without an account.`),
-    fresh.includes('runs') && `It runs apart from your notes and files. It does get what you choose in its settings, and could send that to ${list([...(type === 'app' ? [home] : []), ...m.hosts])}.`,
-    fresh.includes('does titles') && 'It writes the titles of tasks you make from Slack. For that it gets the text of the message or thread, where it was written, and your name.',
+    fresh.includes('runs') ? `It runs apart from your notes and files.${m.settings.length ? ` It does get ${chosen}` : ''}` : fresh.includes('settings') && `It gets ${chosen}`,
+    fresh.includes('does titles') && 'It writes the titles of tasks you make from Slack, and gets the text of the message or thread for it, where it was written and your name.',
     fresh.includes('does tasks') ? `It creates tasks in your inbox${sets.length ? ` and can fill in their ${list(sets)}` : ''}. Once a task no longer needs you, it is removed, unless you have changed it.`
       : sets.length && `It can also fill in the ${list(sets)} of its tasks.`,
     touches.length && `It asks ${list(touches)}. ${touches.length > 1 ? 'Both are off until you allow them.' : 'That is off until you allow it.'}`,

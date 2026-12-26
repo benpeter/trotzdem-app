@@ -63,7 +63,7 @@ A field that isn't in this list is an error, not ignored. That goes for older ve
 }
 ```
 
-All but `page` are needed, `consent` with up to 200 characters, the others with up to 300. The question before the plugin is added shows them as the plugin's own words, below what Trotzdem says it may do, which the plugin can't change.
+All but `page` are needed, `consent` with up to 120 characters, the others with up to 200, so that one sees all of it before the yes. The question before the plugin is added shows them as the plugin's own words, below what Trotzdem says it may do, which the plugin can't change.
 Both stay on its page, under Privacy. When an update changes them, its question shows the new ones. Without `privacy`, the question says that the plugin doesn't say what happens to your data.
 
 **Sign-in with OAuth:** `{ "type": "oauth", "resource": "https://…", "scope": "…" }`. The server at `resource` has to say where to sign in (RFC 9728 and RFC 8414), register clients by itself (RFC 7591)

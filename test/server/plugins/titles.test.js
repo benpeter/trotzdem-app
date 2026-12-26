@@ -55,9 +55,9 @@ test('before the yes: what Trotzdem says it gets, and what it says itself about 
   const s = await setup(t);
   const { pending } = (await s.step('look', { repo: 'acme/writer-plugin' })).body.plugins;
   assert.deepEqual(pending.rights, [
-    'It asks Acme Writer, an app on your Mac. That app has to allow Trotzdem first, and the plugin never gets its key. Trotzdem can’t see what the app does with what it gets.',
-    'It runs apart from your notes and files. It does get what you choose in its settings, and could send that to Acme Writer.',
-    'It writes the titles of tasks you make from Slack. For that it gets the text of the message or thread, where it was written, and your name.',
+    'It asks Acme Writer, an app on your Mac that has to allow Trotzdem first. Trotzdem can’t see what that app does with it.',
+    'It runs apart from your notes and files.',
+    'It writes the titles of tasks you make from Slack, and gets the text of the message or thread for it, where it was written and your name.',
   ]);
   assert.deepEqual(pending.privacy, example.privacy);
   await s.add();
@@ -204,7 +204,7 @@ test('one that writes titles has to say what happens to the data; one for tasks 
   assert.equal(read({ ...desk, privacy: undefined }).privacy, undefined);
   assert.deepEqual(read(desk).privacy, example.privacy);
   const bad = (change) => assert.throws(() => read({ privacy: { ...example.privacy, ...change } }), RangeError, JSON.stringify(change));
-  for (const k of ['consent', 'sends', 'to', 'keeps']) { bad({ [k]: undefined }); bad({ [k]: 'x'.repeat(301) }); }
+  for (const k of ['consent', 'sends', 'to', 'keeps']) { bad({ [k]: undefined }); bad({ [k]: 'x'.repeat(201) }); }
   for (const page of ['http://acme.example', 'javascript:alert(1)', 'https://a:b@acme.example', 5]) bad({ page });
   bad({ more: 'x' });
   assert.equal(read({ privacy: { ...example.privacy, page: undefined } }).privacy.page, undefined);
@@ -229,7 +229,10 @@ test('what it does, and which app it asks, is one of a few things', () => {
 test('to write titles, or to ask another app, is a new right', () => {
   const both = { does: ['tasks', 'titles'] };
   const before = read({ does: ['tasks'] });
-  assert.deepEqual(newRights(before, read(both)), ['It writes the titles of tasks you make from Slack. For that it gets the text of the message or thread, where it was written, and your name.']);
+  assert.deepEqual(newRights(before, read(both)), ['It writes the titles of tasks you make from Slack, and gets the text of the message or thread for it, where it was written and your name.']);
+  const settings = [{ title: 'A', fields: [{ key: 'a', type: 'text', label: 'A' }] }];
+  assert.deepEqual(newRights(read(), read({ settings })), ['It gets what you choose in its settings, and could send that to Acme Writer.']);
+  assert.match(rightsOf(read({ settings }))[1], /^It runs apart from your notes and files\. It does get what you choose in its settings/);
   assert.match(newRights(read(), read({ signIn: { ...example.signIn, socket: '~/other.sock' } })).join(), /^It asks Acme Writer/);
   assert.equal(rightsOf(read({ hosts: ['acme.example'] }))[1], 'It also exchanges data with acme.example.');
   assert.deepEqual(newRights(read(), read()), []);

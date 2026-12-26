@@ -45,7 +45,7 @@ export function offersFor(text, at, columns, names) {
 // What a plugin says about the data, in its own words and marked as such.
 const privacyLines = (x) => [`“${x.consent}”`, `What it sends: “${x.sends}”`, `Who gets it: “${x.to}”`, `What is kept: “${x.keeps}”`];
 const pageLine = ({ page }) => (page ? [`More at ${page.replace(/^https:\/\//, '')}`] : []);
-const says = (name, x) => (x ? [`${name} says about your data:`, ...privacyLines(x)] : [`${name} doesn’t say what happens to your data.`]);
+const says = (name, x) => (x ? [`What happens to your data, in the words of ${name}:`, ...privacyLines(x)] : [`${name} doesn’t say what happens to your data.`]);
 const doing = ({ does = ['tasks'] }) => ({ tasks: does.includes('tasks'), titles: does.includes('titles') });
 
 // Each has a page of its own inside this one.

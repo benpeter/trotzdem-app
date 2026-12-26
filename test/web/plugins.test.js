@@ -250,11 +250,11 @@ const writer = (x) => plugin({
 
 test('each plugin’s own words about the data are in the question before it is added, and on its page', async () => {
   const pending = { repo: 'acme/writer-plugin', commit: 'a'.repeat(40), id: 'acme-writer', name: 'Acme Titles', version: '1.0.0', about: 'Titles.', rights: ['It asks Acme Writer.'], privacy };
-  assert.deepEqual(rows([], pending)[0].question.lines, ['Titles.', 'It asks Acme Writer.', 'Acme Titles says about your data:', ...said, 'More at writer.acme.example/privacy', 'Only add plugins from people you trust.']);
+  assert.deepEqual(rows([], pending)[0].question.lines, ['Titles.', 'It asks Acme Writer.', 'What happens to your data, in the words of Acme Titles:', ...said, 'More at writer.acme.example/privacy', 'Only add plugins from people you trust.']);
   const own = row(rows([writer()]), 'Privacy');
   const did = [];
   await own.does({ ask: (id) => did.push(id) });
-  assert.deepEqual(own.question.lines, ['It asks Acme Writer.', 'Acme Titles says about your data:', ...said]);
+  assert.deepEqual(own.question.lines, ['It asks Acme Writer.', 'What happens to your data, in the words of Acme Titles:', ...said]);
   await own.question.Enter[1]({ open: (x) => did.push(x) });
   assert.deepEqual(did, [own.id, privacy.page]);
   // Also before it is signed in to, and without a page of its own.
