@@ -6,6 +6,7 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { DEFAULT_BARS, exampleTasks, nearest, prompt, suggestions, votes } from '../core/suggest.js';
+import { TEXT_SYSTEM, picksOf, textPrompt } from '../core/suggest.js'; // download only
 import { displayText } from '../core/task.js';
 import { loadTransformers } from './local-model.js';
 
@@ -110,7 +111,8 @@ export function createSuggester({
     return vectors;
   }
 
-  async function run(task, { model, bars }) {
+  // The labels in use and the examples most like a task, or why there are none.
+  async function similar(task, model) {
     const f = facets();
     const examples = exampleTasks(allTasks(), f);
     const text = displayText(task);
@@ -119,9 +121,14 @@ export function createSuggester({
       vectors = await embed(model, [...examples.map((e) => e.text), text]);
     } catch (e) {
       const reason = e instanceof Loading || MODELS[model].engine === 'local' ? e.message : `Ollama isn't answering at ${base} (${e.message})`;
-      return { source: 'off', suggestions: [], reason };
+      return { reason };
     }
-    const hits = nearest(vectors.get(text), examples.map((e) => ({ ...e, vec: vectors.get(e.text) })), { skipText: text });
+    return { f, hits: nearest(vectors.get(text), examples.map((e) => ({ ...e, vec: vectors.get(e.text) })), { skipText: text }) };
+  }
+
+  async function run(task, { model, bars }) {
+    const { f, hits, reason } = await similar(task, model);
+    if (!hits) return { source: 'off', suggestions: [], reason };
     if (!chatModel) return { source: 'neighbours', suggestions: suggestions(task, { votes: votes(hits), bars }) };
     try {
       const { messages, schema } = prompt(task, hits, f);
@@ -152,6 +159,20 @@ export function createSuggester({
       p.then((r) => { if (r.source === 'off') answers.delete(key); }, () => answers.delete(key));
       return p;
     },
+    // Download only, from here
+    // For a plugin that suggests labels, too: what its answer is about, which is the task's text and note, what it is asked, or null when
+    // there is nothing to go by, and what of its answer is offered for the task as it is now.
+    about: (task) => [TEXT_SYSTEM, settings().model, task.path, displayText(task)].join('\n'),
+    async question(task) {
+      const { f, hits } = await serial(() => similar(task, settings().model));
+      if (!hits || ![f.areas, f.projects, f.tags].some((x) => x.length)) return null;
+      return { prompt: textPrompt(task, hits, f), read: (answer) => picksOf(answer, f) };
+    },
+    async picked(task, picks) {
+      const { f, hits } = await serial(() => similar(task, settings().model));
+      return hits ? suggestions(task, { picks: picksOf(picks, f), votes: votes(hits) }) : [];
+    },
+    // to here.
     // Loads the model of the settings and embeds the examples ahead of the first question.
     async warm() {
       const { model } = settings();

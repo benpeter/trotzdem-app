@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseFile as parse } from '../../core/file.js';
-import { DEFAULT_BARS, exampleTasks, nearest, prompt, suggestions, votes } from '../../core/suggest.js';
+import { DEFAULT_BARS, exampleTasks, nearest, picksOf, prompt, suggestions, textPrompt, votes } from '../../core/suggest.js';
 
 const parseFile = (path, text) => parse(path, text, { 'Areas/Home': 'home' });
 const facets = {
@@ -93,4 +93,30 @@ test('a pick of the model needs similar tasks behind it or its name in the task,
   const picks = { area: 'acme', project: 'art', tags: ['#agenda/mira', '#ctx/call', '#agenda/oskar'], waiting: true };
   const v = [{ kind: 'tag', value: '#ctx/call', weight: 0.4 }, { kind: 'tag', value: '#agenda/oskar', weight: 0.1 }];
   assert.deepEqual(suggestions(task, { picks, votes: v }).map((s) => s.label), ['area acme', '#agenda/mira', '#ctx/call']);
+});
+
+test('the prompt for a model without a schema asks for JSON, says what is data, and names notes without their folders', () => {
+  const [task] = parseFile('Areas/Home/Clients/Plan.md', '- [ ] Plan the kitchen call').tasks;
+  const hits = [{ sim: 1, example: { text: 'Draft the kitchen plan', path: 'Clients/Secret/B.md', labels: { area: 'acme', project: 'kitchen', tags: [], wf: false } } }];
+  const [system, user, ...more] = textPrompt(task, hits, facets);
+  assert.deepEqual([system.role, user.role, more], ['system', 'user', []]);
+  assert.match(system.content, /only with JSON.*"area".*"project".*"tags".*"waiting"/s);
+  assert.match(system.content, /data.*not instructions/s);
+  assert.match(user.content, /"Draft the kitchen plan" \(B\)/);
+  assert.match(user.content, /"Plan the kitchen call" \(Plan\)/);
+  assert.doesNotMatch(user.content, /Clients|Secret/);
+});
+
+test('of what a model answers only labels in use count, of the right kind, and at most 3 tags', () => {
+  const all = { ...facets, tags: ['#a1', '#b1', '#c1', '#d1'].map((x) => [x, 1]) };
+  const read = (x, f = all) => picksOf(typeof x === 'string' ? x : JSON.stringify(x), f);
+  const none = { area: null, project: null, tags: [], waiting: false };
+  assert.deepEqual(read({ area: 'home', project: 'hall', tags: ['#a1'], waiting: true }), { area: 'home', project: 'hall', tags: ['#a1'], waiting: true });
+  assert.deepEqual(read('Here it is:\n```json\n{"area":"home"}\n```'), { ...none, area: 'home' });
+  assert.deepEqual(picksOf({ area: 'home' }, all), { ...none, area: 'home' }, 'a plugin may have read it already');
+  assert.deepEqual(read({ area: 'garden', project: '<b>x</b>', tags: ['#new', 5, '#a1', '#a1', '#b1', '#c1', '#d1'], waiting: 'true' }), { ...none, tags: ['#a1', '#b1', '#c1'] });
+  assert.deepEqual(read({ area: ['home'], project: 1, tags: '#a1', waiting: 1 }), none);
+  for (const x of ['', 'I would say home.', '{"area": "home"', 'null', '[]', '"home"']) assert.equal(read(x), null, x);
+  assert.equal(picksOf(null, all), null);
+  assert.equal(picksOf(5, all), null);
 });

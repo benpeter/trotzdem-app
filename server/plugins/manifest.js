@@ -14,8 +14,8 @@ const HOST_RE = /^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{
 const LOCAL_RE = /\.(?:local|localhost|internal|lan|home|arpa)$/;
 export const SETS = ['area', 'project', 'tags', 'person', 'priority', 'due', 'start', 'waiting'];
 export const TOUCHES = ['top3', 'pins'];
-// What it is for: tasks from a service, the titles of tasks from Slack, or both.
-export const DOES = ['tasks', 'titles'];
+// What it is for: tasks from a service, the titles of tasks from Slack, labels for the selected task, or several of them.
+export const DOES = ['tasks', 'titles', 'suggestions'];
 // An app on this Mac (app.js), by a socket in the home folder.
 const SOCKET_RE = /^~(?:\/(?!\.\.?\/)[\w .@+-]+)+\.sock$/;
 // Short enough that all of it is seen before the yes.
@@ -132,8 +132,8 @@ export function readManifest(text, { hostOk = () => false } = {}) {
     need(SOCKET_RE.test(s.socket ?? ''), 'the app’s socket isn’t like ~/Library/Application Support/Acme/apps.sock');
     Object.assign(signIn, { name: words(s.name, 40, 'the name of the app'), socket: s.socket });
   }
-  // What happens to the data, in its own words. Messages leave Trotzdem for a title, so there it has to say.
-  need(m.privacy !== undefined || !does.includes('titles'), 'it writes titles, so “privacy” has to say what happens to the data');
+  // What happens to the data, in its own words. Messages and tasks leave Trotzdem for a title or a label, so there it has to say.
+  need(m.privacy !== undefined || !(does.includes('titles') || does.includes('suggestions')), 'it writes titles or suggests labels, so “privacy” has to say what happens to the data');
   let privacy;
   if (m.privacy !== undefined) {
     only(m.privacy, [...Object.keys(PRIVACY), 'page'], 'what it says about privacy');
@@ -188,6 +188,7 @@ export function rightsOf(m, had = []) {
     others.length && (home ? `It also exchanges data with ${list(others)}.` : `It exchanges data with ${list(others)}, without an account.`),
     fresh.includes('runs') ? `It runs apart from your notes and files.${m.settings.length ? ` It does get ${chosen}` : ''}` : fresh.includes('settings') && `It gets ${chosen}`,
     fresh.includes('does titles') && 'It writes the titles of tasks you make from Slack, and gets the text of the message or thread for it, where it was written and your name.',
+    fresh.includes('does suggestions') && 'It can suggest labels. Off until you turn it on; then it gets the selected task, up to eight similar tasks with their labels and the names of their notes, and the names of all areas, projects, tags and people in use.',
     fresh.includes('does tasks') ? `It creates tasks in your inbox${sets.length ? ` and can fill in their ${list(sets)}` : ''}. Once a task no longer needs you, it is removed, unless you have changed it.`
       : sets.length && `It can also fill in the ${list(sets)} of its tasks.`,
     touches.length && `It asks ${list(touches)}. ${touches.length > 1 ? 'Both are off until you allow them.' : 'That is off until you allow it.'}`,

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { offersFor, parseSet, setText, pluginRows } from '../../web/plugins.js';
+import { behind, lacks, offersFor, parseSet, pluginRows, sameTask, setText } from '../../web/plugins.js';
 import { above, firstOf, pageName, pageRows, search, tabOf } from '../../web/settings.js';
 import { readManifest } from '../../server/plugins/manifest.js';
 
@@ -285,4 +285,65 @@ test('one that writes titles has a page about titles: no check for tasks, and th
   assert.deepEqual([state(), state({ error: 'No.' }), state({ signIn: out })], [['on', false], ['couldn’t write a title', true], ['needs a yes in Acme Writer', true]]);
   assert.deepEqual(inside([writer()]).at(-1).question.lines, ['Deletes settings and the key from Acme Writer.']);
   assert.ok(row(rows([writer({ does: ['tasks', 'titles'] })]), 'Create tasks and write titles with Acme Titles'));
+});
+
+const labeller = (x) => writer({ name: 'Acme', does: ['titles', 'suggestions'], allowed: { suggestions: false }, suggestError: null, ...x });
+
+test('labels are suggested by a plugin only after a question that says what leaves the Mac', async () => {
+  const own = row(rows([labeller()]), 'Suggest labels with Acme');
+  assert.equal(own.check, false);
+  const did = [];
+  const ui = { ask: (id) => did.push(id), step: async (b) => did.push(b) };
+  await own.does(ui);
+  assert.deepEqual(did, [own.id]);
+  const text = own.question.lines.join(' ');
+  for (const part of ['selected task', 'eight similar tasks', 'labels', 'names of their notes', 'all areas, projects, tags and people', 'Acme Writer', '“Acme.”', '“Nothing.”']) assert.ok(text.includes(part), part);
+  await own.question.Enter[1](ui);
+  assert.deepEqual(did[1], { id: 'acme-writer', step: 'set', allowed: { suggestions: true } });
+  const on = row(rows([labeller({ allowed: { suggestions: true } })]), 'Suggest labels with Acme');
+  assert.deepEqual([on.check, on.question], [true, undefined]);
+  await on.does(ui);
+  assert.deepEqual(did[2], { id: 'acme-writer', step: 'set', allowed: { suggestions: false } });
+  assert.equal(rows([writer()]).some((r) => /Suggest/.test(r.label)), false);
+  assert.match(row(rows([labeller()]), 'Write the titles of Slack tasks').says, /suggest/);
+});
+
+test('why there were no suggestions is said at their row, not at the titles', () => {
+  const allowed = { suggestions: true };
+  const list = rows([labeller({ allowed, suggestError: 'No.' })]);
+  assert.equal(row(list, 'Suggest labels with Acme').warn, 'No.');
+  assert.equal(row(list, 'Write the titles of Slack tasks').warn, null);
+  assert.deepEqual([list[1].shows, list[1].alert], ['couldn’t suggest labels', true]);
+  assert.equal(rows([labeller({ suggestError: 'No.' })])[1].shows, 'on');
+  const without = pluginRows({ native: true, suggest: false, gateway: { plugins: { list: [labeller({ allowed })], pending: null } } });
+  assert.match(row(without, 'Suggest labels with Acme').warn, /Suggest labels from similar tasks/);
+});
+
+test('what a plugin suggests comes behind what is there, on the free keys', () => {
+  const x = (kind, value, key) => ({ kind, value, label: String(value), ...(key && { key }) });
+  const shown = [x('area', 'home', '4'), x('project', 'kitchen', '5')];
+  const more = [x('area', 'work', '4'), x('project', 'kitchen', '5'), x('tag', '#shop', '6')];
+  const items = behind(shown, more, 'Acme');
+  assert.deepEqual(items.slice(0, 2), shown);
+  assert.deepEqual(items.slice(2).map((i) => [i.key, i.value, i.from]), [['6', 'work', 'Acme'], ['7', '#shop', 'Acme']]);
+  assert.deepEqual(behind([], more, 'Acme').map((i) => i.key), ['4', '5', '6']);
+  const many = Array.from({ length: 9 }, (_, i) => x('tag', `#t${i}`));
+  assert.deepEqual(behind(shown, many, 'Acme').map((i) => i.key), ['4', '5', '6', '7', '8', '9', '0']);
+});
+
+test('while a task stays selected, one that was taken leaves its key empty, and comes back when it is undone', () => {
+  const items = [['area', 'home'], ['area', 'work'], ['project', 'kitchen'], ['tag', '#shop'], ['tag', '#shop/new'], ['wf', true]].map(([kind, value]) => ({ kind, value }));
+  const left = (raw, more = {}) => items.filter((x) => lacks({ raw, wf: false, ...more }, x)).map((x) => x.value);
+  assert.deepEqual(left('- [ ] Plan'), items.map((x) => x.value));
+  assert.deepEqual(left('- [ ] Plan #a/work #shop/new'), ['kitchen', '#shop', true]);
+  assert.deepEqual(left('- [ ] Plan #p/other #wf', { wf: true, area: 'home' }), ['home', 'work', '#shop', '#shop/new'], 'an area from its parent is not its own');
+});
+
+test('the same task is its text in its note, whatever its labels and dates', () => {
+  const at = { path: 'A.md', text: 'Plan' };
+  assert.equal(sameTask(at, { ...at, raw: 'x', id: 'A.md:7' }), true);
+  assert.equal(sameTask(at, { ...at, text: 'Plan it' }), false);
+  assert.equal(sameTask(at, { ...at, path: 'B.md' }), false);
+  assert.equal(sameTask(null, at), false);
+  assert.equal(sameTask(at, null), false);
 });

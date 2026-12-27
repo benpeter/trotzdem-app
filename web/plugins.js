@@ -9,6 +9,18 @@ export function setText(x = {}) {
   return [x.project && `+${x.project}`, x.area && `#a/${x.area}`, ...(x.tags ?? []), x.person && `@${x.person}`, x.priority && `!${x.priority}`].filter(Boolean).join(' ');
 }
 const COLUMN = { project: '+project', area: '#a/area', tags: '#tag', person: '@person', priority: '!1 to !5' };
+
+// Labels a plugin suggests for the selected task, behind the ones that are there, on the keys after them. Those keep theirs, also one that
+// was taken: it stays in the list and lacks() leaves it out, so its key never means something else while the task is selected.
+const KEYS = ['4', '5', '6', '7', '8', '9', '0'];
+export const behind = (items, more, from) => [...items, ...more.filter((x) => !items.some((y) => y.kind === x.kind && y.value === x.value)).map((x) => ({ ...x, from }))]
+  .slice(0, KEYS.length).map((x, i) => (i < items.length ? x : { ...x, key: KEYS[i] }));
+export const lacks = (t, { kind, value }) => {
+  const has = (start) => t.raw.split(/\s+/).some((w) => w.startsWith(start));
+  return { area: () => !has('#a/'), project: () => !has('#p/'), tag: () => !t.raw.split(/\s+/).includes(value), wf: () => !t.wf }[kind]();
+};
+// Its text in its note: labels, dates and the tier may be others by now.
+export const sameTask = (a, b) => Boolean(a && b) && a.path === b.path && a.text === b.text;
 const may = (name) => ({ top3: `Let ${name} put tasks in your top 3`, pins: `Let ${name} pin tasks` });
 const orList = (xs) => new Intl.ListFormat('en-GB', { type: 'disjunction' }).format(xs);
 
@@ -46,7 +58,7 @@ export function offersFor(text, at, columns, names) {
 const privacyLines = (x) => [`“${x.consent}”`, `What it sends: “${x.sends}”`, `Who gets it: “${x.to}”`, `What is kept: “${x.keeps}”`];
 const pageLine = ({ page }) => (page ? [`More at ${page.replace(/^https:\/\//, '')}`] : []);
 const says = (name, x) => (x ? [`What happens to your data, in the words of ${name}:`, ...privacyLines(x)] : [`${name} doesn’t say what happens to your data.`]);
-const doing = ({ does = ['tasks'] }) => ({ tasks: does.includes('tasks'), titles: does.includes('titles') });
+const doing = ({ does = ['tasks'] }) => ({ tasks: does.includes('tasks'), titles: does.includes('titles'), labels: does.includes('suggestions') });
 
 // Each has a page of its own inside this one.
 const pageOf = (id) => `plugins:${id}`;
@@ -57,10 +69,10 @@ const toStart = (ui, id) => {
 };
 
 // What matters most about it, for the list: { shows, alert: whether someone has to do something }.
-function stateOf({ update, version, enabled, signIn, error, lookError, looking, running, does }) {
+function stateOf({ update, version, enabled, signIn, error, suggestError, allowed, lookError, looking, running, does }) {
   if (looking || running) return { shows: looking ? 'looking…' : 'checking…' };
   if (update) return { shows: update.version === version ? 'changed since you installed it' : `${update.version} is out` };
-  const wrong = enabled && !signIn.ready ? (signIn.type === 'app' ? `needs a yes in ${signIn.app}` : 'sign in') : enabled && error ? (doing({ does }).tasks ? 'couldn’t check for tasks' : 'couldn’t write a title') : lookError ? 'couldn’t look for a new version' : null;
+  const wrong = enabled && !signIn.ready ? (signIn.type === 'app' ? `needs a yes in ${signIn.app}` : 'sign in') : enabled && error ? (doing({ does }).tasks ? 'couldn’t check for tasks' : 'couldn’t write a title') : enabled && allowed.suggestions && suggestError ? 'couldn’t suggest labels' : lookError ? 'couldn’t look for a new version' : null;
   return { shows: wrong ?? (enabled ? 'on' : 'off'), alert: Boolean(wrong) };
 }
 
@@ -73,7 +85,7 @@ export function pluginRows(s) {
 
   add('add', null, 'Add a plugin', {
     act: true, shows: 'from GitHub', busy: 'adding…',
-    says: list.length ? null : 'Creates tasks from another service, or writes the titles of Slack tasks. You review what it may do first.',
+    says: list.length ? null : 'Creates tasks from another service, writes the titles of Slack tasks, or suggests labels. You review what it may do first.',
     does: (ui) => ui.type({ label: 'Address of the plugin on GitHub', placeholder: 'GitHub address, e.g. acme/desk-plugin', waits: 'looking it up…', done: (value) => ui.step({ step: 'look', repo: value }) }),
     asking: Boolean(pending),
     question: pending && {
@@ -90,7 +102,7 @@ export function pluginRows(s) {
     const step = (body) => (ui) => ui.step({ id, ...body });
     const own = (key, label, more) => add(key, id, label, { page: pageOf(id), place: name, ...more });
     const signedOut = p.enabled && !ready;
-    const { tasks, titles } = doing(p);
+    const { tasks, titles, labels } = doing(p);
     if (signedOut) {
       if (type === 'oauth') own('sign', `Sign in to ${name}`, { act: true, shows: waiting ? 'finish in your browser, ⏎ opens it again' : 'opens your browser', warn: error, says: `Sign in on ${name}’s page. Keys stay in this Mac’s keychain; the plugin gets neither key nor password.`, does: step({ step: 'signIn' }) });
       if (type === 'app') {
@@ -128,12 +140,29 @@ export function pluginRows(s) {
       });
     }
     if (!signedOut) {
-      own('on', titles ? (tasks ? `Create tasks and write titles with ${name}` : 'Write the titles of Slack tasks') : `Create tasks from ${name}`, {
+      own('on', titles ? (tasks ? `Create tasks and write titles with ${name}` : 'Write the titles of Slack tasks') : tasks ? `Create tasks from ${name}` : `Use ${name}`, {
         check: p.enabled, warn: p.enabled ? p.error : null,
-        says: [p.about, tasks && 'Only new items count. Tasks go when they no longer need you, unless you changed them.', titles && 'When it has no title in 10 seconds, the model on this Mac writes it.'].filter(Boolean).join(' '),
+        says: [p.about, tasks && 'Only new items count. Tasks go when they no longer need you, unless you changed them.', titles && 'When it has no title in 10 seconds, the model on this Mac writes it.', titles && labels && 'Turned off, it doesn’t suggest labels either.'].filter(Boolean).join(' '),
         does: step({ step: 'set', enabled: !p.enabled }),
       });
       if (p.enabled) {
+        if (labels) {
+          const on = p.allowed.suggestions;
+          const set = (yes) => step({ step: 'set', allowed: { suggestions: yes } });
+          const to = p.signIn.app ? `${name}, through ${p.signIn.app}` : name;
+          own('labels', `Suggest labels with ${name}`, {
+            check: on, warn: !on ? null : s.suggest === false ? 'This works once you turn on “Suggest labels from similar tasks” on the Tasks page.' : p.suggestError,
+            says: 'Adds to the suggestions from this Mac under the selected task. The next time you select that task, these come first.', does: on ? set(false) : (ui) => ui.ask(`plugin:labels:${id}`),
+            question: on ? undefined : {
+              title: `Suggest labels with ${name}?`, lines: [
+                `When a task has been selected for a second, this leaves your Mac and goes to ${to}: the selected task, up to eight similar tasks with their labels and the names of their notes, and the names of all areas, projects, tags and people you use.`,
+                'It is asked once per task, until the text changes or 30 days have passed.',
+                ...(p.privacy ? [`${name} says who gets it: “${p.privacy.to}”`, `What is kept: “${p.privacy.keeps}”`] : []),
+              ],
+              Enter: ['Turn on', set(true)], Escape: ['Not now', null],
+            },
+          });
+        }
         if (type === 'token' && p.error && s.native) own('sign', 'Replace the access key', { act: true, shows: 'with the one you copied', does: (ui) => ui.token(id) });
         if (p.skipped) own('all', p.skipped === 1 ? 'Also create a task for 1 older item' : `Also create tasks for ${p.skipped} older items`, { act: true, shows: 'in your inbox', busy: 'creating…', does: step({ step: 'all' }) });
         if (tasks) own('check', 'Check for new tasks now', { act: true, shows: p.running ? 'checking…' : p.checked ? { time: p.checked } : 'not checked yet', busy: 'checking…', says: 'Checks every 5 minutes, hourly when away.', does: step({ step: 'check' }) });
