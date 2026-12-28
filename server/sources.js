@@ -18,7 +18,7 @@ const FORGET_AFTER = 90 * DAY;
 const REMEMBER = 365 * DAY;
 
 // Per source: offered, the requests that had their turn { id: when last seen }, and made, the tasks written for them
-// { key: { line, ids: the requests it stands for, kinds: of each, gone: why, kept } }. In a file next to the settings, not in the notes: a
+// { key: { line, ids: the requests it stands for, kinds: of each, gone: why, kept, copies: the block ids of copies, which are nobody's } }. In a file next to the settings, not in the notes: a
 // task that was deleted stays away.
 export async function openOffers(file) {
   const state = { sources: {} };
@@ -84,9 +84,9 @@ export function createSources({ notes, tasks, state, today, now = Date.now, log 
       const known = offered[item.id] !== undefined;
       offered[item.id] = time;
       if (known) continue;
-      const have = open.find((x) => x.keys.includes(item.key));
-      if (have) {
-        met.push({ item, task: have.task });
+      const have = open.filter((x) => x.keys.includes(item.key));
+      if (have.length) {
+        met.push(...have.map(({ task }) => ({ item, task })));
         if (made[item.key]) {
           made[item.key].ids.push(item.id);
           made[item.key].kinds[item.id] = item.kind ?? null;
@@ -140,7 +140,7 @@ export function createSources({ notes, tasks, state, today, now = Date.now, log 
     add(source, keysOf) {
       finders.set(source, keysOf);
     },
-    // One after the other. Resolves with { met: the new requests about tasks that are there already, [{ item, task }] }.
+    // One after the other. Resolves with { met: the new requests about tasks that are there already, [{ item, task }], each of several }.
     take(source, news) {
       const mine = last.catch(() => {}).then(() => round(source, news));
       last = mine;
@@ -181,10 +181,16 @@ export function createSources({ notes, tasks, state, today, now = Date.now, log 
     // Why nobody waits for this task any more, or null.
     gone(task) {
       for (const [source, { made }] of Object.entries(state.sources)) {
-        const key = finders.get(source)?.(task).find((k) => made[k]?.gone);
+        const key = finders.get(source)?.(task).find((k) => made[k]?.gone && !made[k].copies?.includes(task.blockId));
         if (key) return made[key].gone;
       }
       return null;
+    },
+    // Whether a source made a task about the same, so a copy of this one needs a block id; and that a copy has it.
+    knows: (task) => Object.entries(state.sources).some(([source, { made }]) => finders.get(source)?.(task).some((k) => made[k])),
+    async copied(task, blockId) {
+      for (const [source, { made }] of Object.entries(state.sources)) for (const k of finders.get(source)?.(task) ?? []) if (made[k]) (made[k].copies ??= []).push(blockId);
+      await state.save();
     },
     forget(source) {
       delete state.sources[source];

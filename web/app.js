@@ -1,7 +1,7 @@
 import { addDays, dayKeyLabels, dayLabel, dueProximity, relativeLabel, resolveDate, ymd } from '/core/dates.js';
 import { hotkeyFromEvent, hotkeyLabel } from '/core/hotkeys.js';
 import { foldersText, parseFolders } from '/core/rules.js';
-import { BY_KEY, GROUPS, GROUP_KEYS, GROUP_LABELS, REPEAT_KEYS, REVIEW_KEYS, command, deleteQuestion, endQuestion, find, hintBar, hintOf, keyList, ranked } from '/commands.js';
+import { BY_KEY, GROUPS, GROUP_KEYS, GROUP_LABELS, REPEAT_KEYS, REVIEW_KEYS, command, deleteQuestion, endQuestion, find, hintBar, hintOf, keyList, ofTour, ranked } from '/commands.js';
 import { createCursor } from '/cursor.js';
 import { createDelete } from '/delete.js';
 import { ON_DONE, PERIOD_KEYS, PERIOD_LABELS, doneText, nothingIn } from '/done.js';
@@ -759,7 +759,7 @@ function renderList() {
       if (!meeting || state.group || v.meetings.find((m) => m.id === meeting)?.names.length > 1) html += `<div class="label">${esc(sectionTitle(section))}</div>`;
     }
     html += row(r.item, i, i === state.selIndex && !onTop(), {
-      tier: section === 'picked' || (r.item.depth ? r.item.tier !== (r.item.inherited?.tier ?? null) : held.has(r.item.id)), pin: section !== 'pinned', wf: section !== 'waiting',
+      tier: section === 'picked' || (r.item.depth ? r.item.tier !== (r.item.inherited?.tier ?? null) : section === 'copy' || (held.has(r.item.id) && r.item.copied !== r.item.tier)), pin: section !== 'pinned', wf: section !== 'waiting',
     });
   }
   headsTo();
@@ -984,7 +984,7 @@ let suggestTimer;
 function scheduleSuggest() {
   const at = state.mode === 'full' && state.prefs.suggest && !state.marked ? selected() : null;
   // The first tasks need no labels, and the strip would lie over the next one.
-  const item = at?.done || /^tour-/.test(at?.blockId ?? '') ? null : at;
+  const item = at?.done || (at && ofTour(at)) ? null : at;
   const key = item ? `${item.id}\n${item.raw}` : null;
   if (state.suggest?.key === key) return;
   // Download only, from here
@@ -1201,7 +1201,7 @@ function movePin(item, action) {
 async function undo() {
   try {
     show(await request('/api/undo', { view: state.screen, filter: filterParams() }));
-    const back = state.view.touched.map((t) => t.id).filter((id) => rows().some((r) => r.item.id === id));
+    const back = state.view.back.filter((id) => rows().some((r) => r.item.id === id));
     if (back.length) {
       // These ids are of the new view: nothing to follow from the last one.
       state.shown = rows().map((r) => r.item);
@@ -1242,6 +1242,34 @@ function copyText() {
   const items = targets();
   copy(items.map((t) => t.text).join('\n'), items.length > 1 ? `Copied ${items.length} texts` : 'Copied the text');
   return true;
+}
+
+// ⌘D: a copy of each task below it, where it stays until the cursor leaves it. Held down it makes one.
+let duplicating = false;
+async function duplicate(e) {
+  const items = targets().filter((t) => !ofTour(t));
+  if (e?.repeat || duplicating || !items.length) return;
+  duplicating = true;
+  state.chord = null;
+  const at = rows()[state.selIndex]?.section;
+  try {
+    const v = await request('/api/act', { items: items.map(({ id, raw }) => ({ id, raw })), action: 'duplicate', view: state.screen, filter: filterParams() });
+    const copies = v.copies.map((c) => ({ of: c.of, item: v.touched.find((t) => t.id === c.id) })).filter((c) => c.item);
+    show(v);
+    // Where the tasks went is known before their copies stand among them.
+    syncSelection();
+    state.view = held.place(listKey(), state.view, copies, at);
+    const ids = copies.map((c) => c.item.id);
+    state.shown = rows().map((r) => r.item);
+    const i = rows().findIndex((r) => r.item.id === ids[0]);
+    if (i >= 0) Object.assign(state, { selIndex: i, selId: ids[0], anchorId: ids[0], marked: ids.length > 1 ? new Set(ids) : null, link: null });
+    render();
+    toast(`Duplicated${items.length > 1 ? ` ${v.count} tasks` : ''} · ⌘Z undoes`);
+  } catch (err) {
+    handleError(err);
+  } finally {
+    duplicating = false;
+  }
 }
 
 // ⇧⌘C: a link to the task; the first time, the task gets a block id (^tro-…) to link to.
@@ -2883,6 +2911,7 @@ const RUN = {
   link: () => (onUpdate() ? openNews() : linkOf(selected()) ? openUrl(linkOf(selected())) : toast('No link in this task')),
   copy: copyText,
   copyLink: () => copyLink(targets()),
+  duplicate,
   undo,
   personYes: () => asked() && answerWho(asked().tag),
   personOther: () => {

@@ -137,6 +137,7 @@ test('a copy stands below its original with its subtasks, until the cursor leave
   assert.deepEqual(['a.md:3', 'a.md:4', 'a.md:1'].map(h.has), [true, true, false]);
   // It stays there when something else changes meanwhile.
   assert.deepEqual(list(h.show('list', { ...next, held: [{ was: 'a.md:3', now: t(3) }, { was: 'a.md:4', now: t(4) }] }, now).sections), ['top3: 1 2 3 4', 'now: 5']);
+  assert.equal(now.sections[0].tasks[2].copied, null, 'its tier is shown once it is another');
   assert.equal(h.letGo().sections.length, 3);
 });
 

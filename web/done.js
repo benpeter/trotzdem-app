@@ -7,4 +7,4 @@ export const nothingIn = (period) => `Nothing finished ${period === 'month' ? 'i
 export const doneText = (sections) => sections.map((s) => [s.title, ...s.tasks.map((t) => `- ${t.text}`)].join('\n')).join('\n\n');
 
 // What the keys do with a finished task: open it again, and look at it.
-export const ON_DONE = ['done', 'copy', 'undo', 'link', 'note', 'linkNext', 'linkBack', 'pause'];
+export const ON_DONE = ['done', 'copy', 'duplicate', 'undo', 'link', 'note', 'linkNext', 'linkBack', 'pause'];

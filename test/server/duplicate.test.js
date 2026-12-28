@@ -61,6 +61,16 @@ test('subtasks come along and are open again, cancelled ones and where one stopp
   assert.deepEqual(await s.file('a.md'), note);
 });
 
+test('a copy the page holds is gone after undo, and stays when only its change is undone', async () => {
+  const s = await setup({ 'a.md': ['- [ ] A #now', '- [ ] B #now', '- [ ] C #now'] });
+  const { touched } = await s.copy('A', 'B', 'C');
+  const held = touched.map(({ id, raw }) => ({ id, raw }));
+  const undo = async () => (await s.call('POST', '/api/undo', { filter: { held } })).body.held.map((h) => h.now?.id ?? null);
+  await s.call('POST', '/api/act', { ...held[1], action: 'title', value: 'B too' });
+  assert.deepEqual(await undo(), ['a.md:1', 'a.md:3', 'a.md:5']);
+  assert.deepEqual(await undo(), [null, null, null]);
+});
+
 test('a finished or cancelled task gives an open copy, and undo names the finished one to go back to', async () => {
   const s = await setup({ 'a.md': ['- [x] Pay the rent #a/home ➕ 2026-11-01 ✅ 2026-12-01', '- [ ] Bread'] });
   await s.copy('Pay');

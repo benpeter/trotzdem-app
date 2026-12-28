@@ -201,6 +201,7 @@ It keeps it once it's done.
 | `esc` | one step back: clear the search, then the filter, then the grouping, then home, then the floater |
 | `⌘C` | copy the task's text |
 | `⇧⌘C` | copy a link to the task (below) |
+| `⌘D` | duplicate the task with its subtasks, right below it ([below](#a-copy-of-a-task)) |
 | `⌘Z` | undo |
 | `⌘K` | the command palette (below) |
 | `⌘,` | settings: type to find one; `⌘1`, `⌘2` … and `tab` change the page |
@@ -293,6 +294,17 @@ along, also into another note, and pins and links to it follow. `⌘Z` puts it a
 
 `x` or `-` on a task with open subtasks asks first, and the same key again finishes or cancels them too; `esc` leaves everything as it is. A repeating task
 comes back without its subtasks: they stay with the finished one. A task from GitHub or a plugin that has subtasks stays when nobody waits for it any more.
+
+### A copy of a task
+
+`⌘D` puts a copy of the selected task right below it in the same note and goes to the copy, so `⌘D` `e` changes its text. The copy stays there in the list until the cursor
+leaves it. It has the text and links, the tier, area, project, tags and people, the priority, the due and start date, "waiting for" and the repeat rule. It is created today, isn't in the top 3,
+isn't pinned and isn't what you're working on, and where you stopped stays with the original. The copy of a finished task is open.
+
+Subtasks and other lines under the task come along. The subtasks are all open again, so a list like "pack for a trip" can be used many times; cancelled ones stay out. A copied subtask stays
+under the same parent. With several tasks selected each gets a copy, and the copies are selected then. One `⌘Z` takes them all out again.
+
+A copy of a task from GitHub or a plugin is your own: nobody takes it out when the request is over. A waiting copy comes back like any waiting task when there is news for its link.
 
 ### What is done
 
