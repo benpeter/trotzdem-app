@@ -215,3 +215,103 @@ test('a request that is over for now only may come again', async () => {
   await s.take([], [{ id: 'r1', word: 'merged' }]);
   assert.equal(s.sources.gone(s.vault.tasks()[0]), 'merged');
 });
+
+test('for now only: deleted by the person it stays away; brought back by undo it says how things are', async () => {
+  const later = [{ id: 'r1', word: 'waits for a review', again: true }];
+  const s = await setup();
+  await s.take([item()]);
+  await s.act('tier', 'now');
+  await s.take([], later);
+  await s.act('delete');
+  await s.take([item()]);
+  assert.equal(s.vault.tasks().length, 0);
+  const u = await setup();
+  await u.take([item()]);
+  await u.take([], later);
+  await u.call('POST', '/api/undo', {});
+  await u.take([], later);
+  assert.equal(u.sources.gone(u.vault.tasks()[0]), 'waits for a review');
+  assert.deepEqual(u.sources.live('hub').map((x) => x.id), ['r1']);
+  await u.take([item()]);
+  assert.equal(u.sources.gone(u.vault.tasks()[0]), null);
+  await u.take([], [{ id: 'r1', word: 'merged' }]);
+  assert.deepEqual([u.sources.gone(u.vault.tasks()[0]), u.vault.tasks().length], ['merged', 1]);
+});
+
+test('brought back by undo after it was made again: both are the person’s', async () => {
+  const s = await setup();
+  await s.take([item()]);
+  await s.take([], [{ id: 'r1', word: 'waits for a review', again: true }]);
+  await s.take([item()]);
+  await s.call('POST', '/api/undo', {});
+  assert.equal(s.vault.tasks().length, 2);
+  await s.take([], [{ id: 'r1', word: 'merged' }]);
+  assert.deepEqual(s.vault.tasks().map((t) => s.sources.gone(t)), ['merged', 'merged']);
+});
+
+test('only a snooze from the app is none of a change: a line dated elsewhere is the person’s', async () => {
+  const s = await setup();
+  await s.take([item()]);
+  const [t] = s.vault.tasks();
+  await s.vault.edit(t.id, t.raw, (l) => `${l} 🛫 2026-12-22`);
+  await s.take([], [{ id: 'r1', word: 'reviewed' }]);
+  assert.equal(s.vault.tasks().length, 1);
+  // Taken back with undo, the snooze is no more, and it is as it was made.
+  const u = await setup();
+  await u.take([item()]);
+  await u.act('start', '2026-12-22');
+  await u.call('POST', '/api/undo', {});
+  assert.equal(u.sources.manages(u.vault.tasks()[0]), 'hub');
+  await u.act('start', '2026-12-22');
+  await u.act('start', null);
+  assert.deepEqual([u.vault.tasks()[0].raw, u.sources.manages(u.vault.tasks()[0])], [LINE, 'hub']);
+});
+
+test('snoozed together with others and then taken out: ⌘Z still wakes the others', async () => {
+  const s = await setup('- [ ] Bread\n- [ ] Milk\n');
+  await s.take([item()]);
+  const snooze = (value, list) => s.call('POST', '/api/act', { items: list.map(({ id, raw }) => ({ id, raw })), action: 'start', value });
+  await snooze('2026-12-22', s.vault.tasks());
+  await snooze('2026-12-29', s.vault.tasks());
+  await s.take([], [{ id: 'r1', word: 'reviewed' }]);
+  const starts = () => s.vault.tasks().map((t) => t.start);
+  assert.deepEqual(starts(), ['2026-12-29', '2026-12-29']);
+  assert.equal((await s.call('POST', '/api/undo', {})).status, 200);
+  assert.deepEqual(starts(), ['2026-12-22', '2026-12-22']);
+  assert.equal((await s.call('POST', '/api/undo', {})).status, 200);
+  assert.deepEqual(starts(), [null, null]);
+});
+
+test('snoozed alone and taken out: that snooze is no step of undo any more', async () => {
+  const s = await setup('- [ ] Bread\n');
+  const bread = s.vault.tasks()[0];
+  await s.call('POST', '/api/act', { id: bread.id, raw: bread.raw, action: 'tier', value: 'now' });
+  await s.take([item()]);
+  const made = s.vault.tasks().find((t) => t.raw === LINE);
+  await s.call('POST', '/api/act', { id: made.id, raw: made.raw, action: 'start', value: '2026-12-22' });
+  await s.take([], [{ id: 'r1', word: 'reviewed' }]);
+  assert.equal((await s.call('POST', '/api/undo', {})).status, 200);
+  assert.deepEqual(s.vault.tasks().map((t) => t.raw), ['- [ ] Bread']);
+});
+
+test('a changed task the source made about something else is no task of one’s own, one that names both is', async () => {
+  const TWO = 'https://acme.test/t/2';
+  const keys = (t) => [[URL, 'acme/web#1'], [TWO, 'acme/web#2']].filter(([url]) => t.description.includes(url)).map(([, key]) => key);
+  const setBoth = async () => {
+    const s = await setup();
+    s.sources.add('hub', keys);
+    await s.take([item()]);
+    await s.take([item({ id: 'r2', key: 'acme/web#2', url: TWO, name: 'acme/web#2', title: `Like ${URL}` })]);
+    assert.equal(s.vault.tasks().length, 2);
+    return s;
+  };
+  const s = await setBoth();
+  const two = s.vault.tasks().find((t) => t.description.includes(TWO));
+  await s.call('POST', '/api/act', { id: two.id, raw: two.raw, action: 'tier', value: 'now' });
+  await s.take([]);
+  assert.equal(s.vault.tasks().length, 2);
+  const own = await setBoth();
+  await own.vault.append('Inbox.md', `- [ ] Ask about ${URL} and ${TWO}`);
+  await own.take([]);
+  assert.deepEqual(own.vault.tasks().map((t) => t.description), [`Ask about ${URL} and ${TWO}`]);
+});

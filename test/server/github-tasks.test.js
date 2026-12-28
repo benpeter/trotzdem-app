@@ -451,6 +451,7 @@ test('snoozing a task of GitHub’s neither counts nor asks for a first small st
     assert.equal(body.step, null);
   }
   assert.doesNotMatch((await s.lines())[0], /\^/);
+});
 
 test('ready before the switch, though it was not known yet who may merge: no task for it later', async (t) => {
   const more = { [OSKAR]: { login: 'oskar', repos: ['acme/web'], asks: {}, fail: 'down' } };
@@ -458,4 +459,34 @@ test('ready before the switch, though it was not known yet who may merge: no tas
   s.tokens[OSKAR].fail = null;
   await s.later(61);
   assert.deepEqual(s.texts(), []);
+});
+
+test('approved, with another reviewer still asked: checks that run again take no task to merge away', async (t) => {
+  const approved = { reviewRequests: { nodes: [{ requestedReviewer: user('leo') }] }, latestOpinionatedReviews: { nodes: [{ state: 'APPROVED', commit: { oid: 'c1' }, author: user('mira') }] } };
+  const nodes = {};
+  const s = await setup(t, { nodes, make: { enabled: true, ready: true } });
+  s.asks.ready = [clean(1, approved)];
+  await s.later();
+  s.asks.ready = [];
+  // Rules of the branch are not asked for here.
+  nodes['acme/web#1'] = about(1, pr({ ...approved, statusCheckRollup: { state: 'PENDING' }, baseRef: undefined }));
+  await s.later();
+  assert.deepEqual(s.texts(), ['Merge: Title 1']);
+});
+
+test('a search that leaves a pull request out does not make it new', async (t) => {
+  const s = await setup(t, { make: { enabled: true, ready: true }, asks: { ready: [clean(1)] } });
+  s.asks.ready = [];
+  await s.later();
+  s.asks.ready = [clean(1)];
+  await s.later();
+  assert.deepEqual(s.texts(), []);
+});
+
+test('with the switch for tasks off nothing is taken out any more, so none counts as GitHub’s', async (t) => {
+  const s = await setup(t);
+  s.asks.review = [review(1)];
+  await s.later();
+  await s.settings.set({ github: { make: { enabled: false } } });
+  assert.equal((await s.call('POST', '/api/view', { view: 'inbox' })).body.sections[0].tasks[0].made, null);
 });
