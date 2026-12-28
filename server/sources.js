@@ -29,7 +29,7 @@ function oldIds({ offered, made }) {
   }
   for (const m of Object.values(made)) {
     m.ids = withoutCommits(m.ids);
-    m.kinds = Object.fromEntries(Object.entries(m.kinds).map(([id, kind]) => [requestId(id), kind]));
+    m.kinds = Object.fromEntries(Object.entries(m.kinds ?? {}).map(([id, kind]) => [requestId(id), kind]));
   }
 }
 
