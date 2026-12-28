@@ -126,3 +126,13 @@ test('back as approved under the first rule of 1.2 with too few approvals: it wa
   assert.deepEqual([[...next.fresh], next.known.review, next.known.verdict], [[], 'required', undefined]);
   assert.deepEqual([...learn(next.known, few(2), { time: at(11), server: at(11), mine: [] }).fresh], ['approved']);
 });
+
+test('ready to merge stays while only who may merge is not known, and goes with anything else that stands in the way', () => {
+  const free = { mergeStateStatus: 'CLEAN', baseRef: { branchProtectionRule: null, refUpdateRule: null, rules: { nodes: [] } } };
+  const mine = pr({ ...free, repository: { viewerPermission: 'WRITE' } });
+  const kept = (x) => rounds(mine, pr({ ...free, ...x })).known.ready;
+  assert.equal(kept({}), at(0));
+  assert.equal(kept({ mergeable: 'CONFLICTING', mergeStateStatus: 'DIRTY' }), undefined);
+  assert.equal(kept({ statusCheckRollup: { state: 'FAILURE' }, headRefOid: 'c2' }), undefined);
+  assert.equal(kept({ repository: { viewerPermission: 'READ' } }), undefined);
+});

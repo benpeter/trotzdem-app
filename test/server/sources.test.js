@@ -315,3 +315,14 @@ test('a changed task the source made about something else is no task of one’s 
   await own.take([]);
   assert.deepEqual(own.vault.tasks().map((t) => t.description), [`Ask about ${URL} and ${TWO}`]);
 });
+
+test('of two with the same line the source keeps the one that was not snoozed; the other is the person’s and stays', async () => {
+  const s = await setup();
+  await s.take([item()]);
+  await writeFile(join(s.root, 'Zdaily.md'), `${LINE}\n`);
+  await s.vault.load();
+  const twin = s.vault.tasks().find((t) => t.path === 'Zdaily.md');
+  await s.call('POST', '/api/act', { id: twin.id, raw: twin.raw, action: 'start', value: '2026-12-22' });
+  await s.take([]);
+  assert.deepEqual(s.vault.tasks().filter((t) => t.start).map((t) => t.path), ['Zdaily.md']);
+});

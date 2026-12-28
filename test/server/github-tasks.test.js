@@ -483,6 +483,33 @@ test('a search that leaves a pull request out does not make it new', async (t) =
   assert.deepEqual(s.texts(), []);
 });
 
+test('ready before the switch, then with changes to make, which the search leaves out: ready again is new', async (t) => {
+  const nodes = {};
+  const s = await setup(t, { nodes, make: { enabled: true, ready: true }, asks: { ready: [clean(1), clean(2)] } });
+  s.asks.ready = [];
+  nodes['acme/web#1'] = clean(1, { reviewDecision: 'CHANGES_REQUESTED' });
+  nodes['acme/web#2'] = clean(2);
+  await s.later();
+  s.asks.ready = [clean(1), clean(2)];
+  await s.later();
+  assert.deepEqual(s.texts(), ['Merge: Title 1']);
+});
+
+test('snoozed while the switch for tasks is off, it still goes once that is on again', async (t) => {
+  const nodes = { 'acme/web#1': review(1) };
+  const s = await setup(t, { nodes });
+  s.asks.review = [review(1)];
+  await s.later();
+  await s.settings.set({ github: { make: { enabled: false } } });
+  const [x] = s.vault.tasks();
+  await s.call('POST', '/api/act', { id: x.id, raw: x.raw, action: 'start', value: '2026-12-22' });
+  await s.settings.set({ github: { make: { enabled: true } } });
+  s.asks.review = [];
+  nodes['acme/web#1'] = about(1, pr({ state: 'MERGED', closedAt: AFTER }));
+  await s.later();
+  assert.deepEqual(s.texts(), []);
+});
+
 test('with the switch for tasks off nothing is taken out any more, so none counts as GitHub’s', async (t) => {
   const s = await setup(t);
   s.asks.review = [review(1)];

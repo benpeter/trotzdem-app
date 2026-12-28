@@ -909,6 +909,41 @@ test('what happened while it was snoozed is there when it is woken early, by han
   }
 });
 
+test('a key that leaves the line as it is takes no news away, nor does undoing it', async (t) => {
+  for (const [action, value] of [['until', '2026-12-22'], ['start', '2026-12-22'], ['link']]) {
+    const s = await setup(t, waiting, { nodes: { 'acme/web#1': pr() }, tokens: one().tokens });
+    await s.act('Header', 'start', '2026-12-22');
+    await s.act('Header', action, value);
+    s.nodes['acme/web#1'] = merged('2026-12-15T09:03:00Z');
+    await s.later(5);
+    await s.post('/api/undo', {});
+    assert.equal((await s.any('Header')).back, null, action);
+    s.today = '2026-12-22';
+    s.clock.now = Date.parse('2026-12-22T09:00:00Z');
+    assert.equal((await s.any('Header')).back, 'merged', action);
+    // Sent back to waiting on that day, and undone.
+    await s.act('Header', 'keep');
+    assert.equal((await s.any('Header')).back, null, action);
+    await s.post('/api/undo', {});
+    assert.equal((await s.any('Header')).back, 'merged', action);
+  }
+});
+
+test('off waiting for and on again, a snoozed task sleeps on; undoing what took its mark leaves it its news', async (t) => {
+  const s = await setup(t, `- [ ] Header ${link('acme/web#1')} #wf #doing\n- [ ] Bread #now\n`, { nodes: { 'acme/web#1': pr() }, tokens: one().tokens });
+  await s.act('Header', 'start', '2026-12-22');
+  await s.act('Header', 'wf');
+  await s.act('Header', 'wf');
+  await s.act('Bread', 'activate');
+  s.nodes['acme/web#1'] = merged('2026-12-15T09:03:00Z');
+  await s.later(5);
+  assert.equal((await s.any('Header')).back, null);
+  await s.post('/api/undo', {});
+  s.today = '2026-12-22';
+  s.clock.now = Date.parse('2026-12-22T09:00:00Z');
+  assert.equal((await s.view()).active.back, 'merged');
+});
+
 test('a snoozed task stays asleep when starting another takes its mark, and when the daily review clears the top 3', async (t) => {
   const note = `- [ ] Header ${link('acme/web#1')} #wf #doing\n- [ ] Footer ${link('acme/web#1')} #wf #now #top3 📅 2026-12-14\n- [ ] Bread #now\n`;
   const s = await setup(t, note, { nodes: { 'acme/web#1': pr() }, tokens: one().tokens });
