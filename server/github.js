@@ -6,11 +6,11 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { ymd } from '../core/dates.js';
-import { finished, gitTag } from '../core/github.js';
+import { finished, gitTag, mayPush } from '../core/github.js';
 import { githubRefs } from '../core/mentions.js';
 import { KINDS, STANDING, learn, reasons } from '../core/news.js';
 import { WF_TAG } from '../core/views.js';
-import { MAKES, RULES, kindsOf, lackOf, lacksIn, lookup, overWord, requestsIn, searches } from './github-requests.js';
+import { MAKES, OWED, RULES, kindsOf, lackOf, lacksIn, lookup, overWord, requestsIn, searches } from './github-requests.js';
 
 export const GITHUB = 'https://api.github.com/graphql';
 const SECOND = 1000;
@@ -35,6 +35,7 @@ const FIELDS = (merge) => `fragment s on IssueOrPullRequest {
   ... on PullRequest {
     state isDraft closedAt reviewDecision mergeable${merge ? ' mergeStateStatus' : ''} headRefOid statusCheckRollup { state }
     latestOpinionatedReviews(last: 10, writersOnly: true) { nodes { state submittedAt url commit { oid } author { login } } }
+    author { login } ${OWED}
     ${RULES}
     reviews(last: 10, states: [COMMENTED]) { nodes { id comments(first: 1) { totalCount nodes { url } } } }
   }
@@ -51,11 +52,12 @@ const newsOf = (since) => {
 const COMMITS = '... on PullRequest { commits(last: 10) { nodes { commit { oid author { name user { login } } } } } }';
 
 // What was read last (refs), which account reads which repository, and per waiting task since when each kind of news
-// brings it back (back), kept in a file. asleep: since when a waiting task has a start date to come. on: the kinds that were switched on in the last round.
+// brings it back (back), kept in a file.
+// push: per repository whether one of the accounts may merge there, and since when that is known. asleep: since when a waiting task has a start date to come. on: the kinds that were switched on in the last round.
 // make: since when each kind of request makes a task, and which failing checks and ready pull requests were there before.
 // quiet: the accounts whose key no longer works, which the person has put off hearing about.
 export async function openState(file) {
-  const state = { refs: {}, repos: {}, back: {}, asleep: {}, on: ['done'], make: {}, quiet: [], checked: null };
+  const state = { refs: {}, repos: {}, push: {}, back: {}, asleep: {}, on: ['done'], make: {}, quiet: [], checked: null };
   try {
     Object.assign(state, JSON.parse(await readFile(file, 'utf8')));
   } catch {
@@ -248,7 +250,7 @@ export function createGithub({ api = GITHUB, tasks, repos, settings, save, state
     const query = `query { viewer { login } ${repos.map((repo, i) => {
       const [owner, name] = repo.split('/');
       const numbers = keys.filter((k) => repoOf(k) === repo).map((k) => k.slice(k.indexOf('#') + 1));
-      return `r${i}: repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(name)}) { ${numbers.map((n) => `n${n}: issueOrPullRequest(number: ${n}) { ...s ${newsOf(sinceOf(`${repo}#${n}`))}${settings().back.commits ? ` ${COMMITS}` : ''} }`).join(' ')} }`;
+      return `r${i}: repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(name)}) { viewerPermission ${numbers.map((n) => `n${n}: issueOrPullRequest(number: ${n}) { ...s ${newsOf(sinceOf(`${repo}#${n}`))}${settings().back.commits ? ` ${COMMITS}` : ''} }`).join(' ')} }`;
     }).join(' ')} } ${FIELDS(!noMerge.has(token))}`;
     return ask(token, query);
   }
@@ -262,6 +264,7 @@ export function createGithub({ api = GITHUB, tasks, repos, settings, save, state
       if (node) {
         // Rules it may not read are not "none".
         if (errors.some((e) => e.path?.[0] === r && e.path[1] === n && e.path[2] === 'baseRef')) node.baseRef = null;
+        node.repository = { viewerPermission: data[r].viewerPermission };
         found.set(key, { node, by: a.id, server });
         continue;
       }
@@ -270,6 +273,41 @@ export function createGithub({ api = GITHUB, tasks, repos, settings, save, state
         : error?.type === 'NOT_FOUND' ? (data[r] ? 'absent' : 'unreadable') : error?.type === 'FORBIDDEN' ? 'refused' : 'unreachable');
     }
     return { notRead, expires, until };
+  }
+
+  // What the person may do in repositories, by the best of the accounts: repo -> permission, null for not known. told:
+  // [[repo, permission, account id]], what GitHub said to the ones that read them. Where that is not enough to merge, the
+  // others are asked, once an hour. While one of them can't be asked, what was known stays.
+  async function permissions(list, told) {
+    const may = new Map();
+    for (const [repo, permission] of told) if (!mayPush(may.get(repo))) may.set(repo, permission);
+    const at = new Date(now()).toISOString();
+    const late = (repo) => !(now() - Date.parse(state.push[repo]?.at) <= FINISHED_EVERY - SLACK);
+    const others = new Map();
+    for (const [repo, permission] of may) {
+      if (mayPush(permission)) state.push[repo] = { may: true, at };
+      else if (late(repo)) others.set(repo, false);
+    }
+    for (const a of others.size ? list : []) {
+      const repos = [...others.keys()].filter((repo) => !others.get(repo) && !told.some(([r, , id]) => r === repo && id === a.id));
+      if (!repos.length) continue;
+      try {
+        const k = about(a.id);
+        if (k.until - SLACK > now()) throw { state: k.state };
+        const { data } = await ask(await mustToken(a), `query { ${repos.map((repo, i) => {
+          const [owner, name] = repo.split('/');
+          return `p${i}: repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(name)}) { viewerPermission }`;
+        }).join(' ')} }`);
+        repos.forEach((repo, i) => { if (mayPush(data[`p${i}`]?.viewerPermission)) others.set(repo, true); });
+      } catch (e) {
+        if (!e.state) throw e;
+        // A key that no longer works is no reason to ask in every round.
+        for (const repo of repos) others.set(repo, e.state === 'refused' ? state.push[repo]?.may ?? false : null);
+      }
+    }
+    for (const [repo, is] of others) if (is !== null) state.push[repo] = { may: is, at };
+    for (const [repo, permission] of may) if (!mayPush(permission)) may.set(repo, !state.push[repo] ? null : state.push[repo].may ? 'WRITE' : permission);
+    return may;
   }
 
   async function round({ all = false, force = all } = {}) {
@@ -332,7 +370,9 @@ export function createGithub({ api = GITHUB, tasks, repos, settings, save, state
     const fresh = new Map();
     const time = new Date(now()).toISOString();
     const mine = [...own, ...list.map((a) => a.login)];
+    const may = await permissions(list, [...found].map(([key, { node, by }]) => [repoOf(key), node.repository.viewerPermission, by]));
     for (const [key, { node, by, server }] of found) {
+      node.repository.viewerPermission = may.get(repoOf(key));
       const r = learn(state.refs[key], node, { time, server, mine });
       state.refs[key] = r.known;
       fresh.set(key, r.fresh);
@@ -437,7 +477,8 @@ export function createGithub({ api = GITHUB, tasks, repos, settings, save, state
         // GitHub's clock against this one, by which the switches were set.
         const skew = now() - Date.parse(r.server);
         const first = {};
-        for (const x of requestsIn(r.data, kinds, { login, mine })) {
+        const may = await permissions(list, (r.data.ready?.nodes ?? []).filter((n) => n?.repository).map(({ repository: x }) => [x.nameWithOwner.toLowerCase(), x.viewerPermission, a.id]));
+        for (const x of requestsIn(r.data, kinds, { login, mine, may })) {
           standing.add(x.id);
           const { since, before } = state.make[x.kind];
           if (x.at === null) (first[x.kind] ??= []).push(x.id);
@@ -701,6 +742,7 @@ export function createGithub({ api = GITHUB, tasks, repos, settings, save, state
       for (const x of over) known.delete(x);
       known.delete(id);
       for (const [repo, by] of Object.entries(state.repos)) if (gone.includes(by)) delete state.repos[repo];
+      state.push = {};
       const entry = { id, login, kind };
       const rest = settings().accounts.filter((a) => !gone.includes(a.id));
       await save({ accounts: rest.some((a) => a.id === id) ? rest.map((a) => (a.id === id ? entry : a)) : [...rest, entry] });
@@ -725,6 +767,7 @@ export function createGithub({ api = GITHUB, tasks, repos, settings, save, state
       added = null;
       await save({ accounts: settings().accounts.filter((a) => a.id !== id) });
       for (const [repo, by] of Object.entries(state.repos)) if (by === id) delete state.repos[repo];
+      state.push = {};
       known.delete(id);
       check({ all: true });
     },

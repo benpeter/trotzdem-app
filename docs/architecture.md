@@ -149,7 +149,9 @@ happened later, by GitHub's times, brings it back. Conflicts have no time there;
 Without an account GitHub CLI is asked for the names of its accounts, to offer them, never for a token. Whether a pull request is approved is worked out in `core/github.js`
 from GitHub's decision, the number of approvals the branch asks for (its protection and rulesets) and the current
 reviews of people who can write; never from what the user may do. The label a task gets from its pull requests (`#git/…`, `gitTag` there) needs GitHub's `mergeStateStatus`
-for ready to merge, and those approvals too, as GitHub calls a pull request clean for someone who may merge without them. It is computed for each view and filter, and is in no note. An error keeps the last state and makes only that account
+for ready to merge, and those approvals too, as GitHub calls a pull request clean for someone who may merge without them, and for someone who may not merge at all. So it also takes
+the right to merge: `permissions` in `server/github.js` asks the other accounts, once an hour, where the one that read a repository only may read it. Where the branch asks for no
+approval, a review that was asked for, or one that did not approve, stands in the way until there is an approval. It is computed for each view and filter, and is in no note. An error keeps the last state and makes only that account
 wait. Finished pull requests are asked for once an hour. The rounds go by the clock, so sleep adds none.
 
 `server/sources.js` makes tasks of what a source says is new. A source answers two questions: what is new for me (`items`, each with

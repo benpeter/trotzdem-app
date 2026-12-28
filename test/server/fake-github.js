@@ -65,7 +65,8 @@ export async function fakeGithub(t, { nodes, tokens, now = Date.now }) {
     for (const [, name, fields] of query.matchAll(/(\w+): search\((.*?)(?=\w+: search\(|$)/gs)) {
       searched.push(name);
       // Its type comes only when asked for, as `... on PullRequest { __typename`.
-      data[name] = { nodes: (who?.asks?.[name] ?? []).map(({ __typename, ...x }) => (/on (PullRequest|Issue) \{ __typename/.test(fields) ? { __typename, ...x } : x)) };
+      const allowed = (x) => ({ ...x, ...(x.repository && { repository: { ...x.repository, viewerPermission: who.may?.[x.repository.nameWithOwner.toLowerCase()] ?? 'WRITE' } }) });
+      data[name] = { nodes: (who?.asks?.[name] ?? []).map(allowed).map(({ __typename, ...x }) => (/on (PullRequest|Issue) \{ __typename/.test(fields) ? { __typename, ...x } : x)) };
     }
     const broken = [...searched, ...(/\bo0: /.test(query) ? ['over'] : [])].filter((name) => who?.breaks?.[name]).map((name) => [name, who.breaks[name]]);
     errors.push(...(who?.beside ?? []).filter((e) => searched.includes(e.path[0])));

@@ -553,11 +553,15 @@ An open pull request also gives its task a label:
 
 | the label | when |
 |---|---|
-| `#git/ready-to-merge` | no conflicts, the checks passed or there are none, the approvals its branch asks for are there, and GitHub would merge it now |
+| `#git/ready-to-merge` | no conflicts, the checks passed or there are none, the reviews are in (see below), you may merge it, and GitHub would merge it now |
 | `#git/changes-requested` | someone asked for changes |
 | `#git/checks-failed` | a check failed |
 | `#git/has-conflicts` | it has conflicts |
-| `#git/waiting-for-review` | the approvals are not there yet |
+| `#git/waiting-for-review` | the approvals are not there yet, or a review that was asked for |
+
+The reviews are in when the approvals its branch asks for are there. Where the branch asks for none, one approval is enough, and
+none is needed when nobody was asked for a review and nobody looked without approving. Bots don't count. With several accounts, you may merge
+what one of them may.
 
 If several hold, the task shows the first in this order, also across all its links. So a task with one pull request to merge and one
 with failed checks says ready to merge. A draft has no label, nor has one where something isn't known: while checks run, while GitHub is still working it out,
