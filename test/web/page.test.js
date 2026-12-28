@@ -103,3 +103,10 @@ test('installing from the settings gets the new version, also when its line was 
   const js = readFileSync(new URL('../../web/app.js', import.meta.url), 'utf8');
   assert.match(js, /else if \(row\.key === 'install'\) \{\n {6}state\.settings = null;\n {6}if \(state\.view\.update\?\.version\) updateYes\(\);\n {6}else update\(\{ step: 'get' \}\);/);
 });
+
+test('the settings are gone at once when the window shrinks: the floater draws only itself', () => {
+  const js = readFileSync(new URL('../../web/app.js', import.meta.url), 'utf8');
+  const [, setMode] = js.match(/^function setMode\(mode\) \{(.*?)^\}/ms);
+  const [, floater] = setMode.match(/if \(mode === 'floater'\) \{(.*?)^ {2}\} else/ms);
+  assert.match(floater, /state\.settings = null;\n {4}el\.settings\.hidden = true;/);
+});
