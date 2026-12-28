@@ -64,7 +64,7 @@ note), so it is two patches that undo together.
 | `POST /api/github/accounts` | `{ token }`: adds the account it belongs to, in the place of tokens of the same login that read nothing more; the token goes to the keychain, and `github.added` of the settings says what it reads of the links |
 | `POST /api/github/remove` | `{ id }`: removes an account and its token |
 | `POST /api/github/later` | `{ id }`: no more line (`update` of the view, `{ state: 'key', id, login, source }`) about the key of this account until it has worked again |
-| `POST /api/act` | `{ id, raw, action, value, view, filter }`, or `items: [{ id, raw, value? }]` instead of `id` and `raw` for one action on several tasks: one undo, and a task that fails puts the ones before it back; with `subs: true` all their open subtasks too, and the reply's `count` says how many (`view` and `filter` pick the view the reply carries; also on capture, review and undo); actions: `activate`, `pause`, `done`, `cancel`, `delete` (takes the line out, with where you stopped; other lines under it move one level up), `sub` (`value` is the text of a new subtask, with `set` as in capture), `move` (`value` is the `{ id, raw }` of the task it goes under, or null for the top level), `top3`, `tier`, `due`, `start`, `scheduled`, `priority`, `wf`, `area`, `project`, `tags`, `repeat`, `title` (the text without tags, dates and link targets), `line` (all after the checkbox), `pin`, `pinUp`, `pinDown`, `link` (gives the task a block id if it has none), `where` (where you stopped on it, one line under the task). After `activate`, `pause` and a capture with `activate` the reply's `left` is the task that stopped being the active one, or null. An area, project or tag no open task has yet needs `create: true` |
+| `POST /api/act` | `{ id, raw, action, value, view, filter }`, or `items: [{ id, raw, value? }]` instead of `id` and `raw` for one action on several tasks: one undo, and a task that fails puts the ones before it back; with `subs: true` all their open subtasks too, and the reply's `count` says how many (`view` and `filter` pick the view the reply carries; also on capture, review and undo); actions: `activate`, `pause`, `done`, `cancel`, `delete` (takes the line out, with where you stopped; other lines under it move one level up), `sub` (`value` is the text of a new subtask, with `set` as in capture), `move` (`value` is the `{ id, raw }` of the task it goes under, or null for the top level), `duplicate` (a copy right below with all under it, `core/copy.js`; the reply's `copies` is `[{ of, id }]`, the ids of the originals and of the copies), `top3`, `tier`, `due`, `start`, `scheduled`, `priority`, `wf`, `area`, `project`, `tags`, `repeat`, `title` (the text without tags, dates and link targets), `line` (all after the checkbox), `pin`, `pinUp`, `pinDown`, `link` (gives the task a block id if it has none), `where` (where you stopped on it, one line under the task). After `activate`, `pause` and a capture with `activate` the reply's `left` is the task that stopped being the active one, or null. An area, project or tag no open task has yet needs `create: true` |
 | `GET /api/task?block=&file=` | the task a link points at (`core/links.js`: `tro://task/<block id>?file=<path>`): the item, whether it is open, and its status |
 | `GET /api/tasks` | the open tasks another one can go under: `{ id, raw, text, note, of, parents }` |
 | `POST /api/capture` | `{ text, activate }`: a new task in the inbox; several lines become one |
@@ -109,6 +109,10 @@ and the mail or Slack icon), for `→` `←` and for the frame `web/app.js` draw
 `web/held.js` keeps a changed task in its place until the cursor leaves it. The gateway doesn't know of this: its view has the task where it
 belongs, or not at all, and the page puts the row back below the one that was above it. `load`, `act` and `undo` all go through `show`, so
 a refresh does it again; `syncSelection` lets go as soon as another row is selected. What acts at once is `AT_ONCE` in `web/app.js`.
+The copies of `⌘D` are held in the same way, below their originals (`place`).
+
+A copy has the same text in the same note, and on the day a task was made the same line. Where that would mix them up, for a task a source made (`copied` in `server/sources.js`) or one that
+is remembered (`apart` in `server/memory.js`), the copy gets a block id.
 
 `web/fit.js` says which labels of a row give way when the title has too little room; `fitRows` in `web/app.js` measures the rows after each
 drawing and when the window's size changes.
@@ -145,7 +149,8 @@ last answer, by GitHub's clock. The last states, those accounts and since when e
 task are in `github.json` next to the settings file. A task is back by its line without the block id, so any change to
 it ends that, and undo brings it back; so does something new. `keep` (`w`) moves the time from which news counts to
 what the user saw. `asleep` in that file says since when a waiting task has a start date to come: until then only what
-happened later, by GitHub's times, brings it back. Conflicts have no time there; those found at the first look are old.
+happened later, by GitHub's times, brings it back. `hushed` has those snoozed with `s` (the action `start`; `w` and a day is `until`): nothing brings them back before that date. It goes by the line and the
+date, and `changed` takes it along when the task is changed in the app; a line changed elsewhere listens again. Conflicts have no time there; those found at the first look are old.
 Without an account GitHub CLI is asked for the names of its accounts, to offer them, never for a token. Whether a pull request is approved is worked out in `core/github.js`
 from GitHub's decision, the number of approvals the branch asks for (its protection and rulesets) and the current
 reviews of people who can write; never from what the user may do. The label a task gets from its pull requests (`#git/…`, `gitTag` there) needs GitHub's `mergeStateStatus`
@@ -156,7 +161,7 @@ wait. Finished pull requests are asked for once an hour. The rounds go by the cl
 
 `server/sources.js` makes tasks of what a source says is new. A source answers two questions: what is new for me (`items`, each with
 an id, the key of what it is about and a title), and which of those are over (`gone`, with a word why). It never sees the notes: `sources.js` writes the line, leaves
-it out where an open task has the key already, and takes an untouched line out again when its request is over, with undo.
+it out where an open task has the key already, and takes an untouched line out again when its request is over, with undo, or when the person wrote a task about the same key. A snooze from the app keeps it untouched (`snoozed` there keeps the new line); a snoozed one goes without a word, and `forgetSteps` in `server/api.js` takes it out of the steps of undo.
 Which ids were offered and which lines were made is in `sources.json` next to the settings file, so a deleted task doesn't return.
 GitHub is the first source (`server/github-requests.js`): one search per kind that is on and account, with the requests' own times,
 of which only those after the switch was turned on count. Failed checks and ready to merge have no time: what was so at an account's first look was before. A request that a search no longer finds isn't over for that; it is looked up, and only its state ends it.

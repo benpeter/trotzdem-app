@@ -110,3 +110,10 @@ test('the settings are gone at once when the window shrinks: the floater draws o
   const [, floater] = setMode.match(/if \(mode === 'floater'\) \{(.*?)^ {2}\} else/ms);
   assert.match(floater, /state\.settings = null;\n {4}el\.settings\.hidden = true;/);
 });
+
+test('GitHub’s logo is in front of a task it made or brought back, else among the labels, and never twice', () => {
+  const js = readFileSync(new URL('../../web/app.js', import.meta.url), 'utf8');
+  assert.match(js, /const byGithub = \(t\) => Boolean\(t\.hub && \(t\.made === 'github' \|\| t\.news\)\);/);
+  assert.match(js, /if \(t\.hub && !byGithub\(t\)\) out\.push\(/);
+  assert.equal([...js.matchAll(/\$\{podium\(t\)\}\$\{hubFirst\(t\)\}/g)].length, 2);
+});

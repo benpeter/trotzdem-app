@@ -64,8 +64,10 @@ async function setup(t, note, { nodes, tokens, on = true, add = Object.keys(toke
     accounts: async () => (await call('GET', '/api/settings')).body.github.accounts,
     states: async () => (await all()).flatMap((x) => x.refs.filter((r) => r.state).map((r) => `${r.key} ${r.state}`)),
     later: async (minutes, opts = { all: true }) => { clock.now += minutes * 60_000; fake.requests.length = 0; await github.check(opts); },
+    // One that is not on the home view too.
+    any: async (text) => (await call('GET', '/api/view', null, { view: 'all' })).body.sections.flatMap((x) => x.tasks).find((x) => x.text.startsWith(text)),
     act: async (text, action, value) => {
-      const x = await s.find(text);
+      const x = (await s.find(text)) ?? await s.any(text);
       const r = await post('/api/act', { id: x.id, raw: x.raw, action, value });
       assert.equal(r.status, 200, r.body.error);
       return r;
@@ -777,11 +779,11 @@ test('snoozed: a review, a merge or a comment after that brings it back, and say
   assert.equal((await s.find('Footer')).back, 'merged');
 });
 
-test('snoozed between a comment and the check that finds it: that is no news; the next comment is', async (t) => {
+test('waiting until a day, set between a comment and the check that finds it: that is no news; the next comment is', async (t) => {
   const s = await setup(t, waiting, one());
   s.nodes['acme/web#1'].news = [comment('a', 'leo', minute(1))];
   s.clock.now += 2 * 60_000;
-  await s.act('Header', 'start', '2027-01-04');
+  await s.act('Header', 'until', '2027-01-04');
   await s.later(3);
   assert.equal((await s.find('Header')) ?? null, null);
   s.nodes['acme/web#1'].news.push(comment('b', 'mira', minute(6)));
@@ -858,6 +860,104 @@ test('a waiting task that is back stays back when another app saves its note', a
   s.clock.now += 60_000;
   await halfSaved(s.vault, 'a.md', () => {});
   assert.equal((await s.find('Header')).back, 'merged');
+});
+
+test('s hides a waiting task until its day, whatever happens; on that day it says what did', async (t) => {
+  const s = await setup(t, waiting, { nodes: { 'acme/web#1': pr() }, tokens: one().tokens });
+  const news = [comment('c1', 'mira', '2026-12-15T09:03:00Z')];
+  s.nodes['acme/web#1'] = pr({ news });
+  await s.later(5);
+  assert.equal((await s.find('Header')).back, '1 comment');
+  await s.act('Header', 'start', '2026-12-22');
+  assert.deepEqual([await s.find('Header'), (await s.any('Header')).back], [undefined, null]);
+  news.push(comment('c2', 'mira', '2026-12-15T09:08:00Z'));
+  s.nodes['acme/web#1'] = pr({ news, reviewDecision: 'CHANGES_REQUESTED' });
+  await s.later(5);
+  assert.deepEqual([await s.find('Header'), (await s.any('Header')).back], [undefined, null]);
+  // Another change to it leaves it asleep, and so does a restart.
+  await s.act('Header', 'priority', '1');
+  await s.later(5);
+  assert.deepEqual([await s.find('Header'), (await s.any('Header')).back], [undefined, null]);
+  s.today = '2026-12-22';
+  s.clock.now = Date.parse('2026-12-22T09:00:00Z');
+  await s.later(5);
+  assert.equal((await s.find('Header')).back, 'changes requested');
+});
+
+test('w until a day listens all the while, also on a task that was snoozed; undo brings back how it was', async (t) => {
+  const s = await setup(t, waiting, { nodes: { 'acme/web#1': pr() }, tokens: one().tokens });
+  await s.act('Header', 'start', '2026-12-22');
+  await s.act('Header', 'until', '2026-12-22');
+  s.nodes['acme/web#1'] = pr({ news: [comment('c1', 'mira', '2026-12-15T09:03:00Z')] });
+  await s.later(5);
+  assert.equal((await s.find('Header')).back, '1 comment');
+  await s.act('Header', 'start', '2026-12-22');
+  assert.equal(await s.find('Header'), undefined);
+  await s.post('/api/undo', {});
+  assert.equal((await s.find('Header')).back, '1 comment');
+});
+
+test('what happened while it was snoozed is there when it is woken early, by hand or with undo', async (t) => {
+  for (const wake of [(s) => s.act('Header', 'start', null), (s) => s.post('/api/undo', {})]) {
+    const s = await setup(t, waiting, { nodes: { 'acme/web#1': pr() }, tokens: one().tokens });
+    await s.act('Header', 'start', '2026-12-22');
+    s.nodes['acme/web#1'] = merged('2026-12-15T09:03:00Z');
+    await s.later(5);
+    assert.equal(await s.find('Header'), undefined);
+    await wake(s);
+    assert.equal((await s.find('Header')).back, 'merged');
+  }
+});
+
+test('a key that leaves the line as it is takes no news away, nor does undoing it', async (t) => {
+  for (const [action, value] of [['until', '2026-12-22'], ['start', '2026-12-22'], ['link']]) {
+    const s = await setup(t, waiting, { nodes: { 'acme/web#1': pr() }, tokens: one().tokens });
+    await s.act('Header', 'start', '2026-12-22');
+    await s.act('Header', action, value);
+    s.nodes['acme/web#1'] = merged('2026-12-15T09:03:00Z');
+    await s.later(5);
+    await s.post('/api/undo', {});
+    assert.equal((await s.any('Header')).back, null, action);
+    s.today = '2026-12-22';
+    s.clock.now = Date.parse('2026-12-22T09:00:00Z');
+    assert.equal((await s.any('Header')).back, 'merged', action);
+    // Sent back to waiting on that day, and undone.
+    await s.act('Header', 'keep');
+    assert.equal((await s.any('Header')).back, null, action);
+    await s.post('/api/undo', {});
+    assert.equal((await s.any('Header')).back, 'merged', action);
+  }
+});
+
+test('waiting for off and on again listens; undoing what took the mark of a snoozed task leaves it its news', async (t) => {
+  const s = await setup(t, `- [ ] Header ${link('acme/web#1')} #wf #doing\n- [ ] Bread #now\n`, { nodes: { 'acme/web#1': pr() }, tokens: one().tokens });
+  await s.act('Header', 'start', '2026-12-22');
+  await s.act('Bread', 'activate');
+  s.nodes['acme/web#1'] = merged('2026-12-15T09:03:00Z');
+  await s.later(5);
+  assert.equal((await s.any('Header')).back, null);
+  await s.post('/api/undo', {});
+  s.today = '2026-12-22';
+  s.clock.now = Date.parse('2026-12-22T09:00:00Z');
+  assert.equal((await s.view()).active.back, 'merged');
+  const w = await setup(t, waiting, { nodes: { 'acme/web#1': pr() }, tokens: one().tokens });
+  for (const [action, value] of [['start', '2026-12-22'], ['wf'], ['wf']]) await w.act('Header', action, value);
+  w.nodes['acme/web#1'] = merged('2026-12-15T09:03:00Z');
+  await w.later(5);
+  assert.equal((await w.find('Header')).back, 'merged');
+});
+
+test('a snoozed task stays asleep when starting another takes its mark, and when the daily review clears the top 3', async (t) => {
+  const note = `- [ ] Header ${link('acme/web#1')} #wf #doing\n- [ ] Footer ${link('acme/web#1')} #wf #now #top3 📅 2026-12-14\n- [ ] Bread #now\n`;
+  const s = await setup(t, note, { nodes: { 'acme/web#1': pr() }, tokens: one().tokens });
+  await s.act('Header', 'start', '2026-12-22');
+  await s.act('Footer', 'start', '2026-12-22');
+  await s.act('Bread', 'activate');
+  await s.post('/api/review', { kind: 'daily', step: 'start', view: 'daily' });
+  assert.deepEqual([(await s.any('Header')).active, (await s.any('Footer')).top3], [false, false]);
+  s.nodes['acme/web#1'] = merged('2026-12-15T09:03:00Z');
+  await s.later(5);
+  assert.deepEqual([(await s.any('Header')).back, (await s.any('Footer')).back], [null, null]);
 });
 
 const TWO = `- [ ] Header ${link('acme/web#1')} #now\n- [ ] Footer ${link('acme/web#2')} #now #git/own\n- [ ] Bread #now\n`;

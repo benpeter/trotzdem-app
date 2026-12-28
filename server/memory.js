@@ -9,6 +9,8 @@ import { taskTitle } from '../core/title.js';
 const FORGET_AFTER = 400;
 export const keysOf = ({ path, raw, blockId }) => [...(blockId ? [`^${blockId}`] : []), `${path}\n${taskTitle(raw)}`];
 
+// apart: a copy, which only its block id names, as the title is the original's too.
+
 export async function openMemory(file, today) {
   let saved = {};
   try {
@@ -33,20 +35,21 @@ export function createMemory(today, { saved = {}, file = null } = {}) {
     });
     return last;
   };
-  const get = (task) => keysOf(task).map((k) => data.tasks[k]).find(Boolean) ?? null;
-  const picked = (task) => keysOf(task).some((k) => data.old.keys.includes(k));
+  const keys = (task) => (task.blockId && data.tasks[`^${task.blockId}`]?.apart ? [`^${task.blockId}`] : keysOf(task));
+  const get = (task) => keys(task).map((k) => data.tasks[k]).find(Boolean) ?? null;
+  const picked = (task) => keys(task).some((k) => data.old.keys.includes(k));
 
   // Changes what is known of a task, null for nothing any more, and whether the review still asks about it.
   // Returns what undoes it. That it was asked for a step stays: undone or not, it was.
   async function set(task, entry, { answered = false } = {}) {
-    const keys = keysOf(task);
-    const before = keys.map((k) => [k, data.tasks[k]]);
-    const asked = answered ? data.old.keys.filter((k) => keys.includes(k)) : [];
-    for (const k of keys) {
+    const mine = keys(task);
+    const before = mine.map((k) => [k, data.tasks[k]]);
+    const asked = answered ? data.old.keys.filter((k) => mine.includes(k)) : [];
+    for (const k of mine) {
       if (entry) data.tasks[k] = { ...entry, at: today() };
       else delete data.tasks[k];
     }
-    if (answered) data.old.keys = data.old.keys.filter((k) => !keys.includes(k));
+    if (answered) data.old.keys = data.old.keys.filter((k) => !mine.includes(k));
     await save();
     return async () => {
       for (const [k, x] of before) {
@@ -66,10 +69,15 @@ export function createMemory(today, { saved = {}, file = null } = {}) {
     async follow(from, to) {
       const entry = get(from);
       if (!entry && !picked(from)) return;
-      for (const k of keysOf(to)) {
+      for (const k of keys(to)) {
         if (entry) data.tasks[k] = entry;
         if (picked(from) && !data.old.keys.includes(k)) data.old.keys.push(k);
       }
+      await save();
+    },
+    // The copy of a task it knows something of gets this block id, and starts anew.
+    async apart(blockId) {
+      data.tasks[`^${blockId}`] = { apart: true, at: today() };
       await save();
     },
     // Its first small step was asked for.

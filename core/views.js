@@ -144,6 +144,8 @@ export function toItem(t, today, { pinned = false, github = null, sources = null
     ask: asksAgain(t, today, asks),
     // Why nobody waits for it any more, when a source made it (server/sources.js).
     gone: sources?.gone(t) ?? null,
+    // The source that made it and takes it out again (server/sources.js).
+    made: sources?.manages(t) ?? null,
   };
 }
 
@@ -194,8 +196,13 @@ function settled(sections, { pool, all, item, filter = {}, claims = [] }) {
 
 // Ids are lines, so a line that comes or goes moves the tasks below it: the id a row has now, found by
 // its line text. before, after: the rows of the last view and of this one.
+const lineAt = (t) => Number(t.id.slice(t.id.lastIndexOf(':') + 1));
 export function movedId(id, before, after) {
   const was = before.find((t) => t.id === id);
+  // Two with the same line, as a task and its copy: each stays the first or the second of them.
+  const twins = (list) => [...new Map(list.filter((t) => t.path === was?.path && t.raw === was?.raw).map((t) => [t.id, t])).values()].sort((a, b) => lineAt(a) - lineAt(b));
+  const [then, now] = [twins(before), twins(after)];
+  if (then.length > 1 && then.length === now.length) return now[then.findIndex((t) => t.id === id)].id;
   if (!was || after.some((t) => t.id === id && t.raw === was.raw)) return id;
   return after.find((t) => t.path === was.path && t.raw === was.raw)?.id ?? id;
 }
@@ -248,11 +255,11 @@ export function focusView(all, today, { pins = [], filter = {}, github = null, s
   }
   const known = [...all, ...listed];
   const shown = settled(sections, { pool: showing.filter((t) => t !== active || t.parents?.length), all: known, item, filter, claims: ['subtasks', 'pinned', 'top3', 'overdue', 'today'] });
-  return { today, active: active && item(active), sections: shown, counts: countsOf(tasks, all) };
+  return { today, active: active && item(active), sections: shown, counts: countsOf(tasks, all, today) };
 }
 
 // A subtask counts with its parent, unless it has a tier of its own.
-function countsOf(tasks, all) {
+function countsOf(tasks, all, today) {
   const known = new Set(all.map((t) => t.id));
   const isSub = (t) => Boolean(t.parents?.some((id) => known.has(id)));
   const tier = (t) => (isSub(t) ? ownTier(t) : tierOf(t));
@@ -261,19 +268,21 @@ function countsOf(tasks, all) {
     now: count((t) => tier(t) === 'now'),
     next: count((t) => tier(t) === 'next'),
     later: count((t) => tier(t) === 'later'),
-    inbox: count((t) => isInbox(t) && !isSub(t)),
+    inbox: count((t) => isInbox(t) && !isSub(t) && started(t, today)),
+    snoozed: count((t) => isInbox(t) && !isSub(t) && !started(t, today)),
     wf: count((t) => t.tags.includes(WF_TAG)),
   };
 }
 
-// The inbox to process, one section per file: files with the oldest task first, tasks in file order.
+// The inbox to process, one section per file: files with the oldest task first, tasks in file order. One with a start date to
+// come is out of it until then.
 export function inboxView(all, today, { pins = [], filter = {}, github = null, sources = null, repos, asks = null, done = [] } = {}) {
   const active = all.find((t) => t.tags.includes(ACTIVE_TAG)) ?? null;
   const tasks = all.filter((t) => matchesFilter(t, filter));
   const pinned = resolvePins(pins, all);
   const item = (t) => toItem(t, today, { pinned: pinned.includes(t), github, sources, repos, asks });
   const files = new Map();
-  const listed = withDone(tasks, done, filter);
+  const listed = withDone(tasks, done, filter).filter((t) => t.finished || started(t, today));
   for (const t of listed.filter(isInbox)) files.set(t.path, [...(files.get(t.path) ?? []), t]);
   const oldest = (list) => list.map((t) => t.created ?? '').sort()[0];
   const sections = [...files.entries()]
@@ -283,7 +292,7 @@ export function inboxView(all, today, { pins = [], filter = {}, github = null, s
       title: path.split('/').pop().replace(/\.md$/, ''),
       tasks: list.sort((a, b) => a.line - b.line),
     }));
-  return { today, active: active && item(active), sections: settled(sections, { pool: listed, all, item, filter }), counts: countsOf(tasks, all) };
+  return { today, active: active && item(active), sections: settled(sections, { pool: listed, all, item, filter }), counts: countsOf(tasks, all, today) };
 }
 
 // Every open task, the active and deferred ones too: by tier, then waiting for and the inbox.
@@ -299,7 +308,7 @@ export function allView(all, today, { pins = [], filter = {}, github = null, sou
     { id: 'inbox', title: 'Inbox', tasks: of(isInbox) },
     { id: 'waiting', title: 'Waiting for', tasks: of(waits) },
   ];
-  return { today, active: active && item(active), sections: settled(sections, { pool: listed, all, item, filter }), counts: countsOf(tasks, all) };
+  return { today, active: active && item(active), sections: settled(sections, { pool: listed, all, item, filter }), counts: countsOf(tasks, all, today) };
 }
 
 const cap = (s) => s[0].toUpperCase() + s.slice(1);
@@ -452,7 +461,7 @@ export function reviewView(kind, all, today, { pins = [], filter = {}, github = 
     today,
     active: active && item(active),
     sections: settled(sections, { pool: tasks, all, item, filter, claims: kind === 'daily' ? ['overdue', 'today', 'week', 'later'] : [] }),
-    counts: countsOf(tasks, all),
+    counts: countsOf(tasks, all, today),
     review: { kind, notes },
   };
 }
@@ -476,5 +485,5 @@ export function doneView(done, all, today, { period = 'week', filter = {}, githu
   const near = { [today]: 'Today, ', [addDays(today, -1)]: 'Yesterday, ' };
   const sections = [...days.keys()].sort().reverse().map((day) => ({ id: `done:${day}`, title: `${near[day] ?? ''}${dayLabel(day)}`, tasks: days.get(day) }));
   const active = all.find((t) => t.tags.includes(ACTIVE_TAG)) ?? null;
-  return { today, active: active && toItem(active, today, { github, sources, repos }), sections, counts: countsOf(all, all), done: { period, count: n } };
+  return { today, active: active && toItem(active, today, { github, sources, repos }), sections, counts: countsOf(all, all, today), done: { period, count: n } };
 }

@@ -18,7 +18,7 @@ test('⌘C copies the list as plain text, its titles over the tasks', () => {
 });
 
 test('a finished task is opened again, looked at and copied, and nothing else', () => {
-  assert.deepEqual(names({ item: { done: true } }), ['Open again', 'Open the note', 'Copy the text']);
+  assert.deepEqual(names({ item: { done: true } }), ['Open again', 'Open the note', 'Copy the text', 'Duplicate the task']);
   assert.ok(!choicesFor(ctx({ item: { done: true } })).some((r) => ['due', 'start', 'wait', 'priority'].includes(r.of)));
   assert.deepEqual(bar({ item: { done: true } }).slice(0, 2), ['x open again', 'n new']);
 });

@@ -38,7 +38,7 @@ test('empty sections are dropped and a deferred active task still shows', () => 
 });
 
 test('counts per tier, inbox and waiting', () => {
-  assert.deepEqual(focusView(vault, today).counts, { now: 9, next: 1, later: 1, inbox: 1, wf: 1 });
+  assert.deepEqual(focusView(vault, today).counts, { now: 9, next: 1, later: 1, inbox: 1, snoozed: 0, wf: 1 });
 });
 
 test('items expose what the UI needs', () => {
@@ -387,4 +387,13 @@ test('a waiting task whose start date came asks again under Today, at its bottom
   const all = allView(list, today, { asks: '2026-12-10' });
   assert.deepEqual(all.sections.flatMap((s) => s.tasks).filter((t) => t.ask).length, 4);
   assert.deepEqual(names(groupView(v, 'due', today).sections.find((s) => s.id === 'group:due:today')), ['A', 'I', 'B', 'C']);
+});
+
+test('a snoozed inbox task leaves the inbox until its day, and the counts say so', () => {
+  const tasks = parseFile('a.md', '- [ ] Bread\n- [ ] Tent 🛫 2026-12-20\n  - [ ] Poles\n- [ ] Lamp 🛫 2026-12-15\n- [ ] Milk\n  - [ ] Oat 🛫 2026-12-20').tasks;
+  const v = inboxView(tasks, '2026-12-15');
+  assert.deepEqual(v.sections.map((s) => s.tasks.map((t) => t.text)), [['Bread', 'Lamp', 'Milk']]);
+  assert.deepEqual([v.counts.inbox, v.counts.snoozed], [3, 1]);
+  assert.deepEqual([focusView(tasks, '2026-12-15').counts.inbox, inboxView(tasks, '2026-12-20').counts.snoozed], [3, 0]);
+  assert.ok(allView(tasks, '2026-12-15').sections.flatMap((s) => s.tasks).some((t) => t.text === 'Tent'));
 });

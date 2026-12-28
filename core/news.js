@@ -68,7 +68,7 @@ export function learn(before = {}, node, { time, server, mine }) {
 
   // While GitHub works it out again, or nobody can say who may merge, it is as it was.
   if (isReady(known)) known.ready = before.ready ?? found('ready');
-  else if (known.may !== null && !(known.merge === 'unknown' && before.head === node.headRefOid)) delete known.ready;
+  else if (!(known.may === null && isReady({ ...known, may: true })) && !(known.merge === 'unknown' && before.head === node.headRefOid)) delete known.ready;
 
   known.head = node.headRefOid;
   const commits = node.commits?.nodes.map((c) => c.commit) ?? [];

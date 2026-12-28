@@ -206,7 +206,7 @@ test('the hint bar has the keys of each screen in the order they are used, as ma
   assert.deepEqual(first(3, { screen: 'monthly', item: { tier: 'later' }, back: 'home' }), ['j keep', '1 2 now, next', 'x done']);
   assert.deepEqual(first(2, { screen: 'daily', items: [], back: 'home' }), ['⌘⏎ review done', 'n new']);
   // What is under the cursor comes first.
-  assert.deepEqual(first(5, { item: { wf: true, news: { at: 'x' } }, link: 'x' }), ['w keep waiting', 'l link', '⏎ work on', 'x done', 'n new']);
+  assert.deepEqual(first(5, { item: { wf: true, news: { at: 'x' } }, link: 'x' }), ['w keep waiting', 's snooze', 'l link', '⏎ work on', 'x done']);
   assert.deepEqual(first(5, { item: { overdue: true, tier: 'now' } }), ['⏎ work on', 'x done', 'd due', 's snooze', 'n new']);
   assert.deepEqual(first(4, { link: 'x' }), ['⏎ work on', 'x done', 'l link', 'n new']);
   assert.deepEqual(first(5, { item: { tier: null } }), ['⏎ work on', 'x done', '1 2 3 now, next, later', 'a area', 'n new']);
@@ -405,4 +405,14 @@ test('PRs ready to merge: in the menu with GitHub on, found by its words', () =>
   assert.ok(!ids().includes('readyToMerge') && ids({ github: true }).includes('readyToMerge'));
   assert.equal(found('merge', { github: true })[0], 'PRs ready to merge');
   assert.ok(found('pull request', { github: true }).includes('PRs ready to merge'));
+});
+
+test('⌘D duplicates: in the command palette and the list of keys, for finished tasks too, not for the first tasks', () => {
+  assert.equal(BY_KEY.get('⌘d'), 'duplicate');
+  assert.equal(names().duplicate, 'Duplicate the task');
+  assert.equal(names({ items: [task(), task({ id: 'a:2' })] }).duplicate, 'Duplicate the tasks');
+  assert.equal(names({ item: { done: true } }).duplicate, 'Duplicate the task');
+  assert.equal(names({ items: [] }).duplicate, undefined);
+  assert.equal(names({ item: { blockId: 'tour-new' } }).duplicate, undefined);
+  assert.match(read('README.md'), /\| `⌘D` \|/);
 });

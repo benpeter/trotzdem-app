@@ -72,6 +72,9 @@ export function statusOf(node, own = []) {
   };
 }
 
+// The reviews that were asked for are still to come, and there is no approval.
+export const isOwed = (s) => Boolean(s.owed && s.review !== 'approved');
+
 // The labels a task gets from its pull requests, never written into a note. Ready to merge first: that is done with one
 // click. A review comes last: others owe it.
 const READY = '#git/ready-to-merge';
@@ -85,7 +88,7 @@ export function gitTagOf(s) {
   if (s.conflicts) return '#git/has-conflicts';
   if (s.review === 'required') return '#git/waiting-for-review';
   // Where the branch asks for no approval, the reviews that were asked for count.
-  if (s.owed && s.review !== 'approved') return s.yours ? null : '#git/waiting-for-review';
+  if (isOwed(s)) return s.yours ? null : '#git/waiting-for-review';
   // GitHub also says clean to someone who may merge without the approvals, so those have to be known, and to someone who
   // may not merge at all.
   const approved = s.review === 'approved' || s.approvals?.required === 0;
