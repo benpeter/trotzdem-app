@@ -3368,6 +3368,7 @@ function setMode(mode) {
       state.leftFor = left ? { at: left, page, on } : null;
     }
     state.settings = null;
+    el.settings.hidden = true;
     if (state.commands) closeCommands();
     if (state.prompt) closePrompt();
     if (state.mode === 'full') state.collapsedAt = Date.now();
