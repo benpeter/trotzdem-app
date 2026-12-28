@@ -254,18 +254,18 @@ export function createApi({
     },
   };
 
-  // A change to a task nobody pressed a key on: a snoozed one sleeps on.
+  // A change to a task nobody pressed a key on: a snoozed one sleeps on. Returns the patches.
   async function editAside(t, fn) {
     const patch = await vault.edit(t.id, t.raw, fn);
     const after = vault.allTasks().find((x) => x.id === t.id);
-    if (after) await github?.changed(t, after);
-    return patch;
+    const undo = after && await github?.changed(t, after);
+    return [patch, ...(undo ? [{ undo, path: t.path, before: [], after: [] }] : [])];
   }
 
   async function clearActive(exceptId) {
     const patches = [];
     for (const t of vault.tasks().filter((x) => x.tags.includes(ACTIVE_TAG) && x.id !== exceptId)) {
-      patches.push(await editAside(t, (l) => setTag(l, ACTIVE_TAG, false)));
+      patches.push(...await editAside(t, (l) => setTag(l, ACTIVE_TAG, false)));
     }
     return patches;
   }
@@ -566,8 +566,8 @@ export function createApi({
   async function startDaily() {
     const patches = [];
     for (const t of vault.tasks().filter((x) => x.tags.includes(TOP3_TAG))) {
-      if (t.due && t.due < today()) patches.push(await editAside(t, (l) => setTag(l, TOP3_TAG, false)));
-      else if (!TIERS.some((x) => t.tags.includes(`#${x}`))) patches.push(await editAside(t, (l) => setTag(l, '#now', true)));
+      if (t.due && t.due < today()) patches.push(...await editAside(t, (l) => setTag(l, TOP3_TAG, false)));
+      else if (!TIERS.some((x) => t.tags.includes(`#${x}`))) patches.push(...await editAside(t, (l) => setTag(l, '#now', true)));
     }
     return patches;
   }
@@ -586,7 +586,7 @@ export function createApi({
         const undoSnooze = await sources?.snoozed(before, task);
         if (undoSnooze) patches.push(back(undoSnooze));
       }
-      const undo = await github?.changed(before, task, { start: true, until: false }[action] ?? null);
+      const undo = await github?.changed(before, task, { start: true, until: false, wf: false }[action] ?? null);
       if (undo) patches.push(back(undo));
     }
     const known = memory.get(before) ?? {};

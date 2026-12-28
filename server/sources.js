@@ -95,7 +95,7 @@ export function createSources({ notes, tasks, state, today, now = Date.now, log 
     }
     return null;
   };
-  const managed = (task) => madeFor(task, (m, source) => !m.gone && !m.kept && untouched(task, m) && finders.get(source).watches());
+  const managed = (task) => madeFor(task, (m) => !m.gone && !m.kept && untouched(task, m));
   // Brought back with undo, also when it was made again since: it stays from then on.
   const wanted = (source, key, m) => { (of(source).made[key] ??= m).kept = true; return state.save(); };
   // Takes a task out, without a word when it is snoozed: nobody sees it. False when it was edited just now.
@@ -249,11 +249,15 @@ export function createSources({ notes, tasks, state, today, now = Date.now, log 
       await state.save();
     },
     // The source that made this task and takes it out again when nobody waits for it, or null.
-    manages: (task) => managed(task)?.source ?? null,
-    // It was snoozed in the app: that is no change of the person's. Resolves with what undoes it, or null.
+    manages(task) {
+      const { source } = managed(task) ?? {};
+      return source && finders.get(source).watches() ? source : null;
+    },
+    // It was snoozed in the app: that is no change of the person's, unless another one is there as it was. Resolves with what
+    // undoes it, or null.
     async snoozed(before, after) {
       const m = managed(before)?.m;
-      if (!m) return null;
+      if (!m || tasks().some((t) => untouched(t, m))) return null;
       const { line } = m;
       m.line = after.raw;
       await state.save();

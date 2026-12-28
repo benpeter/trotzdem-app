@@ -929,11 +929,9 @@ test('a key that leaves the line as it is takes no news away, nor does undoing i
   }
 });
 
-test('off waiting for and on again, a snoozed task sleeps on; undoing what took its mark leaves it its news', async (t) => {
+test('waiting for off and on again listens; undoing what took the mark of a snoozed task leaves it its news', async (t) => {
   const s = await setup(t, `- [ ] Header ${link('acme/web#1')} #wf #doing\n- [ ] Bread #now\n`, { nodes: { 'acme/web#1': pr() }, tokens: one().tokens });
   await s.act('Header', 'start', '2026-12-22');
-  await s.act('Header', 'wf');
-  await s.act('Header', 'wf');
   await s.act('Bread', 'activate');
   s.nodes['acme/web#1'] = merged('2026-12-15T09:03:00Z');
   await s.later(5);
@@ -942,6 +940,11 @@ test('off waiting for and on again, a snoozed task sleeps on; undoing what took 
   s.today = '2026-12-22';
   s.clock.now = Date.parse('2026-12-22T09:00:00Z');
   assert.equal((await s.view()).active.back, 'merged');
+  const w = await setup(t, waiting, { nodes: { 'acme/web#1': pr() }, tokens: one().tokens });
+  for (const [action, value] of [['start', '2026-12-22'], ['wf'], ['wf']]) await w.act('Header', action, value);
+  w.nodes['acme/web#1'] = merged('2026-12-15T09:03:00Z');
+  await w.later(5);
+  assert.equal((await w.find('Header')).back, 'merged');
 });
 
 test('a snoozed task stays asleep when starting another takes its mark, and when the daily review clears the top 3', async (t) => {

@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { ymd } from '../core/dates.js';
-import { finished, gitTag, mayPush } from '../core/github.js';
+import { finished, gitTag, mayPush, statusOf } from '../core/github.js';
 import { githubRefs } from '../core/mentions.js';
 import { KINDS, STANDING, learn, reasons } from '../core/news.js';
 import { WF_TAG } from '../core/views.js';
@@ -495,7 +495,9 @@ export function createGithub({ api = GITHUB, tasks, repos, settings, save, state
           // One that is no longer ready is news when it is again.
           else if (kind === 'ready' && m && !r.lacks[kind]) {
             const seen = withoutCommits(r.data.ready.nodes.filter((n) => n?.number).map((n) => `ready ${n.repository.nameWithOwner}#${n.number}`));
-            m.before[a.id] = m.before[a.id].filter((id) => first[kind]?.includes(id) || !seen.includes(id));
+            const left = m.before[a.id].filter((id) => !first[kind]?.includes(id) && !seen.includes(id));
+            const not = [...seen, ...await notReady(left, token)];
+            m.before[a.id] = m.before[a.id].filter((id) => first[kind]?.includes(id) || !not.includes(id));
           }
         }
       } catch (e) {
@@ -514,6 +516,25 @@ export function createGithub({ api = GITHUB, tasks, repos, settings, save, state
       (state.back[lineOf(task)] ??= {}).asked ??= time;
     }
     return true;
+  }
+
+  // Which of these pull requests, by the ids of their requests, are not ready to merge, as far as GitHub says so: the search
+  // leaves out some of them, and now and then one that is.
+  async function notReady(ids, token) {
+    if (!ids.length) return [];
+    const keyOf = (id) => id.slice(id.indexOf(' ') + 1).toLowerCase();
+    const { query, node } = lookup([...new Set(ids.map(keyOf))]);
+    try {
+      const { data } = await ask(token, `query { ${query} }`);
+      return ids.filter((id) => {
+        const is = node(data, keyOf(id));
+        const s = is && statusOf(is);
+        return s && (s.state !== 'open' || s.checks === 'failed' || ['changes', 'required'].includes(s.review));
+      });
+    } catch (e) {
+      if (!e.state) throw e;
+      return [];
+    }
   }
 
   // Which of the open requests are over: only when GitHub says so of the pull request or issue itself.
@@ -715,6 +736,13 @@ export function createGithub({ api = GITHUB, tasks, repos, settings, save, state
       const [from, to] = [lineOf(before), lineOf(after)];
       const hush = (quiet ?? hushed(before)) && starts(after) && after.tags.includes(WF_TAG) && refsOf(after).length > 0;
       const was = [state.hushed[to], state.back[to]];
+      if (from === to) {
+        // The same line: only whether it is hushed can have changed.
+        if (Boolean(was[0]) === hush) return null;
+        const mark = (day) => { if (day) state.hushed[to] = day; else delete state.hushed[to]; return state.save(); };
+        await mark(hush && after.start);
+        return () => mark(was[0]);
+      }
       if (!hush && !was[0] && !hushed(before)) return null;
       const put = async (day, entry) => {
         if (day) state.hushed[to] = day;
@@ -724,12 +752,12 @@ export function createGithub({ api = GITHUB, tasks, repos, settings, save, state
         await state.save();
       };
       // News of a task is kept by its line: they go along, and back with undo.
-      const take = (a, b) => ((state.back[a] || state.back[b]) && a !== b ? { ...state.back[a], ...state.back[b] } : state.back[a]);
+      const take = (a, b) => (state.back[a] || state.back[b] ? { ...state.back[a], ...state.back[b] } : undefined);
       await put(hush ? after.start : null, take(to, from));
       return async () => {
         const late = take(to, from);
         await put(...was);
-        if (late && from !== to) state.back[from] = { ...late, ...state.back[from] };
+        if (late) state.back[from] = { ...late, ...state.back[from] };
         await state.save();
       };
     },
