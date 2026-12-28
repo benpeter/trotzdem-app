@@ -113,7 +113,7 @@ test('the word for a task whose links are all finished: merged when every pull r
   assert.equal(backWord([s('issue', 'completed')]), 'closed');
 });
 
-const free = base();
+const free = { ...base(), repository: { viewerPermission: 'WRITE' } };
 const tag = (...x) => gitTag([statusOf(pr({ headRefOid: 'c1', mergeStateStatus: 'CLEAN', ...free, ...Object.assign({}, ...x) }))]);
 
 test('the label of a pull request: ready to merge only when GitHub says so and the approvals are there', () => {
@@ -128,6 +128,31 @@ test('the label of a pull request: ready to merge only when GitHub says so and t
   assert.equal(tag({ baseRef: null }), null);
   assert.equal(tag({ baseRef: null, reviewDecision: 'APPROVED' }), '#git/ready-to-merge');
   assert.equal(tag(base({ classic: count(1) })), '#git/waiting-for-review');
+});
+
+// Reviews that were asked for and not given, and what each person said last.
+const requested = (...who) => ({ reviewRequests: { nodes: who.map((x) => ({ requestedReviewer: x && { __typename: x } })) } });
+const said = (state, login = 'mira', type = 'User') => ({ author: { login: 'priya' }, latestReviews: { nodes: [{ state, author: { __typename: type, login } }] } });
+
+test('ready to merge only for someone who may merge it', () => {
+  for (const [viewerPermission, label] of [['ADMIN', '#git/ready-to-merge'], ['MAINTAIN', '#git/ready-to-merge'], ['TRIAGE', null], ['READ', null], [null, null]]) {
+    assert.equal(tag({ repository: { viewerPermission } }), label, viewerPermission);
+    assert.equal(tag({ repository: { viewerPermission } }, reviews('APPROVED')), label, viewerPermission);
+  }
+  assert.equal(tag({ repository: undefined }), null);
+});
+
+test('where the branch asks for no approval, a review someone was asked for still has to come, or one approval', () => {
+  assert.equal(tag(requested('User')), '#git/waiting-for-review');
+  // A team the token may not see is null.
+  assert.equal(tag(requested(null)), '#git/waiting-for-review');
+  assert.equal(tag(requested('User', 'Team'), reviews('APPROVED')), '#git/ready-to-merge');
+  assert.equal(tag(requested('Bot')), '#git/ready-to-merge');
+  // Someone looked and did not approve, or the approval was taken back.
+  for (const state of ['COMMENTED', 'DISMISSED']) assert.equal(tag(said(state)), '#git/waiting-for-review', state);
+  assert.equal(tag(said('COMMENTED', 'priya')), '#git/ready-to-merge', 'an answer of its author');
+  assert.equal(tag(said('COMMENTED', 'copilot', 'Bot')), '#git/ready-to-merge');
+  assert.equal(tag(requested('User'), { statusCheckRollup: { state: 'FAILURE' } }), '#git/checks-failed');
 });
 
 test('the label of a pull request that is not ready says what matters most, and none for drafts, finished ones and issues', () => {

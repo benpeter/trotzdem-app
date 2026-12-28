@@ -897,6 +897,28 @@ test('an account that may not ask whether a pull request can be merged still rea
   assert.deepEqual([await s.states(), (await s.find('Header')).git, (await s.accounts())[0].state], [['acme/web#1 open', 'acme/web#2 open'], null, 'works']);
 });
 
+test('ready to merge counts what any of the accounts may do, and the others are asked for that once an hour', async (t) => {
+  const tokens = { [PRIYA]: { login: 'priya', repos: ['acme/web'], may: { 'acme/web': 'READ' } }, [OSKAR]: { login: 'oskar', repos: ['acme/web'], may: { 'acme/web': 'READ' } } };
+  const s = await setup(t, TWO, { nodes: { 'acme/web#1': ready(), 'acme/web#2': pr() }, tokens });
+  const permissions = () => s.fake.requests.filter((r) => /p0: repository/.test(r.query)).length;
+  const label = async () => (await s.find('Header')).git;
+  assert.equal(await label(), null);
+  s.fake.requests.length = 0;
+  await s.later(5);
+  assert.equal(permissions(), 0);
+  tokens[OSKAR].may['acme/web'] = 'WRITE';
+  await s.later(61);
+  assert.deepEqual([permissions(), await label()], [1, READY]);
+  // The one that may merge can't be reached for a while: that takes nothing away.
+  tokens[OSKAR].fail = 'down';
+  await s.later(61);
+  assert.equal(await label(), READY);
+  tokens[OSKAR].fail = null;
+  tokens[OSKAR].may['acme/web'] = 'READ';
+  await s.later(61);
+  assert.equal(await label(), null);
+});
+
 test('ready to merge brings a waiting task back once it is switched on, and stays while GitHub works it out again', async (t) => {
   const s = await setup(t, waiting, { nodes: { 'acme/web#1': ready() }, tokens: one().tokens });
   await s.later(5);

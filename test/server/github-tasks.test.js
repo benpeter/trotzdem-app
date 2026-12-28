@@ -338,3 +338,24 @@ test('ready to merge is off at first, asks for your own pull requests only, and 
   assert.deepEqual(on.texts(), ['Mine']);
   assert.match(on.fake.requests.map((r) => r.query).join(), /ready: search\([^)]*is:pr author:@me/);
 });
+
+test('no task to merge what you may not merge, nor before a review that was asked for', async (t) => {
+  const asked = { reviewRequests: { nodes: [{ requestedReviewer: user('mira') }] } };
+  const s = await setup(t, { make: { enabled: true, ready: true } });
+  s.tokens[PRIYA].may = { 'acme/web': 'READ' };
+  s.asks.ready = [clean(1)];
+  await s.later();
+  assert.deepEqual(s.texts(), []);
+  s.tokens[PRIYA].may = {};
+  s.asks.ready = [clean(2, asked), clean(3, { ...asked, latestOpinionatedReviews: { nodes: [{ state: 'APPROVED', commit: { oid: 'c1' } }] } })];
+  await s.later(61);
+  assert.deepEqual(s.texts(), ['Merge: Title 3']);
+});
+
+test('ready to merge where only another account may merge', async (t) => {
+  const s = await setup(t, { make: { enabled: true, ready: true }, more: { [OSKAR]: { login: 'oskar', repos: ['acme/web'], asks: {} } } });
+  s.tokens[PRIYA].may = { 'acme/web': 'READ' };
+  s.asks.ready = [clean(1)];
+  await s.later();
+  assert.deepEqual(s.texts(), ['Merge: Title 1']);
+});

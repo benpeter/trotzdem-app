@@ -12,6 +12,7 @@ export const comment = (id, login, at, more) => ({ __typename: 'IssueComment', i
 export const merged = (closedAt = '2026-12-14T10:00:00Z') => pr({ state: 'MERGED', closedAt });
 
 // nodes: { 'acme/web#1': node }; tokens: { <token>: { login, repos: ['acme/web'], saml: ['corp'], refuses: ['strict'], fail: <what> } }.
+// may: what it is allowed in a repository, { 'acme/web': 'READ' }; WRITE where it says nothing.
 // asks: what searches find for a token, by name: { review: [node], changes: [], assigned: [], mention: [], checks: [] }.
 // breaks: searches that fail, by name, with GitHub's error: { checks: { type, message } }, { checks: { status: 502 } } or { checks: 'slow' };
 // `over` is asking whether requests still stand. A search may not be null, so one that fails takes the whole answer with it.
@@ -45,7 +46,7 @@ export async function fakeGithub(t, { nodes, tokens, now = Date.now }) {
       else if (who?.refuses?.includes(owner)) errors.push({ type: 'FORBIDDEN', path: [r], message: `\`${owner}\` forbids access via a personal access token (classic).` });
       else if (!who?.repos?.includes(repo)) errors.push({ type: 'NOT_FOUND', path: [r], message: 'Could not resolve to a Repository' });
       else {
-        data[r] = {};
+        data[r] = { viewerPermission: who.may?.[repo] ?? 'WRITE' };
         for (const [, alias, n, since] of numbers) {
           const { news = [], hidden = false, ...node } = nodes[`${repo}#${n}`] ?? {};
           if (!/mergeStateStatus/.test(query)) delete node.mergeStateStatus;
@@ -55,6 +56,11 @@ export async function fakeGithub(t, { nodes, tokens, now = Date.now }) {
           if (!data[r][alias]) errors.push({ type: 'NOT_FOUND', path: [r, alias], message: 'Could not resolve to an issue or pull request' });
         }
       }
+    }
+    for (const [, p, owner, name] of query.matchAll(/(p\d+): repository\(owner: "([^"]+)", name: "([^"]+)"\)/g)) {
+      const repo = `${owner}/${name}`.toLowerCase();
+      data[p] = who?.repos?.includes(repo) ? { viewerPermission: who.may?.[repo] ?? 'WRITE' } : null;
+      if (!data[p]) errors.push({ type: 'NOT_FOUND', path: [p], message: 'Could not resolve to a Repository' });
     }
     for (const [, name, fields] of query.matchAll(/(\w+): search\((.*?)(?=\w+: search\(|$)/gs)) {
       searched.push(name);
