@@ -12,6 +12,7 @@ export const comment = (id, login, at, more) => ({ __typename: 'IssueComment', i
 export const merged = (closedAt = '2026-12-14T10:00:00Z') => pr({ state: 'MERGED', closedAt });
 
 // nodes: { 'acme/web#1': node }; tokens: { <token>: { login, repos: ['acme/web'], saml: ['corp'], refuses: ['strict'], fail: <what> } }.
+// may: what it is allowed in a repository, { 'acme/web': 'READ' }; WRITE where it says nothing.
 // asks: what searches find for a token, by name: { review: [node], changes: [], assigned: [], mention: [], checks: [] }.
 // breaks: searches that fail, by name, with GitHub's error: { checks: { type, message } }, { checks: { status: 502 } } or { checks: 'slow' };
 // `over` is asking whether requests still stand. A search may not be null, so one that fails takes the whole answer with it.
@@ -45,7 +46,7 @@ export async function fakeGithub(t, { nodes, tokens, now = Date.now }) {
       else if (who?.refuses?.includes(owner)) errors.push({ type: 'FORBIDDEN', path: [r], message: `\`${owner}\` forbids access via a personal access token (classic).` });
       else if (!who?.repos?.includes(repo)) errors.push({ type: 'NOT_FOUND', path: [r], message: 'Could not resolve to a Repository' });
       else {
-        data[r] = {};
+        data[r] = { viewerPermission: who.may?.[repo] ?? 'WRITE' };
         for (const [, alias, n, since] of numbers) {
           const { news = [], hidden = false, ...node } = nodes[`${repo}#${n}`] ?? {};
           if (!/mergeStateStatus/.test(query)) delete node.mergeStateStatus;
@@ -56,10 +57,16 @@ export async function fakeGithub(t, { nodes, tokens, now = Date.now }) {
         }
       }
     }
+    for (const [, p, owner, name] of query.matchAll(/(p\d+): repository\(owner: "([^"]+)", name: "([^"]+)"\)/g)) {
+      const repo = `${owner}/${name}`.toLowerCase();
+      data[p] = who?.repos?.includes(repo) ? { viewerPermission: who.may?.[repo] ?? 'WRITE' } : null;
+      if (!data[p]) errors.push({ type: 'NOT_FOUND', path: [p], message: 'Could not resolve to a Repository' });
+    }
     for (const [, name, fields] of query.matchAll(/(\w+): search\((.*?)(?=\w+: search\(|$)/gs)) {
       searched.push(name);
       // Its type comes only when asked for, as `... on PullRequest { __typename`.
-      data[name] = { nodes: (who?.asks?.[name] ?? []).map(({ __typename, ...x }) => (/on (PullRequest|Issue) \{ __typename/.test(fields) ? { __typename, ...x } : x)) };
+      const allowed = (x) => ({ ...x, ...(x.repository && { repository: { ...x.repository, viewerPermission: who.may?.[x.repository.nameWithOwner.toLowerCase()] ?? 'WRITE' } }) });
+      data[name] = { nodes: (who?.asks?.[name] ?? []).map(allowed).map(({ __typename, ...x }) => (/on (PullRequest|Issue) \{ __typename/.test(fields) ? { __typename, ...x } : x)) };
     }
     const broken = [...searched, ...(/\bo0: /.test(query) ? ['over'] : [])].filter((name) => who?.breaks?.[name]).map((name) => [name, who.breaks[name]]);
     errors.push(...(who?.beside ?? []).filter((e) => searched.includes(e.path[0])));

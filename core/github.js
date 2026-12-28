@@ -41,9 +41,17 @@ function reviewOf(node) {
   };
 }
 
-// What a node of GitHub's answer says: { type, state, checks, review, approvals, conflicts, closedAt }. Checks, review
-// and conflicts only while it is open.
-export function statusOf(node) {
+// Who may merge.
+export const mayPush = (permission) => ['ADMIN', 'MAINTAIN', 'WRITE'].includes(permission);
+const isOne = (login, logins) => logins.some((x) => x && x.toLowerCase() === login?.toLowerCase());
+// Whether a review is still to come: one that was asked for, or that of someone else who looked and did not approve. A reviewer
+// the account may not see is a team.
+const owedOf = (node, own) => Boolean(node.reviewRequests?.nodes.some((r) => r?.requestedReviewer?.__typename !== 'Bot')
+  || node.latestReviews?.nodes.some((r) => r?.author && r.state !== 'APPROVED' && r.author.__typename !== 'Bot' && !isOne(r.author.login, [node.author?.login, ...own])));
+
+// What a node of GitHub's answer says: { type, state, checks, review, approvals, owed, yours, may, conflicts, closedAt }. Checks,
+// review and conflicts only while it is open. own: the logins of the user; yours: a review is asked of them; may: whether the user may merge it, null when that is not known.
+export function statusOf(node, own = []) {
   const type = node.__typename === 'PullRequest' ? 'pr' : 'issue';
   const none = { checks: null, review: null, approvals: null, conflicts: false, closedAt: node.closedAt ?? null };
   if (type === 'issue') return { type, state: node.state === 'OPEN' ? 'open' : REASONS[node.stateReason] ?? 'completed', ...none };
@@ -53,6 +61,9 @@ export function statusOf(node) {
     state: node.isDraft ? 'draft' : 'open',
     checks: CHECKS[node.statusCheckRollup?.state] ?? null,
     ...reviewOf(node),
+    owed: owedOf(node, own),
+    yours: Boolean(node.reviewRequests?.nodes.some((r) => isOne(r?.requestedReviewer?.login, own))),
+    may: node.repository?.viewerPermission ? mayPush(node.repository.viewerPermission) : null,
     // GitHub works this out when asked; until then it is not known.
     conflicts: node.mergeable === 'UNKNOWN' ? null : node.mergeable === 'CONFLICTING',
     // Whether GitHub would merge it now, by all rules of the branch; not known until it worked that out.
@@ -73,9 +84,12 @@ export function gitTagOf(s) {
   if (s.checks === 'failed') return '#git/checks-failed';
   if (s.conflicts) return '#git/has-conflicts';
   if (s.review === 'required') return '#git/waiting-for-review';
-  // GitHub also says clean to someone who may merge without the approvals, so those have to be known.
+  // Where the branch asks for no approval, the reviews that were asked for count.
+  if (s.owed && s.review !== 'approved') return s.yours ? null : '#git/waiting-for-review';
+  // GitHub also says clean to someone who may merge without the approvals, so those have to be known, and to someone who
+  // may not merge at all.
   const approved = s.review === 'approved' || s.approvals?.required === 0;
-  return approved && s.conflicts === false && s.checks !== 'running' && ['clean', 'has_hooks'].includes(s.merge) ? READY : null;
+  return approved && s.may && s.conflicts === false && s.checks !== 'running' && ['clean', 'has_hooks'].includes(s.merge) ? READY : null;
 }
 export const isReady = (s) => gitTagOf(s) === READY;
 // The one of a task, from the states of all it links to.

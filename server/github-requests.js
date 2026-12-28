@@ -16,10 +16,12 @@ export const RULES = `baseRef {
       refUpdateRule { requiredApprovingReviewCount requiresCodeOwnerReviews }
       rules(first: 30) { nodes { repositoryRuleset { enforcement } parameters { ... on PullRequestParameters { requiredApprovingReviewCount requireCodeOwnerReview requireLastPushApproval } } } }
     }`;
-const BASE = `number title url repository { nameWithOwner } author { ${WHO} }`;
+// The reviews that were asked for, and the last one of each person.
+export const OWED = 'reviewRequests(first: 20) { nodes { requestedReviewer { __typename ... on User { login } } } } latestReviews(first: 20) { nodes { state author { __typename login } } }';
+const BASE = `number title url repository { nameWithOwner viewerPermission } author { ${WHO} }`;
 // What tells whether one can be merged now; the rules of its branch as in server/github.js.
 const MERGE = `state isDraft reviewDecision mergeable mergeStateStatus headRefOid statusCheckRollup { state }
-  latestOpinionatedReviews(last: 10, writersOnly: true) { nodes { state commit { oid } } } ${RULES}`;
+  latestOpinionatedReviews(last: 10, writersOnly: true) { nodes { state commit { oid } } } ${OWED} ${RULES}`;
 const FAILED = ['FAILURE', 'ERROR'];
 
 // One search per kind that is on, by name; a team's reviews come with one's own.
@@ -54,8 +56,9 @@ const same = (a, b) => a?.toLowerCase() === b?.toLowerCase();
 const byTime = (a, b) => Date.parse(a.at) - Date.parse(b.at);
 
 // The requests in the answer to searches(): [{ id, kind, key, url, name, title, lead, by, at }]; at is null for failed
-// checks and ready to merge, which GitHub gives no time; unsure: ready unless GitHub, still working it out, says no. login: whose account it was; mine: all of the person's.
-export function requestsIn(data, on, { login, mine }) {
+// checks and ready to merge, which GitHub gives no time; unsure: ready unless GitHub, still working it out, says no. login: whose account it was; mine: all of the person's;
+// may: what the person may do in a repository with any of them, by its name.
+export function requestsIn(data, on, { login, mine, may = new Map() }) {
   const counts = (who) => who?.__typename !== 'Bot' && !mine.some((m) => same(m, who?.login));
   const out = [];
   const add = (kind, node, { id, by = null, at, unsure = false }) => {
@@ -87,9 +90,10 @@ export function requestsIn(data, on, { login, mine }) {
   }
   for (const node of of('checks')) if (FAILED.includes(node.statusCheckRollup?.state)) add('checks', node, { id: `checks ${node.repository.nameWithOwner}#${node.number} ${node.headRefOid}`, at: null });
   for (const node of of('ready')) {
-    const status = statusOf(node);
-    // GitHub works it out when asked. Until it has, it may have been ready all along.
-    const unsure = !isReady(status) && isReady({ ...status, conflicts: status.conflicts ?? false, merge: status.merge === 'unknown' ? 'clean' : status.merge });
+    const repo = node.repository.nameWithOwner.toLowerCase();
+    const status = statusOf(may.has(repo) ? { ...node, repository: { viewerPermission: may.get(repo) } } : node, mine);
+    // GitHub works it out when asked. Until it has, or while nobody can say who may merge, it may have been ready all along.
+    const unsure = !isReady(status) && isReady({ ...status, may: status.may ?? true, conflicts: status.conflicts ?? false, merge: status.merge === 'unknown' ? 'clean' : status.merge });
     if (unsure || isReady(status)) add('ready', node, { id: `ready ${node.repository.nameWithOwner}#${node.number} ${node.headRefOid}`, at: null, unsure });
   }
   return out;

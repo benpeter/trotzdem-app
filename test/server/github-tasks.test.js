@@ -29,8 +29,8 @@ const assigned = (n, { who = user('priya'), by = user('mira'), at = AFTER, id = 
   assignees: { nodes: [{ login: who.login }] }, asked: { nodes: [{ id, createdAt: at, actor: by, assignee: who }] }, ...x,
 }));
 
-async function setup(t, { note = '', make = { enabled: true }, asks = {}, nodes = {}, more = {}, patience, account = {} } = {}) {
-  const tokens = { [PRIYA]: { login: 'priya', repos: ['acme/web'], asks }, ...more };
+async function setup(t, { note = '', make = { enabled: true }, asks = {}, nodes = {}, more = {}, patience, account = {}, may = {} } = {}) {
+  const tokens = { [PRIYA]: { login: 'priya', repos: ['acme/web'], asks, may }, ...more };
   const fake = await fakeGithub(t, { nodes, tokens });
   const root = await mkdtemp(join(tmpdir(), 'tro-gh-tasks-'));
   await writeFile(join(root, 'Inbox.md'), note);
@@ -337,4 +337,33 @@ test('ready to merge is off at first, asks for your own pull requests only, and 
   await on.later();
   assert.deepEqual(on.texts(), ['Mine']);
   assert.match(on.fake.requests.map((r) => r.query).join(), /ready: search\([^)]*is:pr author:@me/);
+});
+
+test('no task to merge what you may not merge, nor before a review that was asked for', async (t) => {
+  const asked = { reviewRequests: { nodes: [{ requestedReviewer: user('mira') }] } };
+  const s = await setup(t, { make: { enabled: true, ready: true } });
+  s.tokens[PRIYA].may = { 'acme/web': 'READ' };
+  s.asks.ready = [clean(1)];
+  await s.later();
+  assert.deepEqual(s.texts(), []);
+  s.tokens[PRIYA].may = {};
+  s.asks.ready = [clean(2, asked), clean(3, { ...asked, latestOpinionatedReviews: { nodes: [{ state: 'APPROVED', commit: { oid: 'c1' } }] } })];
+  await s.later(61);
+  assert.deepEqual(s.texts(), ['Merge: Title 3']);
+});
+
+test('ready to merge where only another account may merge', async (t) => {
+  const s = await setup(t, { make: { enabled: true, ready: true }, more: { [OSKAR]: { login: 'oskar', repos: ['acme/web'], asks: {} } } });
+  s.tokens[PRIYA].may = { 'acme/web': 'READ' };
+  s.asks.ready = [clean(1)];
+  await s.later();
+  assert.deepEqual(s.texts(), ['Merge: Title 1']);
+});
+
+test('ready before the switch, though it was not known yet who may merge: no task for it later', async (t) => {
+  const more = { [OSKAR]: { login: 'oskar', repos: ['acme/web'], asks: {}, fail: 'down' } };
+  const s = await setup(t, { make: { enabled: true, ready: true }, may: { 'acme/web': 'READ' }, more, asks: { ready: [clean(1)] } });
+  s.tokens[OSKAR].fail = null;
+  await s.later(61);
+  assert.deepEqual(s.texts(), []);
 });
