@@ -984,3 +984,22 @@ test('ready to merge brings a waiting task back once it is switched on, and stay
   await s.later(5);
   assert.equal((await s.find('Header')).back, 'ready to merge');
 });
+
+test('while nobody can say whether the user may merge, ready to merge is as it was', async (t) => {
+  const tokens = { [PRIYA]: { login: 'priya', repos: ['acme/web'], may: { 'acme/web': 'READ' } }, [OSKAR]: { login: 'oskar', repos: ['acme/web'] } };
+  const s = await setup(t, waiting, { nodes: { 'acme/web#1': ready() }, tokens });
+  await s.post('/api/settings', { github: { back: { ready: true } } });
+  await s.act('Header', 'keep');
+  // As after an update: what an account may do was not kept yet.
+  const file = join(s.dir, '.github.json');
+  const { push, ...old } = JSON.parse(await readFile(file, 'utf8'));
+  assert.ok(push['acme/web'].may);
+  await writeFile(file, JSON.stringify(old));
+  tokens[OSKAR].fail = 'down';
+  const later = await setup(t, null, { gh: s.fake, dir: s.dir, tokens, keychain: s.keychain });
+  later.clock.now = s.clock.now;
+  await later.later(5);
+  tokens[OSKAR].fail = null;
+  await later.later(61);
+  assert.equal((await later.find('Header')).back, null);
+});

@@ -43,14 +43,15 @@ function reviewOf(node) {
 
 // Who may merge.
 export const mayPush = (permission) => ['ADMIN', 'MAINTAIN', 'WRITE'].includes(permission);
-// Whether a review is still to come: one that was asked for, or that of someone who looked and did not approve. A reviewer
+const isOne = (login, logins) => logins.some((x) => x && x.toLowerCase() === login?.toLowerCase());
+// Whether a review is still to come: one that was asked for, or that of someone else who looked and did not approve. A reviewer
 // the account may not see is a team.
-const owedOf = (node) => Boolean(node.reviewRequests?.nodes.some((r) => r?.requestedReviewer?.__typename !== 'Bot')
-  || node.latestReviews?.nodes.some((r) => r && r.state !== 'APPROVED' && r.author?.__typename !== 'Bot' && r.author?.login !== node.author?.login));
+const owedOf = (node, own) => Boolean(node.reviewRequests?.nodes.some((r) => r?.requestedReviewer?.__typename !== 'Bot')
+  || node.latestReviews?.nodes.some((r) => r?.author && r.state !== 'APPROVED' && r.author.__typename !== 'Bot' && !isOne(r.author.login, [node.author?.login, ...own])));
 
 // What a node of GitHub's answer says: { type, state, checks, review, approvals, owed, yours, may, conflicts, closedAt }. Checks,
-// review and conflicts only while it is open. yours: a review is asked of the user; may: whether the user may merge it, null when that is not known.
-export function statusOf(node) {
+// review and conflicts only while it is open. own: the logins of the user; yours: a review is asked of them; may: whether the user may merge it, null when that is not known.
+export function statusOf(node, own = []) {
   const type = node.__typename === 'PullRequest' ? 'pr' : 'issue';
   const none = { checks: null, review: null, approvals: null, conflicts: false, closedAt: node.closedAt ?? null };
   if (type === 'issue') return { type, state: node.state === 'OPEN' ? 'open' : REASONS[node.stateReason] ?? 'completed', ...none };
@@ -60,8 +61,8 @@ export function statusOf(node) {
     state: node.isDraft ? 'draft' : 'open',
     checks: CHECKS[node.statusCheckRollup?.state] ?? null,
     ...reviewOf(node),
-    owed: owedOf(node),
-    yours: Boolean(node.yours),
+    owed: owedOf(node, own),
+    yours: Boolean(node.reviewRequests?.nodes.some((r) => isOne(r?.requestedReviewer?.login, own))),
     may: node.repository?.viewerPermission ? mayPush(node.repository.viewerPermission) : null,
     // GitHub works this out when asked; until then it is not known.
     conflicts: node.mergeable === 'UNKNOWN' ? null : node.mergeable === 'CONFLICTING',

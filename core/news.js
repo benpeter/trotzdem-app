@@ -17,7 +17,7 @@ const same = (a, b) => a?.toLowerCase() === b?.toLowerCase();
 export function learn(before = {}, node, { time, server, mine }) {
   const own = (login) => mine.some((m) => same(m, login));
   const fresh = new Set();
-  const known = { ...before, ...statusOf(node), read: time, first: before.first ?? server, cursor: server };
+  const known = { ...before, ...statusOf(node, mine), read: time, first: before.first ?? server, cursor: server };
   const found = (kind) => {
     fresh.add(kind);
     return time;
@@ -66,9 +66,9 @@ export function learn(before = {}, node, { time, server, mine }) {
     known.conflictsOld = !before.first;
   }
 
-  // While GitHub works it out again, it is as it was.
+  // While GitHub works it out again, or nobody can say who may merge, it is as it was.
   if (isReady(known)) known.ready = before.ready ?? found('ready');
-  else if (!(known.merge === 'unknown' && before.head === node.headRefOid)) delete known.ready;
+  else if (known.may !== null && !(known.merge === 'unknown' && before.head === node.headRefOid)) delete known.ready;
 
   known.head = node.headRefOid;
   const commits = node.commits?.nodes.map((c) => c.commit) ?? [];

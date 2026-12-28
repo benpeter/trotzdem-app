@@ -149,11 +149,15 @@ test('where the branch asks for no approval, a review someone was asked for stil
   assert.equal(tag(requested('User', 'Team'), reviews('APPROVED')), '#git/ready-to-merge');
   assert.equal(tag(requested('Bot')), '#git/ready-to-merge');
   // The one who was asked waits for nobody, and it is not ready either.
-  assert.equal(tag(requested('User'), { yours: true }), null);
+  const forPriya = statusOf(pr({ mergeStateStatus: 'CLEAN', ...free, reviewRequests: { nodes: [{ requestedReviewer: { __typename: 'User', login: 'Priya' } }] } }), ['priya', null]);
+  assert.equal(gitTag([forPriya]), null);
   // Someone looked and did not approve, or the approval was taken back.
   for (const state of ['COMMENTED', 'DISMISSED']) assert.equal(tag(said(state)), '#git/waiting-for-review', state);
   assert.equal(tag(said('COMMENTED', 'priya')), '#git/ready-to-merge', 'an answer of its author');
   assert.equal(tag(said('COMMENTED', 'copilot', 'Bot')), '#git/ready-to-merge');
+  // With another account of one's own, or by someone who is gone from GitHub.
+  assert.equal(gitTag([statusOf(pr({ mergeStateStatus: 'CLEAN', ...free, ...said('COMMENTED', 'priya-work') }), ['priya', 'priya-work'])]), '#git/ready-to-merge');
+  assert.equal(tag({ latestReviews: { nodes: [{ state: 'COMMENTED', author: null }] } }), '#git/ready-to-merge');
   assert.equal(tag(requested('User'), { statusCheckRollup: { state: 'FAILURE' } }), '#git/checks-failed');
 });
 
