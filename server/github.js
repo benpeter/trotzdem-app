@@ -94,7 +94,7 @@ const lineOf = (t) => t.raw.trimStart().replace(/ \^[a-zA-Z0-9-]+\s*$/, '');
 // (server/gh.js), or null. sources: where what someone wants becomes a task (server/sources.js). onChange: after a round.
 export function createGithub({ api = GITHUB, tasks, repos, settings, save, state, keychain = null, cli = null, sources = null, patience = 20_000, now = Date.now, log = () => {}, onChange = () => {} }) {
   const refsOf = (t) => githubRefs(t, repos());
-  sources?.add('github', (t) => refsOf(t).map((r) => r.key));
+  sources?.add('github', (t) => refsOf(t).map((r) => r.key), () => on() && settings().make.enabled);
   // What is known of each account since the start: { state, sso, refusedBy, expires, fails, until, limited }; of its
   // searches for requests: { apart: one by one, fails, until }; lacks: which kinds it can't ask for, and why.
   const known = new Map();
@@ -493,7 +493,10 @@ export function createGithub({ api = GITHUB, tasks, repos, settings, save, state
           const m = state.make[kind];
           if (m && !r.lacks[kind] && !m.before?.[a.id]) (m.before ??= {})[a.id] = first[kind] ?? [];
           // One that is no longer ready is news when it is again.
-          else if (kind === 'ready' && m && !r.lacks[kind]) m.before[a.id] = m.before[a.id].filter((id) => first[kind]?.includes(id));
+          else if (kind === 'ready' && m && !r.lacks[kind]) {
+            const seen = withoutCommits(r.data.ready.nodes.filter((n) => n?.number).map((n) => `ready ${n.repository.nameWithOwner}#${n.number}`));
+            m.before[a.id] = m.before[a.id].filter((id) => first[kind]?.includes(id) || !seen.includes(id));
+          }
         }
       } catch (e) {
         searchFailed(k, e, works.has(a.id));
@@ -529,7 +532,7 @@ export function createGithub({ api = GITHUB, tasks, repos, settings, save, state
             if (!is) continue;
             x.read = true;
             const word = overWord(x.kind, is, { mine });
-            const later = laterWord(x.kind, is);
+            const later = laterWord(x.kind, is, { mine });
             if (word) gone.push({ id: x.id, word });
             else if (later) gone.push({ id: x.id, word: later, again: true });
           }
@@ -712,7 +715,7 @@ export function createGithub({ api = GITHUB, tasks, repos, settings, save, state
       const [from, to] = [lineOf(before), lineOf(after)];
       const hush = (quiet ?? hushed(before)) && starts(after) && after.tags.includes(WF_TAG) && refsOf(after).length > 0;
       const was = [state.hushed[to], state.back[to]];
-      if (!hush && !was[0]) return null;
+      if (!hush && !was[0] && !hushed(before)) return null;
       const put = async (day, entry) => {
         if (day) state.hushed[to] = day;
         else delete state.hushed[to];
@@ -720,8 +723,15 @@ export function createGithub({ api = GITHUB, tasks, repos, settings, save, state
         else delete state.back[to];
         await state.save();
       };
-      await put(hush ? after.start : null, hush ? was[1] ?? (state.back[from] && { ...state.back[from] }) : was[1]);
-      return () => put(...was);
+      // News of a task is kept by its line: they go along, and back with undo.
+      const take = (a, b) => ((state.back[a] || state.back[b]) && a !== b ? { ...state.back[a], ...state.back[b] } : state.back[a]);
+      await put(hush ? after.start : null, take(to, from));
+      return async () => {
+        const late = take(to, from);
+        await put(...was);
+        if (late && from !== to) state.back[from] = { ...late, ...state.back[from] };
+        await state.save();
+      };
     },
     // Another set of switches: no need to ask GitHub.
     async switched() {

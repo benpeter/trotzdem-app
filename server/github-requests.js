@@ -112,9 +112,11 @@ export function lookup(keys) {
   return { query, node: (data, key) => data[`o${repos.indexOf(key.slice(0, key.indexOf('#')))}`]?.[`n${key.slice(key.indexOf('#') + 1)}`] ?? null };
 }
 
-// The word for a request that is over for now, and comes again: a review was asked for after all.
-export function laterWord(kind, node) {
-  return kind === 'ready' && isOwed(statusOf(node)) ? 'waits for a review' : null;
+// The word for a request that is over for now, and comes again: a review was asked for after all. The rules of the branch are not
+// known here, so one approval is enough to leave it.
+export function laterWord(kind, node, { mine }) {
+  const approved = node.reviewDecision === 'APPROVED' || node.latestOpinionatedReviews?.nodes.some((r) => r?.state === 'APPROVED');
+  return kind === 'ready' && !approved && isOwed(statusOf(node, mine)) ? 'waits for a review' : null;
 }
 
 // The word for a request that is over, or null while it stands.

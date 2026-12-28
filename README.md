@@ -643,7 +643,7 @@ If you write a task of your own about the same pull request or issue later, the 
 
 When the request is over, because you reviewed it, it was merged or it went to someone else, a task you haven't touched goes by itself; a
 message says so, and `⌘Z` brings it back. A task you gave a tier, a date or another text stays and says why the
-request is over. Snoozing it (`s`) is no change: it still goes when the request is over, then without a message.
+request is over. Snoozing it in Trotzdem (`s`) is no change: it still goes when the request is over, then without a message.
 A task to merge goes once the pull request is merged or closed, or when you ask someone for a review after all, and then comes again with the approval; it stays when new commits make it wait again. Trotzdem asks as often as it does for your links, and only reads on GitHub.
 
 If GitHub doesn't let an account ask for one of these, the others go on, and the settings say so under that kind and

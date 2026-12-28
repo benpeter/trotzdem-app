@@ -161,7 +161,7 @@ wait. Finished pull requests are asked for once an hour. The rounds go by the cl
 
 `server/sources.js` makes tasks of what a source says is new. A source answers two questions: what is new for me (`items`, each with
 an id, the key of what it is about and a title), and which of those are over (`gone`, with a word why). It never sees the notes: `sources.js` writes the line, leaves
-it out where an open task has the key already, and takes an untouched line out again when its request is over, with undo.
+it out where an open task has the key already, and takes an untouched line out again when its request is over, with undo, or when the person wrote a task about the same key. A snooze from the app keeps it untouched (`snoozed` there keeps the new line); a snoozed one goes without a word, and `forgetSteps` in `server/api.js` takes it out of the steps of undo.
 Which ids were offered and which lines were made is in `sources.json` next to the settings file, so a deleted task doesn't return.
 GitHub is the first source (`server/github-requests.js`): one search per kind that is on and account, with the requests' own times,
 of which only those after the switch was turned on count. Failed checks and ready to merge have no time: what was so at an account's first look was before. A request that a search no longer finds isn't over for that; it is looked up, and only its state ends it.

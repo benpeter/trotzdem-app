@@ -254,10 +254,18 @@ export function createApi({
     },
   };
 
+  // A change to a task nobody pressed a key on: a snoozed one sleeps on.
+  async function editAside(t, fn) {
+    const patch = await vault.edit(t.id, t.raw, fn);
+    const after = vault.allTasks().find((x) => x.id === t.id);
+    if (after) await github?.changed(t, after);
+    return patch;
+  }
+
   async function clearActive(exceptId) {
     const patches = [];
     for (const t of vault.tasks().filter((x) => x.tags.includes(ACTIVE_TAG) && x.id !== exceptId)) {
-      patches.push(await vault.edit(t.id, t.raw, (l) => setTag(l, ACTIVE_TAG, false)));
+      patches.push(await editAside(t, (l) => setTag(l, ACTIVE_TAG, false)));
     }
     return patches;
   }
@@ -558,8 +566,8 @@ export function createApi({
   async function startDaily() {
     const patches = [];
     for (const t of vault.tasks().filter((x) => x.tags.includes(TOP3_TAG))) {
-      if (t.due && t.due < today()) patches.push(await vault.edit(t.id, t.raw, (l) => setTag(l, TOP3_TAG, false)));
-      else if (!TIERS.some((x) => t.tags.includes(`#${x}`))) patches.push(await vault.edit(t.id, t.raw, (l) => setTag(l, '#now', true)));
+      if (t.due && t.due < today()) patches.push(await editAside(t, (l) => setTag(l, TOP3_TAG, false)));
+      else if (!TIERS.some((x) => t.tags.includes(`#${x}`))) patches.push(await editAside(t, (l) => setTag(l, '#now', true)));
     }
     return patches;
   }
@@ -570,15 +578,20 @@ export function createApi({
     const back = (undo) => ({ undo, path: before.path, before: [], after: [] });
     const task = vault.allTasks().find((t) => t.id === touched) ?? null;
     const patches = [];
+    // One that a source made goes by itself, so nobody has to begin with it.
+    const managed = Boolean(sources?.manages(before));
     if (task) {
       await memory.follow(before, task);
+      if (action === 'start') {
+        const undoSnooze = await sources?.snoozed(before, task);
+        if (undoSnooze) patches.push(back(undoSnooze));
+      }
       const undo = await github?.changed(before, task, { start: true, until: false }[action] ?? null);
       if (undo) patches.push(back(undo));
     }
     const known = memory.get(before) ?? {};
     if (action === 'done') return { patches: memory.get(before) || memory.picked(before) ? [...patches, back(await memory.set(before, null, { answered: true }))] : patches };
-    // One that a source made goes by itself, so nobody has to begin with it.
-    const snoozed = action === 'start' && task && value > today() && value !== before.start && !before.tags.includes(WF_TAG) && !sources?.manages(before);
+    const snoozed = action === 'start' && task && value > today() && value !== before.start && !before.tags.includes(WF_TAG) && !managed;
     const answered = ANSWERS.includes(action) && memory.picked(before);
     if (!snoozed && !answered) return { patches };
     const snoozes = (known.snoozes ?? 0) + (snoozed ? 1 : 0);
@@ -794,6 +807,20 @@ export function createApi({
     if (undoStack.length > 50) undoStack.shift();
   }
 
+  // The steps of undo that made a task what it was, once it is gone without a word: they have nothing to take back any more.
+  function forgetSteps({ path, raw }) {
+    let line = raw;
+    for (let i = undoStack.length - 1; i >= 0; i -= 1) {
+      const step = undoStack[i];
+      const p = step.find((x) => x.path === path && !x.undo && x.after?.length === 1 && x.after[0] === line && x.before?.length === 1);
+      if (!p) continue;
+      [line] = p.before;
+      const rest = step.filter((x) => x !== p);
+      if (rest.some((x) => !x.undo)) undoStack[i] = rest;
+      else undoStack.splice(i, 1);
+    }
+  }
+
   // The way of the sources to the notes (server/sources.js).
   const notes = {
     // A pin names a task by its block id, so the line gets it before it is written.
@@ -808,7 +835,10 @@ export function createApi({
     // quiet: it is not in view, so nothing is said and ⌘Z has nothing to do with it.
     async drop(task, word, onUndo, { quiet = false } = {}) {
       const { patches } = await remove(task.id, task.raw, { processed: false });
-      if (quiet) return;
+      if (quiet) {
+        forgetSteps(task);
+        return;
+      }
       const last = now() - acted < JUST_NOW && undoStack.length > 0;
       undoStack.splice(last ? -1 : undoStack.length, 0, [...patches, { undo: onUndo, path: task.path, raw: task.raw }]);
       went = { id: randomUUID(), text: displayText(task), word, undo: !last };

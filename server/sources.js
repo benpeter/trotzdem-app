@@ -34,7 +34,7 @@ function oldIds({ offered, made }) {
 }
 
 // Per source: offered, the requests that had their turn { id: when last seen }, and made, the tasks written for them
-// { key: { line, ids: the requests it stands for, kinds: of each, gone: why, kept, copies: the block ids of copies, which are nobody's } }. In a file next to the settings, not in the notes: a
+// { key: { line, ids: the requests it stands for, kinds: of each, gone: why, again: for now only, kept, copies: the block ids of copies, which are nobody's } }. In a file next to the settings, not in the notes: a
 // task that was deleted stays away.
 export async function openOffers(file) {
   const state = { sources: {} };
@@ -86,12 +86,18 @@ export function lineFor({ lead = null, title, name, url, set = {} }, today) {
 export function createSources({ notes, tasks, state, today, now = Date.now, log = () => {} }) {
   const of = (source) => (state.sources[source] ??= { offered: {}, made: {} });
   const finders = new Map();
-  // As it was written, with nothing under it. A snooze only says when to show it.
-  const awake = (line) => setDate(line, 'start', null);
-  const untouched = (t, made) => (t.raw === made.line || awake(t.raw) === awake(made.line)) && !t.where && !t.under;
-  // The source that made a task and takes it out again when nobody waits for it, unless someone wanted it back.
-  const manages = (task) => Object.entries(state.sources).find(([source, { made }]) => finders.get(source)?.(task)
-    .some((k) => made[k] && !made[k].gone && !made[k].kept && untouched(task, made[k])))?.[0] ?? null;
+  // Exactly as it was written, or snoozed since (snoozed), with nothing under it.
+  const untouched = (t, made) => t.raw === made.line && !t.where && !t.under;
+  const madeFor = (task, pick) => {
+    for (const [source, { made }] of Object.entries(state.sources)) {
+      const k = finders.get(source)?.keysOf(task).find((x) => made[x] && pick(made[x], source));
+      if (k) return { source, m: made[k] };
+    }
+    return null;
+  };
+  const managed = (task) => madeFor(task, (m, source) => !m.gone && !m.kept && untouched(task, m) && finders.get(source).watches());
+  // Brought back with undo, also when it was made again since: it stays from then on.
+  const wanted = (source, key, m) => { (of(source).made[key] ??= m).kept = true; return state.save(); };
   // Takes a task out, without a word when it is snoozed: nobody sees it. False when it was edited just now.
   async function drop(task, word, onUndo) {
     try {
@@ -104,7 +110,7 @@ export function createSources({ notes, tasks, state, today, now = Date.now, log 
   }
 
   async function round(source, { items = [], gone = [] }) {
-    const keysOf = finders.get(source);
+    const { keysOf } = finders.get(source);
     const { offered, made } = of(source);
     const time = now();
     const met = [];
@@ -114,14 +120,19 @@ export function createSources({ notes, tasks, state, today, now = Date.now, log 
     for (const item of items) {
       const known = offered[item.id] !== undefined;
       offered[item.id] = time;
-      if (known) continue;
+      if (known) {
+        // It was over for now only, and its task is still there.
+        const m = made[item.key];
+        if (m?.again && m.ids.includes(item.id)) Object.assign(m, { gone: null, again: false });
+        continue;
+      }
       const have = open.filter((x) => x.keys.includes(item.key));
       if (have.length) {
         met.push(...have.map(({ task }) => ({ item, task })));
         if (made[item.key]) {
           if (!made[item.key].ids.includes(item.id)) made[item.key].ids.push(item.id);
           made[item.key].kinds[item.id] = item.kind ?? null;
-          made[item.key].gone = null;
+          Object.assign(made[item.key], { gone: null, again: false });
         }
         continue;
       }
@@ -136,27 +147,33 @@ export function createSources({ notes, tasks, state, today, now = Date.now, log 
     for (const { id, word, again } of gone) {
       const [key, m] = Object.entries(made).find(([, x]) => x.ids.includes(id)) ?? [];
       if (!m) continue;
-      if (again) delete offered[id];
       if (m.ids.length > 1) {
         m.ids = m.ids.filter((x) => x !== id);
         continue;
       }
-      if (m.gone) continue;
-      m.gone = word;
+      if (m.gone && !m.again) continue;
+      Object.assign(m, { gone: word, again: Boolean(again) });
       const task = tasks().find((t) => untouched(t, m) && keysOf(t).includes(key));
       if (!task || m.kept) continue;
-      if (await drop(task, word, () => { m.kept = true; offered[id] ??= time; return state.save(); })) dropped += 1;
-      // Edited just now: the next round sees whether it is the person's.
-      else m.gone = null;
+      if (await drop(task, word, () => { offered[id] ??= time; return wanted(source, key, m); })) {
+        dropped += 1;
+        // A deleted one stays away, this one does not.
+        if (again) delete offered[id];
+      } else {
+        // Edited just now: the next round sees whether it is the person's.
+        Object.assign(m, { gone: null, again: false });
+      }
     }
-    // One gives way to a task the person wrote about the same.
+    // One gives way to a task the person wrote about the same. No such task is one that a source made and the person changed: it
+    // is about something that has no unchanged one.
     const list = tasks().map((task) => ({ task, keys: keysOf(task) }));
+    const own = (t) => !managed(t) && !madeFor(t, (m) => m.copies?.includes(t.blockId) || !tasks().some((x) => untouched(x, m)));
     for (const [key, m] of Object.entries(made)) {
       if (m.gone || m.kept) continue;
       const about = list.filter((x) => x.keys.includes(key)).map((x) => x.task);
       const task = about.find((t) => untouched(t, m));
-      if (!task || !about.some((t) => t !== task && !manages(t) && !m.copies?.includes(t.blockId))) continue;
-      if (!await drop(task, 'you have a task of your own for it', () => { made[key] = { ...m, kept: true }; return state.save(); })) continue;
+      if (!task || !about.some((t) => t !== task && own(t))) continue;
+      if (!await drop(task, 'you have a task of your own for it', () => wanted(source, key, m))) continue;
       delete made[key];
       dropped += 1;
     }
@@ -175,9 +192,9 @@ export function createSources({ notes, tasks, state, today, now = Date.now, log 
 
   let last = Promise.resolve();
   return {
-    // keysOf: what a task is about, as the items of this source call it.
-    add(source, keysOf) {
-      finders.set(source, keysOf);
+    // keysOf: what a task is about, as the items of this source call it; watches: whether it still looks after its tasks.
+    add(source, keysOf, watches = () => true) {
+      finders.set(source, { keysOf, watches });
     },
     // One after the other. Resolves with { met: the new requests about tasks that are there already, [{ item, task }], each of several }.
     take(source, news) {
@@ -200,7 +217,7 @@ export function createSources({ notes, tasks, state, today, now = Date.now, log 
     // Takes out the tasks of a source that nobody touched; resolves with how many. count: only says it.
     release(source, word, { count = false } = {}) {
       const mine = last.catch(() => {}).then(async () => {
-        const keysOf = finders.get(source);
+        const { keysOf } = finders.get(source);
         let n = 0;
         for (const [key, m] of Object.entries(of(source).made)) {
           const task = tasks().find((t) => untouched(t, m) && keysOf(t).includes(key));
@@ -215,23 +232,33 @@ export function createSources({ notes, tasks, state, today, now = Date.now, log 
     },
     // The requests whose tasks are still open.
     live(source) {
-      return Object.entries(of(source).made).filter(([, m]) => !m.missing && !m.gone).flatMap(([key, m]) => m.ids.map((id) => ({ id, key, kind: m.kinds[id] })));
+      return Object.entries(of(source).made).filter(([, m]) => !m.missing && (!m.gone || m.again)).flatMap(([key, m]) => m.ids.map((id) => ({ id, key, kind: m.kinds[id] })));
     },
     // Why nobody waits for this task any more, or null.
     gone(task) {
       for (const [source, { made }] of Object.entries(state.sources)) {
-        const key = finders.get(source)?.(task).find((k) => made[k]?.gone && !made[k].copies?.includes(task.blockId));
+        const key = finders.get(source)?.keysOf(task).find((k) => made[k]?.gone && !made[k].copies?.includes(task.blockId));
         if (key) return made[key].gone;
       }
       return null;
     },
     // Whether a source made a task about the same, so a copy of this one needs a block id; and that a copy has it.
-    knows: (task) => Object.entries(state.sources).some(([source, { made }]) => finders.get(source)?.(task).some((k) => made[k])),
+    knows: (task) => Object.entries(state.sources).some(([source, { made }]) => finders.get(source)?.keysOf(task).some((k) => made[k])),
     async copied(task, blockId) {
-      for (const [source, { made }] of Object.entries(state.sources)) for (const k of finders.get(source)?.(task) ?? []) if (made[k]) (made[k].copies ??= []).push(blockId);
+      for (const [source, { made }] of Object.entries(state.sources)) for (const k of finders.get(source)?.keysOf(task) ?? []) if (made[k]) (made[k].copies ??= []).push(blockId);
       await state.save();
     },
-    manages,
+    // The source that made this task and takes it out again when nobody waits for it, or null.
+    manages: (task) => managed(task)?.source ?? null,
+    // It was snoozed in the app: that is no change of the person's. Resolves with what undoes it, or null.
+    async snoozed(before, after) {
+      const m = managed(before)?.m;
+      if (!m) return null;
+      const { line } = m;
+      m.line = after.raw;
+      await state.save();
+      return () => { m.line = line; return state.save(); };
+    },
     forget(source) {
       delete state.sources[source];
       finders.delete(source);
