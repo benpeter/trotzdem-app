@@ -203,6 +203,24 @@ const NOT_ALLOWED = { type: 'FORBIDDEN', message: 'Resource not accessible by pe
 const LINKED = '- [ ] Look at [acme/web#9](https://github.com/acme/web/pull/9) #now\n';
 const failing = (n, x) => about(n, pr({ headRefOid: 'c2', statusCheckRollup: { state: 'FAILURE' }, ...x }));
 
+test('of a waiting task and its copy both come back when a review is asked for again, and only the copy that waits when the original doesn’t', async (t) => {
+  const s = await setup(t, { nodes: { 'acme/web#1': pr() } });
+  s.asks.review = [review(1)];
+  await s.later();
+  const act = async (action, i = 0) => { const { id, raw } = s.vault.tasks()[i]; assert.equal((await s.call('POST', '/api/act', { items: [{ id, raw }], action })).status, 200); };
+  await act('wf');
+  await act('duplicate');
+  const back = () => s.vault.tasks().map((x) => s.github.back(x));
+  assert.deepEqual(back(), [null, null]);
+  s.asks.review = [review(1, { id: 'rr2', at: '2026-12-15T09:09:00Z' })];
+  await s.later();
+  assert.deepEqual([back().every(Boolean), s.vault.tasks().length], [true, 2]);
+  await act('wf');
+  s.asks.review = [review(1, { id: 'rr3', at: '2026-12-15T09:14:00Z' })];
+  await s.later();
+  assert.deepEqual([back().map(Boolean), s.vault.tasks().length], [[false, true], 2]);
+});
+
 test('one kind GitHub refuses takes neither the other kinds nor the links with it, and the settings know which', async (t) => {
   for (const [broken, why] of [[NOT_ALLOWED, 'right'], [{ type: 'FORBIDDEN', message: 'Resource protected by organization SAML enforcement.', extensions: { saml_failure: true } }, 'sso'], [{ message: 'Something went wrong' }, 'failed'], [{ status: 502 }, 'failed'], ['slow', 'failed']]) {
     const nodes = { 'acme/web#9': pr() };

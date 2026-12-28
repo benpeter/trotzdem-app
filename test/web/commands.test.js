@@ -406,3 +406,13 @@ test('PRs ready to merge: in the menu with GitHub on, found by its words', () =>
   assert.equal(found('merge', { github: true })[0], 'PRs ready to merge');
   assert.ok(found('pull request', { github: true }).includes('PRs ready to merge'));
 });
+
+test('⌘D duplicates: in the command palette and the list of keys, for finished tasks too, not for the first tasks', () => {
+  assert.equal(BY_KEY.get('⌘d'), 'duplicate');
+  assert.equal(names().duplicate, 'Duplicate the task');
+  assert.equal(names({ items: [task(), task({ id: 'a:2' })] }).duplicate, 'Duplicate the tasks');
+  assert.equal(names({ item: { done: true } }).duplicate, 'Duplicate the task');
+  assert.equal(names({ items: [] }).duplicate, undefined);
+  assert.equal(names({ item: { blockId: 'tour-new' } }).duplicate, undefined);
+  assert.match(read('README.md'), /\| `⌘D` \|/);
+});

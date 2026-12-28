@@ -12,6 +12,7 @@ import {
   cancel, complete, displayText, newTaskLine, parseTaskLine, setArea, setBlockLink, setDate, setPriority, setProject, setRecurrence, setStatus, setTag,
   setTier,
 } from '../core/task.js';
+import { copyOf } from '../core/copy.js';
 import { completeRepeating } from '../core/recurrence.js';
 import { areaFromPath, inTroScope, isAreaName } from '../core/rules.js';
 import { bulletOf, childIndent, nested, outdent, reindent, whereLine } from '../core/where.js';
@@ -139,7 +140,8 @@ export function createApi({
       return { was: id, now: now ? itemOf(now.id) : null };
     });
   };
-  const written = (patches) => new Set(patches.map((p) => `${p.path}:${p.line}`));
+  // What copies wrote, or took out again, changed no task.
+  const written = (patches) => new Set(patches.filter((p) => !p.copy).map((p) => `${p.path}:${p.line}`));
   const view = (name, filter = {}, patches = []) => {
     const v = placed(name, filter);
     return filter.held ? { ...v, held: heldNow(filter.held, written(patches)) } : v;
@@ -393,6 +395,25 @@ export function createApi({
     if (isInbox(t) && now && !isInbox(now)) patches.push(...(await stamp('process')));
     return { patches, touched: `${p.path}:${first}` };
   }
+
+  // A copy of the task with what is under it, right below. One of a task that a source made, or that the memory knows something of,
+  // gets a block id: by its text it would be taken for the original.
+  async function duplicate(id, raw) {
+    const t = taskAt(id, raw);
+    const lines = linesOf(t.path);
+    const last = t.line + nested(lines, t.line);
+    const copy = copyOf(lines, t, vault.allTasks().filter((x) => x.path === t.path), { today: today(), types: vault.statusTypes });
+    for (const x of copy) {
+      const known = x.from && { made: sources?.knows(x.from), kept: memory.get(x.from) || memory.picked(x.from) };
+      if (!known?.made && !known?.kept) continue;
+      const blockId = freeId(t.path);
+      x.line = setBlockLink(x.line, blockId);
+      if (known.made) await sources.copied(x.from, blockId);
+      if (known.kept) await memory.apart(blockId);
+    }
+    const patch = await vault.replace(t.path, last, [lines[last]], [lines[last], ...copy.map((x) => x.line)]);
+    return { patches: [{ ...patch, raw, copy: true }], touched: `${t.path}:${last + 1}`, copies: [{ of: t.id, id: `${t.path}:${last + 1}`, size: copy.length }] };
+  }
   const blockIdOf = (line) => line.match(/ \^([a-zA-Z0-9-]+)\s*$/)?.[1] ?? null;
   // The links [[note#^id]] of a line that name the note `from` ('' for its own) and an id that is meant, to another note.
   const relink = (line, from, meant, to) => line.replace(/\[\[([^\]|#]*)#\^([a-zA-Z0-9-]+)(\|[^\]]*)?\]\]/g, (all, name, id, label = '') => {
@@ -435,14 +456,20 @@ export function createApi({
     return patches;
   }
 
+  // A block id that isn't in the note.
+  function freeId(path) {
+    const text = vault.text(path) ?? '';
+    let blockId;
+    do blockId = newId(); while (text.includes(`^${blockId}`));
+    return blockId;
+  }
+
   // The task's block id, and the patch that adds one (^tro-…) when it has none.
   async function ensureBlockId(id, raw) {
     const t = parseTaskLine(raw);
     need(t, 'not a task line');
     if (t.blockId) return { blockId: t.blockId, patches: [] };
-    const text = vault.text(pathOf(id)) ?? '';
-    let blockId;
-    do blockId = newId(); while (text.includes(`^${blockId}`));
+    const blockId = freeId(pathOf(id));
     return { blockId, patches: [await vault.edit(id, raw, (l) => setBlockLink(l, blockId))] };
   }
 
@@ -578,7 +605,8 @@ export function createApi({
       return { patches: [{ undo, path: t.path, raw: t.raw, before: [], after: [] }], touched: t.id };
     }
     const r = await change(what);
-    if (!before) return r;
+    // What is remembered of a task stays with the original.
+    if (!before || what.action === 'duplicate') return r;
     const { patches, ask = null } = await note(before, what.action, what.value, r.touched);
     return { ...r, patches: [...r.patches, ...patches], ask };
   }
@@ -591,6 +619,7 @@ export function createApi({
     if (action === 'where') return where(id, raw, value);
     if (action === 'step') return where(id, raw, value, { step: true });
     if (action === 'delete') return remove(id, raw);
+    if (action === 'duplicate') return duplicate(id, raw);
     if (action === 'sub') return addSub(id, raw, value, set);
     if (action === 'move') return move(id, raw, value ?? null);
     // A task that is back from waiting waits on, until the next news (server/github.js). The note stays as it is, but for
@@ -667,22 +696,33 @@ export function createApi({
       const all = new Map(vault.allTasks().map((t) => [t.id, t]));
       items = [...new Map(items.flatMap((x) => [x, ...(taskAt(x?.id, x?.raw).subs?.open ?? []).map((id) => all.get(id))]).map((x) => [x.id, { id: x.id, raw: x.raw }])).values()];
     }
-    // What is under one that moves goes with it.
-    if (action === 'move') items = items.filter((x) => !taskAt(x?.id, x?.raw).parents.some((id) => items.some((y) => y.id === id)));
+    // What is under one that moves or is copied goes with it.
+    if (['move', 'duplicate'].includes(action)) items = items.filter((x) => !taskAt(x?.id, x?.raw).parents.some((id) => items.some((y) => y.id === id)));
     // From the last line up, so the lines of the others hold.
     const lineOf = (item) => Number(String(item?.id).split(':').at(-1));
-    const list = action === 'delete' || subs ? [...items].sort((a, b) => lineOf(b) - lineOf(a)) : items;
+    const list = ['delete', 'duplicate'].includes(action) || subs ? [...items].sort((a, b) => lineOf(b) - lineOf(a)) : items;
     const patches = [];
     const touched = [];
+    const copies = [];
     try {
       for (const item of list) {
         const r = await act({ id: item?.id, raw: item?.raw, action, value: item && 'value' in item ? item.value : value, create });
         patches.push(...r.patches);
         touched.push(r.touched);
+        if (!r.copies) continue;
+        // The ones below it in the note moved down.
+        const [{ size, ...copy }] = r.copies;
+        for (const x of copies.filter((y) => pathOf(y.id) === pathOf(copy.id))) for (const k of ['of', 'id']) x[k] = `${pathOf(x[k])}:${lineOf({ id: x[k] }) + size}`;
+        copies.push(copy);
       }
     } catch (e) {
       await takeBack(patches);
       throw e;
+    }
+    if (action === 'duplicate') {
+      const order = items.map((x) => pathOf(x.id));
+      copies.sort((a, b) => order.indexOf(pathOf(a.id)) - order.indexOf(pathOf(b.id)) || lineOf(a) - lineOf(b));
+      return { patches, touched: copies.map((x) => x.id), copies, count: list.length };
     }
     return { patches, touched, count: list.length };
   }
@@ -1017,13 +1057,13 @@ export function createApi({
     'POST /api/act': async ({ body }) => {
       viewName(body?.view);
       const before = ['pause', 'activate'].includes(body?.action) ? activeTask() : null;
-      const { patches, touched, ask, count } = body?.items !== undefined ? await actAll(body) : await act(body ?? {});
+      const { patches, touched, ask, count, copies } = body?.items !== undefined ? await actAll(body) : await act(body ?? {});
       // steps: the page asks for the first small step. Once per task.
       const step = body?.steps && ask ? itemOf(ask) : null;
       if (step) await memory.asked(vault.tasks().find((t) => t.id === ask));
       const { patches: more, ticked } = await stepOf(body.action, touched);
       remember([...patches, ...more], body?.join ? body.items ?? [body] : null);
-      return { ...viewWith(touched, body?.view, filterOf(body?.filter), patches), left: leftNow(before), ticked, step, ...(count && { count }) };
+      return { ...viewWith(touched, body?.view, filterOf(body?.filter), patches), left: leftNow(before), ticked, step, ...(count && { count }), ...(copies && { copies: copies.map(({ of, id }) => ({ of, id })) }) };
     },
     // Finishes the active task, for Siri and Shortcuts (mac/intents.swift): its text, or null when there is none.
     'POST /api/done': async () => {
@@ -1175,8 +1215,8 @@ export function createApi({
       // The tasks that left the list to wait and the ones that were deleted or moved, so the page selects them again: those before
       // the lines that changed around them.
       const was = patches.some((p) => p.undo || p.follow || p.raw) ? [...patches].sort((a, b) => Boolean(b.raw) - Boolean(a.raw)).flatMap((p) => (p.raw ? [p.raw] : p.before).map((raw) => ({ path: p.path, raw }))) : [];
-      const back = was.map((p) => vault.tasks().find((t) => t.path === p.path && t.raw === p.raw)?.id).filter(Boolean);
-      return viewWith([...new Set(back)], body?.view, filterOf(body?.filter), patches);
+      const back = was.map((p) => vault.allTasks().find((t) => t.path === p.path && t.raw === p.raw)?.id).filter(Boolean);
+      return { ...viewWith([...new Set(back)], body?.view, filterOf(body?.filter), patches), back: [...new Set(back)] };
     },
   };
 

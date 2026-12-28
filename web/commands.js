@@ -26,6 +26,8 @@ const one = (c) => c.items.length === 1;
 const all = (c, has) => some(c) && c.items.every(has);
 // Finished ones: they can be opened again and looked at.
 const over = (c) => all(c, (t) => t.done);
+// The first tasks of a new folder.
+export const ofTour = (t) => /^tour-/.test(t.blockId ?? '');
 const isBack = (t) => Boolean(t?.news || t?.ask);
 const inReview = (c) => Object.values(REVIEW_KEYS).includes(c.screen);
 
@@ -66,6 +68,7 @@ export const COMMANDS = [
   { id: 'linkBack', group: 'task', keys: ['ArrowLeft'], key: '←', name: 'Back one link', words: 'highlight previous', when: (c) => one(c) && Boolean(c.at) },
   { id: 'copy', group: 'task', keys: ['⌘c'], key: '⌘C', name: 'Copy the text', hint: 'copy', when: some },
   { id: 'copyLink', group: 'task', keys: ['⇧⌘c'], key: '⇧⌘C', name: 'Copy a link to the task', words: 'url tro', when: some },
+  { id: 'duplicate', group: 'task', keys: ['⌘d'], key: '⌘D', name: (c) => (c.marked ? 'Duplicate the tasks' : 'Duplicate the task'), words: 'copy clone again template', when: (c) => some(c) && !c.items.every(ofTour) },
   { id: 'undo', group: 'task', keys: ['⌘z'], key: '⌘Z', name: 'Undo', hint: 'undo', words: 'back revert', when: (c) => c.undo },
   { id: 'down', keys: ['ArrowDown', 'j', 'J', 'Tab'], key: '↓', menu: false },
   { id: 'up', keys: ['ArrowUp', 'k', 'K', '⇧Tab'], key: '↑', menu: false },
@@ -301,6 +304,7 @@ export const HELP = [
   { group: 'task', id: 'move', text: 'Move task under another, or to the top level' },
   { group: 'task', id: 'copy', text: 'Copy task text' },
   { group: 'task', id: 'copyLink', text: 'Copy link to task' },
+  { group: 'task', id: 'duplicate', text: 'Duplicate task with its subtasks' },
   { group: 'task', id: 'undo', text: 'Undo last change' },
   { group: 'task', id: 'note', keys: 'o ⌘⏎', text: 'Open task note or highlighted link' },
   { group: 'task', id: 'link', text: ({ slack }) => `Open mail, ${slack ? 'Slack, ' : ''}web or GitHub link` },

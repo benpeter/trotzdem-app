@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createHeld, keepPlace, withSubtasks } from '../../web/held.js';
 import { BY_KEY } from '../../web/commands.js';
+import { movedId } from '../../core/views.js';
 
 const js = readFileSync(new URL('../../web/app.js', import.meta.url), 'utf8');
 const t = (n, x = {}) => ({ id: `a.md:${n}`, path: 'a.md', raw: `- [ ] Task ${n}`, text: `Task ${n}`, ...x });
@@ -122,4 +123,41 @@ test('a parent that is held keeps the subtasks shown under it', () => {
   const rows = [t(1), t(2, { depth: 1 }), t(3, { depth: 2 }), t(4), t(5, { depth: 1 })];
   assert.deepEqual(withSubtasks([rows[0]], [s('now', ...rows)]).map((x) => x.id), ['a.md:1', 'a.md:2', 'a.md:3']);
   assert.deepEqual(withSubtasks([rows[1], rows[2]], [s('now', ...rows)]).map((x) => x.id), ['a.md:2', 'a.md:3']);
+});
+
+test('a copy stands below its original with its subtasks, until the cursor leaves it', () => {
+  const h = createHeld();
+  const sub = (n, x) => t(n, { depth: 1, ...x });
+  const shown = h.show('list', view(s('top3', t(1), sub(2)), s('now', t(5))));
+  // In the note 3 and 4 are the copy; the view has it where it belongs.
+  const next = view(s('top3', t(1), sub(2)), s('now', t(5), t(3), sub(4)), s('today', t(4, { of: 'Task 3' })));
+  const now = h.place('list', h.show('list', next, shown), [{ of: 'a.md:1', item: t(3) }]);
+  assert.deepEqual(list(now.sections), ['top3: 1 2 3 4', 'now: 5']);
+  assert.deepEqual(now.sections[0].tasks.map((x) => x.depth ?? 0), [0, 1, 0, 1]);
+  assert.deepEqual(['a.md:3', 'a.md:4', 'a.md:1'].map(h.has), [true, true, false]);
+  // It stays there when something else changes meanwhile.
+  assert.deepEqual(list(h.show('list', { ...next, held: [{ was: 'a.md:3', now: t(3) }, { was: 'a.md:4', now: t(4) }] }, now).sections), ['top3: 1 2 3 4', 'now: 5']);
+  assert.equal(now.sections[0].tasks[2].copied, null, 'its tier is shown once it is another');
+  assert.equal(h.letGo().sections.length, 3);
+});
+
+test('a copy the list has no place for shows all the same, below the original or over the list', () => {
+  const h = createHeld();
+  const done = view(s('Mon', t(1), t(9)));
+  assert.deepEqual(list(h.place('list', done, [{ of: 'a.md:1', item: t(2) }]).sections), ['Mon: 1 2 9']);
+  // The original is the task one works on, which is in no section.
+  const card = h.place('list', view(s('now', t(5), t(2))), [{ of: 'a.md:1', item: t(2) }]);
+  assert.deepEqual([list(card.sections), card.sections[0].title], [['copy: 2', 'now: 5'], 'Copy']);
+  // Listed twice: where the cursor is. Under a parent it stays indented there.
+  const twice = view(s('today', t(1, { of: 'Plan' })), s('now', t(8), t(1, { depth: 1 })));
+  const at = h.place('list', twice, [{ of: 'a.md:1', item: t(2) }], 'now');
+  assert.deepEqual([list(at.sections), at.sections[1].tasks[2].depth], [['today: 1', 'now: 8 1 2'], 1]);
+  assert.deepEqual(list(h.place('list', view(s('now', t(1), t(3), t(2), t(4))), [{ of: 'a.md:1', item: t(2) }, { of: 'a.md:3', item: t(4) }]).sections), ['now: 1 2 3 4']);
+});
+
+test('of two tasks with the same line each stays itself when lines come above them', () => {
+  const same = (n) => t(n, { raw: '- [ ] Same' });
+  assert.equal(movedId('a.md:2', [same(1), same(2)], [t(1), same(2), same(3)]), 'a.md:3');
+  assert.equal(movedId('a.md:1', [same(1), same(2)], [t(1), same(2), same(3)]), 'a.md:2');
+  assert.equal(movedId('a.md:1', [same(1)], [same(1), same(2)]), 'a.md:1', 'the copy that was just made');
 });

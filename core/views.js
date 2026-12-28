@@ -194,8 +194,13 @@ function settled(sections, { pool, all, item, filter = {}, claims = [] }) {
 
 // Ids are lines, so a line that comes or goes moves the tasks below it: the id a row has now, found by
 // its line text. before, after: the rows of the last view and of this one.
+const lineAt = (t) => Number(t.id.slice(t.id.lastIndexOf(':') + 1));
 export function movedId(id, before, after) {
   const was = before.find((t) => t.id === id);
+  // Two with the same line, as a task and its copy: each stays the first or the second of them.
+  const twins = (list) => [...new Map(list.filter((t) => t.path === was?.path && t.raw === was?.raw).map((t) => [t.id, t])).values()].sort((a, b) => lineAt(a) - lineAt(b));
+  const [then, now] = [twins(before), twins(after)];
+  if (then.length > 1 && then.length === now.length) return now[then.findIndex((t) => t.id === id)].id;
   if (!was || after.some((t) => t.id === id && t.raw === was.raw)) return id;
   return after.find((t) => t.path === was.path && t.raw === was.raw)?.id ?? id;
 }
