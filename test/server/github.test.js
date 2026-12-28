@@ -64,8 +64,10 @@ async function setup(t, note, { nodes, tokens, on = true, add = Object.keys(toke
     accounts: async () => (await call('GET', '/api/settings')).body.github.accounts,
     states: async () => (await all()).flatMap((x) => x.refs.filter((r) => r.state).map((r) => `${r.key} ${r.state}`)),
     later: async (minutes, opts = { all: true }) => { clock.now += minutes * 60_000; fake.requests.length = 0; await github.check(opts); },
+    // One that is not on the home view too.
+    any: async (text) => (await call('GET', '/api/view', null, { view: 'all' })).body.sections.flatMap((x) => x.tasks).find((x) => x.text.startsWith(text)),
     act: async (text, action, value) => {
-      const x = await s.find(text);
+      const x = (await s.find(text)) ?? await s.any(text);
       const r = await post('/api/act', { id: x.id, raw: x.raw, action, value });
       assert.equal(r.status, 200, r.body.error);
       return r;
@@ -777,11 +779,11 @@ test('snoozed: a review, a merge or a comment after that brings it back, and say
   assert.equal((await s.find('Footer')).back, 'merged');
 });
 
-test('snoozed between a comment and the check that finds it: that is no news; the next comment is', async (t) => {
+test('waiting until a day, set between a comment and the check that finds it: that is no news; the next comment is', async (t) => {
   const s = await setup(t, waiting, one());
   s.nodes['acme/web#1'].news = [comment('a', 'leo', minute(1))];
   s.clock.now += 2 * 60_000;
-  await s.act('Header', 'start', '2027-01-04');
+  await s.act('Header', 'until', '2027-01-04');
   await s.later(3);
   assert.equal((await s.find('Header')) ?? null, null);
   s.nodes['acme/web#1'].news.push(comment('b', 'mira', minute(6)));
@@ -867,15 +869,15 @@ test('s hides a waiting task until its day, whatever happens; on that day it say
   await s.later(5);
   assert.equal((await s.find('Header')).back, '1 comment');
   await s.act('Header', 'start', '2026-12-22');
-  assert.equal((await s.find('Header')).back, null);
+  assert.deepEqual([await s.find('Header'), (await s.any('Header')).back], [undefined, null]);
   news.push(comment('c2', 'mira', '2026-12-15T09:08:00Z'));
   s.nodes['acme/web#1'] = pr({ news, reviewDecision: 'CHANGES_REQUESTED' });
   await s.later(5);
-  assert.equal((await s.find('Header')).back, null);
+  assert.deepEqual([await s.find('Header'), (await s.any('Header')).back], [undefined, null]);
   // Another change to it leaves it asleep, and so does a restart.
   await s.act('Header', 'priority', '1');
   await s.later(5);
-  assert.equal((await s.find('Header')).back, null);
+  assert.deepEqual([await s.find('Header'), (await s.any('Header')).back], [undefined, null]);
   s.today = '2026-12-22';
   s.clock.now = Date.parse('2026-12-22T09:00:00Z');
   await s.later(5);
@@ -890,7 +892,7 @@ test('w until a day listens all the while, also on a task that was snoozed; undo
   await s.later(5);
   assert.equal((await s.find('Header')).back, '1 comment');
   await s.act('Header', 'start', '2026-12-22');
-  assert.equal((await s.find('Header')).back, null);
+  assert.equal(await s.find('Header'), undefined);
   await s.post('/api/undo', {});
   assert.equal((await s.find('Header')).back, '1 comment');
 });

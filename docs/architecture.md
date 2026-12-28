@@ -149,7 +149,8 @@ last answer, by GitHub's clock. The last states, those accounts and since when e
 task are in `github.json` next to the settings file. A task is back by its line without the block id, so any change to
 it ends that, and undo brings it back; so does something new. `keep` (`w`) moves the time from which news counts to
 what the user saw. `asleep` in that file says since when a waiting task has a start date to come: until then only what
-happened later, by GitHub's times, brings it back. Conflicts have no time there; those found at the first look are old.
+happened later, by GitHub's times, brings it back. `hushed` has those snoozed with `s` (the action `start`; `w` and a day is `until`): nothing brings them back before that date. It goes by the line and the
+date, and `changed` takes it along when the task is changed in the app; a line changed elsewhere listens again. Conflicts have no time there; those found at the first look are old.
 Without an account GitHub CLI is asked for the names of its accounts, to offer them, never for a token. Whether a pull request is approved is worked out in `core/github.js`
 from GitHub's decision, the number of approvals the branch asks for (its protection and rulesets) and the current
 reviews of people who can write; never from what the user may do. The label a task gets from its pull requests (`#git/…`, `gitTag` there) needs GitHub's `mergeStateStatus`

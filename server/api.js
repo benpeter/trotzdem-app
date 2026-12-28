@@ -45,7 +45,7 @@ const RULE_RE = /^every [a-zA-Z0-9, !]+$/i;
 const SNOOZES = 3;
 const OLD_AT_ONCE = 3;
 // What answers whether an old task is still wanted.
-const ANSWERS = ['stay', 'tier', 'due', 'start', 'scheduled', 'wf', 'top3', 'pin', 'activate', 'done', 'cancel', 'delete'];
+const ANSWERS = ['stay', 'tier', 'due', 'start', 'until', 'scheduled', 'wf', 'top3', 'pin', 'activate', 'done', 'cancel', 'delete'];
 
 // { area, project, tag, q, group, done, period } from a query or body; empty values drop out.
 // done: with the tasks finished today; period: which ones the view 'done' lists; held: [{ id, raw }] of tasks the page keeps in
@@ -201,7 +201,9 @@ export function createApi({
       return setTier(line, value);
     },
     due: dateAction('due'),
+    // A snooze, and for a waiting task a day it waits until, unless something happens before.
     start: dateAction('start'),
+    until: dateAction('start'),
     scheduled: dateAction('scheduled'),
     priority: (line, value) => {
       need(PRIORITIES.includes(String(value)), 'priority must be 0-5');
@@ -567,11 +569,16 @@ export function createApi({
   async function note(before, action, value, touched) {
     const back = (undo) => ({ undo, path: before.path, before: [], after: [] });
     const task = vault.allTasks().find((t) => t.id === touched) ?? null;
-    if (task) await memory.follow(before, task);
-    const known = memory.get(before) ?? {};
-    if (action === 'done') return { patches: memory.get(before) || memory.picked(before) ? [back(await memory.set(before, null, { answered: true }))] : [] };
     const patches = [];
-    const snoozed = action === 'start' && task && value > today() && value !== before.start && !before.tags.includes(WF_TAG);
+    if (task) {
+      await memory.follow(before, task);
+      const undo = await github?.changed(before, task, { start: true, until: false }[action] ?? null);
+      if (undo) patches.push(back(undo));
+    }
+    const known = memory.get(before) ?? {};
+    if (action === 'done') return { patches: memory.get(before) || memory.picked(before) ? [...patches, back(await memory.set(before, null, { answered: true }))] : patches };
+    // One that a source made goes by itself, so nobody has to begin with it.
+    const snoozed = action === 'start' && task && value > today() && value !== before.start && !before.tags.includes(WF_TAG) && !sources?.manages(before);
     const answered = ANSWERS.includes(action) && memory.picked(before);
     if (!snoozed && !answered) return { patches };
     const snoozes = (known.snoozes ?? 0) + (snoozed ? 1 : 0);
@@ -798,8 +805,10 @@ export function createApi({
       if (task) await pin(task.id, line);
     },
     // Takes a task out again. Undo brings it back and tells the source; right after a key ⌘Z is about that key first.
-    async drop(task, word, onUndo) {
+    // quiet: it is not in view, so nothing is said and ⌘Z has nothing to do with it.
+    async drop(task, word, onUndo, { quiet = false } = {}) {
       const { patches } = await remove(task.id, task.raw, { processed: false });
+      if (quiet) return;
       const last = now() - acted < JUST_NOW && undoStack.length > 0;
       undoStack.splice(last ? -1 : undoStack.length, 0, [...patches, { undo: onUndo, path: task.path, raw: task.raw }]);
       went = { id: randomUUID(), text: displayText(task), word, undo: !last };

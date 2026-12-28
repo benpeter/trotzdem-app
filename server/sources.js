@@ -4,7 +4,7 @@
 //
 // An item: { id: of the request, kind: a word of the source's own for it, key: what it is about, as keysOf finds it in a task, url, name: of the link, title, lead:
 // what to do (or null), set: what the task gets, { area, project, tags, person, priority, due, start, waiting, top3, pin } }.
-// gone: the requests that are over, [{ id, word: why }].
+// gone: the requests that are over, [{ id, word: why, again: they count as new when they come once more }].
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { escapeLabel, escapeText, encodeParens } from '../core/links.js';
@@ -17,6 +17,22 @@ const DAY = 24 * 60 * 60_000;
 const FORGET_AFTER = 90 * DAY;
 const REMEMBER = 365 * DAY;
 
+// Up to 1.12 a request to merge named the commit too, so it came again with each.
+const requestId = (id) => id.replace(/^(ready \S+#\d+) \S+$/, '$1');
+export const withoutCommits = (ids) => [...new Set(ids.map(requestId))];
+function oldIds({ offered, made }) {
+  for (const [id, seen] of Object.entries(offered)) {
+    const now = requestId(id);
+    if (now === id) continue;
+    offered[now] = Math.max(offered[now] ?? 0, seen);
+    delete offered[id];
+  }
+  for (const m of Object.values(made)) {
+    m.ids = withoutCommits(m.ids);
+    m.kinds = Object.fromEntries(Object.entries(m.kinds).map(([id, kind]) => [requestId(id), kind]));
+  }
+}
+
 // Per source: offered, the requests that had their turn { id: when last seen }, and made, the tasks written for them
 // { key: { line, ids: the requests it stands for, kinds: of each, gone: why, kept, copies: the block ids of copies, which are nobody's } }. In a file next to the settings, not in the notes: a
 // task that was deleted stays away.
@@ -27,6 +43,7 @@ export async function openOffers(file) {
   } catch {
     // none yet
   }
+  if (state.sources.github) oldIds(state.sources.github);
   const write = async () => {
     await mkdir(dirname(file), { recursive: true });
     await writeFile(`${file}.new`, JSON.stringify(state));
@@ -69,8 +86,22 @@ export function lineFor({ lead = null, title, name, url, set = {} }, today) {
 export function createSources({ notes, tasks, state, today, now = Date.now, log = () => {} }) {
   const of = (source) => (state.sources[source] ??= { offered: {}, made: {} });
   const finders = new Map();
-  // Exactly as it was written, with nothing under it.
-  const untouched = (t, made) => t.raw === made.line && !t.where && !t.under;
+  // As it was written, with nothing under it. A snooze only says when to show it.
+  const awake = (line) => setDate(line, 'start', null);
+  const untouched = (t, made) => (t.raw === made.line || awake(t.raw) === awake(made.line)) && !t.where && !t.under;
+  // The source that made a task and takes it out again when nobody waits for it, unless someone wanted it back.
+  const manages = (task) => Object.entries(state.sources).find(([source, { made }]) => finders.get(source)?.(task)
+    .some((k) => made[k] && !made[k].gone && !made[k].kept && untouched(task, made[k])))?.[0] ?? null;
+  // Takes a task out, without a word when it is snoozed: nobody sees it. False when it was edited just now.
+  async function drop(task, word, onUndo) {
+    try {
+      await notes().drop(task, word, onUndo, { quiet: Boolean(task.start && task.start > today()) });
+      return true;
+    } catch (e) {
+      if (e.code !== 'CONFLICT' && e.status !== 409) throw e;
+      return false;
+    }
+  }
 
   async function round(source, { items = [], gone = [] }) {
     const keysOf = finders.get(source);
@@ -88,7 +119,7 @@ export function createSources({ notes, tasks, state, today, now = Date.now, log 
       if (have.length) {
         met.push(...have.map(({ task }) => ({ item, task })));
         if (made[item.key]) {
-          made[item.key].ids.push(item.id);
+          if (!made[item.key].ids.includes(item.id)) made[item.key].ids.push(item.id);
           made[item.key].kinds[item.id] = item.kind ?? null;
           made[item.key].gone = null;
         }
@@ -102,9 +133,10 @@ export function createSources({ notes, tasks, state, today, now = Date.now, log 
       const task = tasks().find((t) => t.raw === line);
       if (task) open.push({ task, keys: keysOf(task) });
     }
-    for (const { id, word } of gone) {
+    for (const { id, word, again } of gone) {
       const [key, m] = Object.entries(made).find(([, x]) => x.ids.includes(id)) ?? [];
       if (!m) continue;
+      if (again) delete offered[id];
       if (m.ids.length > 1) {
         m.ids = m.ids.filter((x) => x !== id);
         continue;
@@ -113,13 +145,20 @@ export function createSources({ notes, tasks, state, today, now = Date.now, log 
       m.gone = word;
       const task = tasks().find((t) => untouched(t, m) && keysOf(t).includes(key));
       if (!task || m.kept) continue;
-      try {
-        await notes().drop(task, word, () => { m.kept = true; return state.save(); });
-        dropped += 1;
-      } catch (e) {
-        // Edited just now: then it is the person's.
-        if (e.code !== 'CONFLICT' && e.status !== 409) throw e;
-      }
+      if (await drop(task, word, () => { m.kept = true; offered[id] ??= time; return state.save(); })) dropped += 1;
+      // Edited just now: the next round sees whether it is the person's.
+      else m.gone = null;
+    }
+    // One gives way to a task the person wrote about the same.
+    const list = tasks().map((task) => ({ task, keys: keysOf(task) }));
+    for (const [key, m] of Object.entries(made)) {
+      if (m.gone || m.kept) continue;
+      const about = list.filter((x) => x.keys.includes(key)).map((x) => x.task);
+      const task = about.find((t) => untouched(t, m));
+      if (!task || !about.some((t) => t !== task && !manages(t) && !m.copies?.includes(t.blockId))) continue;
+      if (!await drop(task, 'you have a task of your own for it', () => { made[key] = { ...m, kept: true }; return state.save(); })) continue;
+      delete made[key];
+      dropped += 1;
     }
     // A task that is done or deleted needs no more looking after, once it can't come back with undo.
     const keys = new Set(tasks().flatMap(keysOf));
@@ -192,6 +231,7 @@ export function createSources({ notes, tasks, state, today, now = Date.now, log 
       for (const [source, { made }] of Object.entries(state.sources)) for (const k of finders.get(source)?.(task) ?? []) if (made[k]) (made[k].copies ??= []).push(blockId);
       await state.save();
     },
+    manages,
     forget(source) {
       delete state.sources[source];
       finders.delete(source);

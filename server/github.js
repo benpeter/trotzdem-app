@@ -10,7 +10,8 @@ import { finished, gitTag, mayPush } from '../core/github.js';
 import { githubRefs } from '../core/mentions.js';
 import { KINDS, STANDING, learn, reasons } from '../core/news.js';
 import { WF_TAG } from '../core/views.js';
-import { MAKES, OWED, RULES, kindsOf, lackOf, lacksIn, lookup, overWord, requestsIn, searches } from './github-requests.js';
+import { withoutCommits } from './sources.js';
+import { MAKES, OWED, RULES, kindsOf, lackOf, lacksIn, laterWord, lookup, overWord, requestsIn, searches } from './github-requests.js';
 
 export const GITHUB = 'https://api.github.com/graphql';
 const SECOND = 1000;
@@ -53,11 +54,11 @@ const COMMITS = '... on PullRequest { commits(last: 10) { nodes { commit { oid a
 
 // What was read last (refs), which account reads which repository, and per waiting task since when each kind of news
 // brings it back (back), kept in a file.
-// push: per repository whether one of the accounts may merge there, and since when that is known. asleep: since when a waiting task has a start date to come. on: the kinds that were switched on in the last round.
+// push: per repository whether one of the accounts may merge there, and since when that is known. asleep: since when a waiting task has a start date to come; hushed: those that were snoozed, which nothing brings back before that date. on: the kinds that were switched on in the last round.
 // make: since when each kind of request makes a task, and which failing checks and ready pull requests were there before.
 // quiet: the accounts whose key no longer works, which the person has put off hearing about.
 export async function openState(file) {
-  const state = { refs: {}, repos: {}, push: {}, back: {}, asleep: {}, on: ['done'], make: {}, quiet: [], checked: null };
+  const state = { refs: {}, repos: {}, push: {}, back: {}, asleep: {}, hushed: {}, on: ['done'], make: {}, quiet: [], checked: null };
   try {
     Object.assign(state, JSON.parse(await readFile(file, 'utf8')));
   } catch {
@@ -67,6 +68,8 @@ export async function openState(file) {
   for (const [line, x] of Object.entries(state.back)) if (typeof x === 'string') state.back[line] = { done: x };
   // Up to 1.7 with the indentation.
   for (const part of ['back', 'asleep']) state[part] = Object.fromEntries(Object.entries(state[part]).map(([line, x]) => [line.trimStart(), x]));
+  const { ready } = state.make;
+  for (const [id, before] of Object.entries(ready?.before ?? {})) ready.before[id] = withoutCommits(before);
   const write = async () => {
     await mkdir(dirname(file), { recursive: true });
     await writeFile(`${file}.new`, JSON.stringify(state));
@@ -489,6 +492,8 @@ export function createGithub({ api = GITHUB, tasks, repos, settings, save, state
         for (const kind of ['checks', 'ready']) {
           const m = state.make[kind];
           if (m && !r.lacks[kind] && !m.before?.[a.id]) (m.before ??= {})[a.id] = first[kind] ?? [];
+          // One that is no longer ready is news when it is again.
+          else if (kind === 'ready' && m && !r.lacks[kind]) m.before[a.id] = m.before[a.id].filter((id) => first[kind]?.includes(id));
         }
       } catch (e) {
         searchFailed(k, e, works.has(a.id));
@@ -524,7 +529,9 @@ export function createGithub({ api = GITHUB, tasks, repos, settings, save, state
             if (!is) continue;
             x.read = true;
             const word = overWord(x.kind, is, { mine });
+            const later = laterWord(x.kind, is);
             if (word) gone.push({ id: x.id, word });
+            else if (later) gone.push({ id: x.id, word: later, again: true });
           }
         } catch (e) {
           searchFailed(k, e, true);
@@ -558,7 +565,7 @@ export function createGithub({ api = GITHUB, tasks, repos, settings, save, state
 
   // A start date to come says "not before then". Notes since when a task has one, by its line; what happened before
   // that brings it back on the day.
-  const starts = (t) => t.start && t.start > ymd(new Date(now()));
+  const starts = (t) => Boolean(t.start && t.start > ymd(new Date(now())));
   function noticed() {
     if (!on()) return;
     const time = new Date(now()).toISOString();
@@ -569,9 +576,11 @@ export function createGithub({ api = GITHUB, tasks, repos, settings, save, state
     state.save().catch((e) => log(`github: ${e.message}`));
   }
 
+  const hushed = (t) => starts(t) && state.hushed[lineOf(t)] === t.start;
+
   // Why a waiting task is back, or an empty list.
   function newsFor(t) {
-    const entry = on() && t.tags.includes(WF_TAG) && state.back[lineOf(t)];
+    const entry = on() && !hushed(t) && t.tags.includes(WF_TAG) && state.back[lineOf(t)];
     if (!entry) return [];
     return reasons(entry, refsOf(t).map((ref) => ({ ref, known: state.refs[ref.key] ?? null })), backOn(), starts(t) ? state.asleep[lineOf(t)] : null);
   }
@@ -581,6 +590,7 @@ export function createGithub({ api = GITHUB, tasks, repos, settings, save, state
     const old = (at) => now() - Date.parse(at) > FORGET_AFTER;
     for (const [key, s] of Object.entries(state.refs)) if (!wanted.has(key) && old(s.read)) delete state.refs[key];
     const lines = new Set(tasks().map(lineOf));
+    for (const [line, day] of Object.entries(state.hushed)) if (day < ymd(new Date(now()))) delete state.hushed[line];
     for (const [line, entry] of Object.entries(state.back)) if (!lines.has(line) && old(Object.values(entry).sort().at(-1))) delete state.back[line];
   }
 
@@ -694,6 +704,24 @@ export function createGithub({ api = GITHUB, tasks, repos, settings, save, state
         state.back[line] = before;
         await state.save();
       };
+    },
+    // A waiting task was changed. quiet: it was snoozed, so nothing brings it back before its start date; false: it waits until
+    // then or until something happens; else that is as it was. What brought it back says so again on that day.
+    // Resolves with what undoes it, or null when there is nothing to do.
+    async changed(before, after, quiet = null) {
+      const [from, to] = [lineOf(before), lineOf(after)];
+      const hush = (quiet ?? hushed(before)) && starts(after) && after.tags.includes(WF_TAG) && refsOf(after).length > 0;
+      const was = [state.hushed[to], state.back[to]];
+      if (!hush && !was[0]) return null;
+      const put = async (day, entry) => {
+        if (day) state.hushed[to] = day;
+        else delete state.hushed[to];
+        if (entry) state.back[to] = entry;
+        else delete state.back[to];
+        await state.save();
+      };
+      await put(hush ? after.start : null, hush ? was[1] ?? (state.back[from] && { ...state.back[from] }) : was[1]);
+      return () => put(...was);
     },
     // Another set of switches: no need to ask GitHub.
     async switched() {

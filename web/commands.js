@@ -423,7 +423,7 @@ function keysFor(c) {
     weekly: [{ key: 'j', label: 'keep' }, tiers(t.tier), 'done', 'due', 'start', 'finish', 'cancel', 'wait', ...link, ...more],
   };
   byScreen.monthly = byScreen.weekly;
-  if (isBack(t) && !inReview(c)) return ['wait', ...link, 'activate', 'done', 'new', 'start', 'due', ...more].map(h);
+  if (isBack(t) && !inReview(c)) return ['wait', 'start', ...link, 'activate', 'done', 'new', 'due', ...more].map(h);
   if (byScreen[c.screen]) return byScreen[c.screen].map(h);
   return ['activate', 'done', ...(c.query ? ['all', 'find'] : []), ...(t.overdue ? ['due', 'start'] : []), ...(!t.tier && !t.wf ? [tiers(), 'area'] : []), ...link, 'new', ...review,
     'top3', 'start', 'due', 'wait', tiers(), ...more, ...elsewhere].map(h);

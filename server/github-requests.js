@@ -1,6 +1,6 @@
 // What someone on GitHub wants from the person: the searches for it, what counts in their answers, and whether a request
 // is over. server/github.js asks and hands the result to server/sources.js.
-import { finished, isReady, statusOf } from '../core/github.js';
+import { finished, isOwed, isReady, statusOf } from '../core/github.js';
 
 // The switches (settings.github.make) and what each task says to do.
 export const MAKES = ['review', 'changes', 'assigned', 'mention', 'team', 'checks', 'ready'];
@@ -94,7 +94,7 @@ export function requestsIn(data, on, { login, mine, may = new Map() }) {
     const status = statusOf({ ...node, repository: { ...node.repository, viewerPermission: may.get(nameWithOwner.toLowerCase()) ?? node.repository.viewerPermission } });
     // GitHub works it out when asked. Until it has, it may have been ready all along.
     const unsure = !isReady(status) && isReady({ ...status, conflicts: status.conflicts ?? false, merge: status.merge === 'unknown' ? 'clean' : status.merge });
-    if (unsure || isReady(status)) add('ready', node, { id: `ready ${node.repository.nameWithOwner}#${node.number} ${node.headRefOid}`, at: null, unsure });
+    if (unsure || isReady(status)) add('ready', node, { id: `ready ${node.repository.nameWithOwner}#${node.number}`, at: null, unsure });
   }
   return out;
 }
@@ -102,7 +102,7 @@ export function requestsIn(data, on, { login, mine, may = new Map() }) {
 // What says whether a request still stands: a search leaves out, without a word, what a token may not see.
 export function lookup(keys) {
   const repos = [...new Set(keys.map((k) => k.slice(0, k.indexOf('#'))))];
-  const fields = `... on PullRequest { state isDraft reviewDecision headRefOid statusCheckRollup { state } reviewRequests(first: 50) { nodes { ${REVIEWER} } } latestReviews(first: 50) { nodes { author { login } } } ${REVIEWS} } `
+  const fields = `... on PullRequest { state isDraft reviewDecision headRefOid statusCheckRollup { state } author { login } reviewRequests(first: 50) { nodes { ${REVIEWER} } } latestReviews(first: 50) { nodes { state author { ${WHO} } } } ${REVIEWS} } `
     + '... on Issue { state stateReason assignees(first: 50) { nodes { login } } }';
   const query = repos.map((repo, i) => {
     const [owner, name] = repo.split('/');
@@ -110,6 +110,11 @@ export function lookup(keys) {
     return `o${i}: repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(name)}) { ${numbers.map((n) => `n${n}: issueOrPullRequest(number: ${n}) { __typename ${fields} }`).join(' ')} }`;
   }).join(' ');
   return { query, node: (data, key) => data[`o${repos.indexOf(key.slice(0, key.indexOf('#')))}`]?.[`n${key.slice(key.indexOf('#') + 1)}`] ?? null };
+}
+
+// The word for a request that is over for now, and comes again: a review was asked for after all.
+export function laterWord(kind, node) {
+  return kind === 'ready' && isOwed(statusOf(node)) ? 'waits for a review' : null;
 }
 
 // The word for a request that is over, or null while it stands.
@@ -130,7 +135,7 @@ export function overWord(kind, node, { mine }) {
     if (node.reviewDecision === 'APPROVED') return 'approved';
     return node.reviewDecision === 'CHANGES_REQUESTED' || node.latestOpinionatedReviews?.nodes.some((r) => r?.state === 'CHANGES_REQUESTED') ? null : 'changes no longer asked for';
   }
-  // Only merged or closed ends it: with new commits it is not ready for a while, and still to be merged.
+  // Only merged or closed ends it, or a review that is still to come (laterWord): with new commits it is not ready for a while, and still to be merged.
   if (kind === 'ready') return null;
   // Running again is not over yet.
   return node.statusCheckRollup?.state === 'SUCCESS' ? 'checks passed' : null;

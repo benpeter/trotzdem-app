@@ -361,7 +361,7 @@ function meta(t, at, { tier = false, pin = true, wf = true } = {}) {
   const framed = (html) => (at?.icon ? `<span class="at" aria-current="true">${html}</span>` : html);
   if (t.mail) out.push(framed(`<a class="mail" href="${esc(t.mail)}" title="Open the mail (l)">${ENVELOPE}</a>`));
   else if (t.slack) out.push(framed(`<a class="slack" href="${esc(t.slack)}" title="${state.slack ? 'Open in Slack' : 'Open the link'} (l)">${BUBBLE}</a>`));
-  if (t.hub) out.push(`<a class="hub" href="${esc(t.hub)}" title="Open on GitHub" aria-label="Open on GitHub">${octicon(['mark-github', ''])}</a>`);
+  if (t.hub && !byGithub(t)) out.push(hubLink(t, 'Open on GitHub'));
   if (pin && t.pinned) out.push('<span class="tag pin">pinned</span>');
   if (wf && t.wf) out.push('<span class="tag waiting">waiting</span>');
   for (const a of t.agenda) out.push(`<span class="tag">@${esc(a)}</span>`);
@@ -459,6 +459,11 @@ const ENVELOPE = '<svg viewBox="0 0 12 9" aria-hidden="true"><rect x="0.6" y="0.
 const BUBBLE = '<svg viewBox="0 0 12 10" aria-hidden="true"><path d="M2 0.6h8a1.4 1.4 0 0 1 1.4 1.4v4.2a1.4 1.4 0 0 1-1.4 1.4H5.4L2.8 9.4V7.6H2'
   + 'A1.4 1.4 0 0 1 0.6 6.2V2A1.4 1.4 0 0 1 2 0.6z"/></svg>';
 
+// GitHub's logo, a link to its page. In front of the text of a task that is here because of GitHub: it made it, or brought it back.
+const byGithub = (t) => Boolean(t.hub && (t.made === 'github' || t.news));
+const hubLink = (t, words) => `<a class="hub" href="${esc(t.hub)}" title="${words}" aria-label="${words}">${octicon(['mark-github', ''])}</a>`;
+const hubFirst = (t) => (byGithub(t) ? hubLink(t, t.news ? 'Back because of GitHub. Opens it there' : 'From GitHub; goes by itself once nobody waits for it. Opens it there') : '');
+
 // A task of today's top 3 wears a podium, in front of its text, and keeps it once finished.
 const PODIUM = '<span class="podium" role="img" aria-label="Top 3" title="Top 3"><svg viewBox="0 0 14 12" aria-hidden="true"><path d="M5 1h4v11H5zM.5 5h4v7h-4zM9.5 7h4v5h-4z"/></svg></span>';
 const podium = (t) => (t.top3 ? PODIUM : '');
@@ -531,14 +536,14 @@ const parentName = (name) => (name ? ` <span class="of" title="Subtask of ${esc(
 const marked = (t) => (state.marked?.has(t.id) ? ' marked' : '');
 const row = (t, i, sel, opts) => `<div class="row${sel ? ' sel' : ''}${marked(t)}${t.wf ? ' wf' : ''}${t.done && !inDone() ? ' done' : ''}" data-i="${i}"${t.depth ? ` style="--depth: ${t.depth}"` : ''}>`
   + `<span class="prio">${PRIORITY_MARK[t.priority] ?? ''}</span>`
-  + `<span class="text">${podium(t)}${t.done && !inDone() ? `<s>${textHtml(t, { at: sel && linkAt() })}</s>` : textHtml(t, { at: sel && linkAt() })}${t.step && !t.done ? `<span class="step" title="The first small step">${esc(whereText(t))}</span>` : ''}${parentName(t.of)}</span>`
+  + `<span class="text">${podium(t)}${hubFirst(t)}${t.done && !inDone() ? `<s>${textHtml(t, { at: sel && linkAt() })}</s>` : textHtml(t, { at: sel && linkAt() })}${t.step && !t.done ? `<span class="step" title="The first small step">${esc(whereText(t))}</span>` : ''}${parentName(t.of)}</span>`
   + `<span class="meta">${meta(t, sel && linkAt(), opts)}</span>${suggestStrip(t, sel)}</div>`;
 
 // Where you stopped, or the first small step.
 const whereText = (t) => (t.step ? `First: ${t.where}` : t.where);
 const activeCard = (t, sel) => `<div class="active-card${sel ? ' sel' : ''}${marked(t)}" data-i="0">`
   + '<div class="eyebrow">Working on</div>'
-  + `<div class="title">${podium(t)}${textHtml(t, { at: sel && linkAt() })}${parentName(t.parent?.text)}</div>`
+  + `<div class="title">${podium(t)}${hubFirst(t)}${textHtml(t, { at: sel && linkAt() })}${parentName(t.parent?.text)}</div>`
   + (t.where ? `<div class="where" title="${esc(t.where)}">${esc(whereText(t))}</div>` : '')
   + `<div class="meta">${meta(t, sel && linkAt())}</div>${suggestStrip(t, sel)}</div>`;
 
@@ -905,7 +910,7 @@ function renderFull() {
     const n = new Set(v.sections.flatMap((s) => s.tasks.map((t) => t.id))).size;
     el.counts.textContent = `${n} ${n === 1 ? 'task' : 'tasks'}`;
   } else if (inDone()) el.counts.textContent = `${v.done?.count ?? 0} done`;
-  else if (inInbox()) el.counts.textContent = c.inbox ? `${c.inbox} to process` : 'all processed';
+  else if (inInbox()) el.counts.textContent = [c.inbox ? `${c.inbox} to process` : 'all processed', c.snoozed && `${c.snoozed} snoozed`].filter(Boolean).join(' · ');
   else if (inReview()) {
     const n = new Set(v.sections.flatMap((s) => s.tasks.map((t) => t.id))).size;
     // More than three is possible.
@@ -1183,10 +1188,11 @@ async function waitOn() {
   render();
 }
 
+const hasRefs = (t) => t.refs.length > 0;
 // The day after w: the start date, in the same step, so one ⌘Z takes back both.
 async function waitUntil(date, { items }) {
-  const v = await actOn(items, 'start', date, { join: true });
-  if (v) toast(`Waiting until ${relativeLabel(date, v.today)} · ⌘Z undoes`);
+  const v = await actOn(items, 'until', date, { join: true });
+  if (v) toast(`Waiting until ${relativeLabel(date, v.today)}${items.some(hasRefs) ? ' or until something happens on GitHub' : ''} · ⌘Z undoes`);
 }
 
 function movePin(item, action) {
@@ -1793,7 +1799,7 @@ async function setGroup(group) {
 
 async function dateAct(items, field, date) {
   const v = await actOn(items, field, date);
-  if (v && date) toast(`${field === 'due' ? 'Due' : 'Snoozed until'} ${relativeLabel(date, v.today)}`);
+  if (v && date) toast(field === 'due' ? `Due ${relativeLabel(date, v.today)}` : `Snoozed until ${relativeLabel(date, v.today)}${items.some((t) => hasRefs(t) && (t.wf || t.made)) ? ', whatever happens on GitHub' : ''}`);
 }
 
 el.prompt.addEventListener('submit', (e) => e.preventDefault());

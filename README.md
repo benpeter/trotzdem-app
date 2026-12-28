@@ -178,7 +178,7 @@ It keeps it once it's done.
 | `t` | top 3 on or off |
 | `1` `2` `3` | tier `#now`, `#next`, `#later` |
 | `d` then `t` `1`–`9` `w` `m` `e` `⌫` | due today, in n days (`1` is tomorrow; the hints name the days for `1`–`4`), next Monday, in 4 weeks, type a date, clear |
-| `s` then the same keys | snooze: set or clear the start date (`🛫`); the task stays out of the list until then |
+| `s` then the same keys | snooze: set or clear the start date (`🛫`); the task stays out of the list until then, out of the inbox too, which says how many are snoozed; [all tasks](#all-tasks) (`⌘/`) shows them |
 | `⇧R` then `d` `b` `w` `m` `y` `e` `⌫` | repeat every day, weekday, week, month, year, type a rule (`every 2 weeks`, `every month when done`), none |
 | `!` then `1`–`5`, `0` or `⌫` | priority, highest to lowest, or none |
 | `a` then a letter | area: each area in use has a letter (its first free one, the hints show them); `⌘N` a new one, `⌫` none |
@@ -603,8 +603,12 @@ also show the number of new comments, or that there are new commits, and `l` ope
 
 `w` sends such a task back to waiting until something new happens; `w` again takes it off waiting for. Otherwise it
 stays under Today until you change or finish it, or the reason is gone: an approval is withdrawn, a pull request
-reopened. A waiting task with a start date to come (`🛫`) comes back early only for what happens after you set that
-date; the rest brings it back on the day. Trotzdem never finishes it for you and writes nothing about it into your notes.
+reopened.
+
+To have it out of sight for a while, there are two ways. `s` and a day hides it until that day, whatever happens on GitHub; on the day it says
+why it is back. `w` and a day waits until then or until something happens, whichever comes first: only what happens after you set the day
+counts, the rest brings it back on the day. The date (`🛫`) in your note is the same for both; which one it was is kept on this Mac. A date
+you set in another app works like `w`. Trotzdem never finishes it for you and writes nothing about it into your notes.
 
 Trotzdem asks GitHub every minute, 5 minutes (the default), 15 minutes or hour, or only when it opens, and
 when you open the full window, at most once a minute. "Check GitHub now" asks at once. When GitHub can't be
@@ -634,18 +638,21 @@ click, needs no permission for it, and keeps no record of when you were there.
 
 Only what happens after you turn it on counts, so nothing old arrives. There is one task per pull request or issue: if an open task already has its
 link, there is no second one, and a waiting one comes back. What you ask of yourself doesn't count, from any of your accounts, nor
-do requests of bots. A task you delete doesn't come back for the same request.
+do requests of bots. A task you delete doesn't come back for the same request; for "Merge: …" that is as long as the pull request is open, whatever is pushed to it.
+If you write a task of your own about the same pull request or issue later, the one from GitHub goes, unless you changed it.
 
 When the request is over, because you reviewed it, it was merged or it went to someone else, a task you haven't touched goes by itself; a
 message says so, and `⌘Z` brings it back. A task you gave a tier, a date or another text stays and says why the
-request is over. A task to merge goes once the pull request is merged or closed; it stays when new commits make it wait again. Trotzdem asks as often as it does for your links, and only reads on GitHub.
+request is over. Snoozing it (`s`) is no change: it still goes when the request is over, then without a message.
+A task to merge goes once the pull request is merged or closed, or when you ask someone for a review after all, and then comes again with the approval; it stays when new commits make it wait again. Trotzdem asks as often as it does for your links, and only reads on GitHub.
 
 If GitHub doesn't let an account ask for one of these, the others go on, and the settings say so under that kind and
 what to do. A key that only reads needs Pull requests for reviews, changes and what is ready to merge, Issues for what is assigned to you,
 and both for mentions. GitHub doesn't show such keys all checks, whatever rights they have; for those take one key for
 everything or GitHub CLI.
 
-Every task with a link to GitHub has GitHub's logo on the right; a click opens the link.
+Every task with a link to GitHub has GitHub's logo; a click opens the link. It is on the right, and in front of the text of tasks that are
+there because of GitHub: those Trotzdem made and takes out again, and your own while they are back. Once you change one it made, its logo is on the right.
 
 A link no account can read has a crossed-out eye in front of it; the settings name its repository.
 
