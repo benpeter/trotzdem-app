@@ -919,6 +919,12 @@ test('ready to merge counts what any of the accounts may do, and the others are 
   assert.equal(await label(), null);
 });
 
+test('a review that is asked of the user is no review to wait for', async (t) => {
+  const asked = (login) => ready({ reviewRequests: { nodes: [{ requestedReviewer: { __typename: 'User', login } }] } });
+  const s = await setup(t, TWO, { nodes: { 'acme/web#1': asked('Priya'), 'acme/web#2': asked('mira') }, tokens: one().tokens });
+  assert.deepEqual([(await s.find('Header')).git, (await s.find('Footer')).git], [null, '#git/waiting-for-review']);
+});
+
 test('ready to merge brings a waiting task back once it is switched on, and stays while GitHub works it out again', async (t) => {
   const s = await setup(t, waiting, { nodes: { 'acme/web#1': ready() }, tokens: one().tokens });
   await s.later(5);

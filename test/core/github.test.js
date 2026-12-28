@@ -148,6 +148,8 @@ test('where the branch asks for no approval, a review someone was asked for stil
   assert.equal(tag(requested(null)), '#git/waiting-for-review');
   assert.equal(tag(requested('User', 'Team'), reviews('APPROVED')), '#git/ready-to-merge');
   assert.equal(tag(requested('Bot')), '#git/ready-to-merge');
+  // The one who was asked waits for nobody, and it is not ready either.
+  assert.equal(tag(requested('User'), { yours: true }), null);
   // Someone looked and did not approve, or the approval was taken back.
   for (const state of ['COMMENTED', 'DISMISSED']) assert.equal(tag(said(state)), '#git/waiting-for-review', state);
   assert.equal(tag(said('COMMENTED', 'priya')), '#git/ready-to-merge', 'an answer of its author');
