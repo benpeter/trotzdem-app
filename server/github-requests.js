@@ -90,10 +90,10 @@ export function requestsIn(data, on, { login, mine, may = new Map() }) {
   }
   for (const node of of('checks')) if (FAILED.includes(node.statusCheckRollup?.state)) add('checks', node, { id: `checks ${node.repository.nameWithOwner}#${node.number} ${node.headRefOid}`, at: null });
   for (const node of of('ready')) {
-    const { nameWithOwner } = node.repository;
-    const status = statusOf({ ...node, repository: { ...node.repository, viewerPermission: may.get(nameWithOwner.toLowerCase()) ?? node.repository.viewerPermission } });
-    // GitHub works it out when asked. Until it has, it may have been ready all along.
-    const unsure = !isReady(status) && isReady({ ...status, conflicts: status.conflicts ?? false, merge: status.merge === 'unknown' ? 'clean' : status.merge });
+    const repo = node.repository.nameWithOwner.toLowerCase();
+    const status = statusOf(may.has(repo) ? { ...node, repository: { viewerPermission: may.get(repo) } } : node, mine);
+    // GitHub works it out when asked. Until it has, or while nobody can say who may merge, it may have been ready all along.
+    const unsure = !isReady(status) && isReady({ ...status, may: status.may ?? true, conflicts: status.conflicts ?? false, merge: status.merge === 'unknown' ? 'clean' : status.merge });
     if (unsure || isReady(status)) add('ready', node, { id: `ready ${node.repository.nameWithOwner}#${node.number} ${node.headRefOid}`, at: null, unsure });
   }
   return out;

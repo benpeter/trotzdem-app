@@ -373,7 +373,6 @@ export function createGithub({ api = GITHUB, tasks, repos, settings, save, state
     const may = await permissions(list, [...found].map(([key, { node, by }]) => [repoOf(key), node.repository.viewerPermission, by]));
     for (const [key, { node, by, server }] of found) {
       node.repository.viewerPermission = may.get(repoOf(key));
-      node.yours = node.reviewRequests?.nodes.some((r) => mine.some((m) => m?.toLowerCase() === r?.requestedReviewer?.login?.toLowerCase()));
       const r = learn(state.refs[key], node, { time, server, mine });
       state.refs[key] = r.known;
       fresh.set(key, r.fresh);

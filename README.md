@@ -560,7 +560,7 @@ An open pull request also gives its task a label:
 | `#git/waiting-for-review` | the approvals are not there yet, or a review that was asked for |
 
 The reviews are in when the approvals its branch asks for are there. Where the branch asks for none, one approval is enough, and
-none is needed when nobody was asked for a review and nobody looked without approving. Bots don't count. With several accounts, you may merge
+none is needed when nobody was asked for a review and nobody looked without approving. Bots and your own accounts don't count. With several accounts, you may merge
 what one of them may.
 
 If several hold, the task shows the first in this order, also across all its links. So a task with one pull request to merge and one
