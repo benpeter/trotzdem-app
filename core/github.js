@@ -48,8 +48,8 @@ export const mayPush = (permission) => ['ADMIN', 'MAINTAIN', 'WRITE'].includes(p
 const owedOf = (node) => Boolean(node.reviewRequests?.nodes.some((r) => r?.requestedReviewer?.__typename !== 'Bot')
   || node.latestReviews?.nodes.some((r) => r && r.state !== 'APPROVED' && r.author?.__typename !== 'Bot' && r.author?.login !== node.author?.login));
 
-// What a node of GitHub's answer says: { type, state, checks, review, approvals, owed, may, conflicts, closedAt }. Checks,
-// review and conflicts only while it is open. may: whether the user may merge it, null when that is not known.
+// What a node of GitHub's answer says: { type, state, checks, review, approvals, owed, yours, may, conflicts, closedAt }. Checks,
+// review and conflicts only while it is open. yours: a review is asked of the user; may: whether the user may merge it, null when that is not known.
 export function statusOf(node) {
   const type = node.__typename === 'PullRequest' ? 'pr' : 'issue';
   const none = { checks: null, review: null, approvals: null, conflicts: false, closedAt: node.closedAt ?? null };
@@ -61,6 +61,7 @@ export function statusOf(node) {
     checks: CHECKS[node.statusCheckRollup?.state] ?? null,
     ...reviewOf(node),
     owed: owedOf(node),
+    yours: Boolean(node.yours),
     may: node.repository?.viewerPermission ? mayPush(node.repository.viewerPermission) : null,
     // GitHub works this out when asked; until then it is not known.
     conflicts: node.mergeable === 'UNKNOWN' ? null : node.mergeable === 'CONFLICTING',
@@ -84,8 +85,9 @@ export function gitTagOf(s) {
   if (s.review === 'changes') return '#git/changes-requested';
   if (s.checks === 'failed') return '#git/checks-failed';
   if (s.conflicts) return '#git/has-conflicts';
+  if (s.review === 'required') return '#git/waiting-for-review';
   // Where the branch asks for no approval, the reviews that were asked for count.
-  if (s.review === 'required' || isOwed(s)) return '#git/waiting-for-review';
+  if (isOwed(s)) return s.yours ? null : '#git/waiting-for-review';
   // GitHub also says clean to someone who may merge without the approvals, so those have to be known, and to someone who
   // may not merge at all.
   const approved = s.review === 'approved' || s.approvals?.required === 0;

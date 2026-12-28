@@ -17,7 +17,7 @@ export const RULES = `baseRef {
       rules(first: 30) { nodes { repositoryRuleset { enforcement } parameters { ... on PullRequestParameters { requiredApprovingReviewCount requireCodeOwnerReview requireLastPushApproval } } } }
     }`;
 // The reviews that were asked for, and the last one of each person.
-export const OWED = 'reviewRequests(first: 20) { nodes { requestedReviewer { __typename } } } latestReviews(first: 20) { nodes { state author { __typename login } } }';
+export const OWED = 'reviewRequests(first: 20) { nodes { requestedReviewer { __typename ... on User { login } } } } latestReviews(first: 20) { nodes { state author { __typename login } } }';
 const BASE = `number title url repository { nameWithOwner viewerPermission } author { ${WHO} }`;
 // What tells whether one can be merged now; the rules of its branch as in server/github.js.
 const MERGE = `state isDraft reviewDecision mergeable mergeStateStatus headRefOid statusCheckRollup { state }
