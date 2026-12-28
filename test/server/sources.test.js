@@ -148,3 +148,70 @@ test('while another app saves the inbox no task is made twice, and one nobody wa
   await other.take([], [{ id: 'r1', word: 'merged' }]);
   assert.equal(await other.file(), '- [ ] Mine #now\n');
 });
+
+test('snoozed, it is still the source’s: it goes with its request, without a word and without a place in undo', async () => {
+  const s = await setup();
+  await s.take([item()]);
+  assert.equal(s.sources.manages(s.vault.tasks()[0]), 'hub');
+  await s.act('start', '2026-12-22');
+  await s.act('start', '2026-12-30');
+  assert.doesNotMatch(await s.file(), /\^/, 'no block id');
+  assert.equal(s.sources.manages(s.vault.tasks()[0]), 'hub');
+  await s.take([], [{ id: 'r1', word: 'reviewed' }]);
+  assert.deepEqual(s.vault.tasks(), []);
+  assert.equal((await s.call('POST', '/api/view', { view: 'focus' })).body.went, null);
+  // ⌘Z is about the last key.
+  await s.call('POST', '/api/undo', {});
+  assert.deepEqual(s.vault.tasks(), []);
+});
+
+test('it gives way to a task of one’s own about the same; undo brings it back, and then both stay', async () => {
+  const s = await setup();
+  await s.take([item()]);
+  await s.vault.append('Inbox.md', `- [ ] Ask Mira about [it](${URL}) #wf`);
+  await s.take([]);
+  assert.deepEqual(s.vault.tasks().map((t) => t.tags), [['#wf']]);
+  assert.match((await s.call('POST', '/api/view', { view: 'focus' })).body.went.word, /task of your own/);
+  assert.equal(s.sources.gone(s.vault.tasks()[0]), null);
+  await s.call('POST', '/api/undo', {});
+  await s.take([]);
+  assert.equal(s.vault.tasks().length, 2);
+  assert.ok(s.vault.tasks().every((t) => !s.sources.manages(t)));
+  // Not made again for the request it had.
+  const t = s.vault.tasks().find((x) => x.raw === LINE);
+  await s.call('POST', '/api/act', { id: t.id, raw: t.raw, action: 'delete' });
+  await s.take([item()]);
+  assert.equal(s.vault.tasks().length, 1);
+});
+
+test('a changed one stays beside a task of one’s own, and so does one beside its copy', async () => {
+  const s = await setup();
+  await s.take([item()]);
+  await s.act('tier', 'now');
+  await s.vault.append('Inbox.md', `- [ ] Ask Mira about [it](${URL}) #wf`);
+  await s.take([]);
+  assert.equal(s.vault.tasks().length, 2);
+  const c = await setup();
+  await c.take([item()]);
+  await c.act('duplicate');
+  await c.take([]);
+  assert.equal(c.vault.tasks().length, 2);
+  assert.deepEqual(c.vault.tasks().map((t) => c.sources.manages(t)), ['hub', null]);
+});
+
+test('a request that is over for now only may come again', async () => {
+  const s = await setup();
+  await s.take([item()]);
+  await s.take([], [{ id: 'r1', word: 'waits for a review', again: true }]);
+  assert.equal(s.vault.tasks().length, 0);
+  await s.take([item()]);
+  assert.equal(await s.file(), `${LINE}\n`);
+  // Changed, it stays with the word until it comes again.
+  await s.act('tier', 'now');
+  await s.take([], [{ id: 'r1', word: 'waits for a review', again: true }]);
+  assert.equal(s.sources.gone(s.vault.tasks()[0]), 'waits for a review');
+  await s.take([item()]);
+  assert.deepEqual([s.sources.gone(s.vault.tasks()[0]), s.vault.tasks().length], [null, 1]);
+  await s.take([], [{ id: 'r1', word: 'merged' }]);
+  assert.equal(s.sources.gone(s.vault.tasks()[0]), 'merged');
+});

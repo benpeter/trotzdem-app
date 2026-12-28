@@ -377,3 +377,78 @@ test('ready to merge where only another account may merge', async (t) => {
   await s.later();
   assert.deepEqual(s.texts(), ['Merge: Title 1']);
 });
+
+test('a task to merge that was deleted is not made again when commits come', async (t) => {
+  const s = await setup(t, { make: { enabled: true, ready: true } });
+  s.asks.ready = [clean(1)];
+  await s.later();
+  const [x] = s.vault.tasks();
+  await s.call('POST', '/api/act', { id: x.id, raw: x.raw, action: 'delete' });
+  s.asks.ready = [clean(1, { headRefOid: 'c2' })];
+  await s.later();
+  assert.deepEqual(s.texts(), []);
+});
+
+test('a task to merge goes when a review is asked for after all, and comes again with the approval', async (t) => {
+  const nodes = { 'acme/web#1': clean(1) };
+  const s = await setup(t, { nodes, make: { enabled: true, ready: true } });
+  s.asks.ready = [clean(1)];
+  await s.later();
+  assert.deepEqual(s.texts(), ['Merge: Title 1']);
+  const asked = { reviewRequests: { nodes: [{ requestedReviewer: user('mira') }] } };
+  nodes['acme/web#1'] = clean(1, asked);
+  s.asks.ready = [clean(1, asked)];
+  await s.later();
+  assert.deepEqual(s.texts(), []);
+  const approved = { latestOpinionatedReviews: { nodes: [{ state: 'APPROVED', commit: { oid: 'c1' }, author: user('mira') }] } };
+  nodes['acme/web#1'] = clean(1, approved);
+  s.asks.ready = [clean(1, approved)];
+  await s.later();
+  assert.deepEqual(s.texts(), ['Merge: Title 1']);
+});
+
+test('ready before the switch, then not, then ready again: that is new', async (t) => {
+  const s = await setup(t, { make: { enabled: true, ready: true }, asks: { ready: [clean(1), clean(2)] } });
+  s.asks.ready = [clean(1, { statusCheckRollup: { state: 'PENDING' } }), clean(2, LATER)];
+  await s.later();
+  s.asks.ready = [clean(1), clean(2)];
+  await s.later();
+  assert.deepEqual(s.texts(), ['Merge: Title 1']);
+});
+
+test('what earlier versions kept of tasks to merge, with the commit, still counts', async (t) => {
+  const { mkdtemp: dir } = await import('node:fs/promises');
+  const at = await dir(join(tmpdir(), 'tro-old-'));
+  const id = 'ready acme/web#1 0a1b2c3d';
+  await writeFile(join(at, 's.json'), JSON.stringify({ sources: { github: { offered: { [id]: 5, 'ready acme/web#1 ffff': 7, r2: 3 }, made: { 'acme/web#1': { line: 'x', ids: [id, 'ready acme/web#1 ffff'], kinds: { [id]: 'ready', 'ready acme/web#1 ffff': 'ready' }, gone: null } } } } }));
+  await writeFile(join(at, 'g.json'), JSON.stringify({ make: { ready: { since: AFTER, before: { a0: [id] } }, checks: { since: AFTER, before: { a0: ['checks acme/web#1 0a1b'] } } } }));
+  const offers = (await openOffers(join(at, 's.json'))).sources.github;
+  assert.deepEqual([offers.offered, offers.made['acme/web#1'].ids, offers.made['acme/web#1'].kinds], [{ 'ready acme/web#1': 7, r2: 3 }, ['ready acme/web#1'], { 'ready acme/web#1': 'ready' }]);
+  const { make } = await openState(join(at, 'g.json'));
+  assert.deepEqual([make.ready.before.a0, make.checks.before.a0], [['ready acme/web#1'], ['checks acme/web#1 0a1b']]);
+});
+
+test('a task of GitHub’s says so to the page, a copy of it and one’s own do not', async (t) => {
+  const s = await setup(t);
+  s.asks.review = [review(1)];
+  await s.later();
+  const [x] = s.vault.tasks();
+  await s.call('POST', '/api/act', { id: x.id, raw: x.raw, action: 'duplicate' });
+  await s.vault.append('Inbox.md', '- [ ] Mine');
+  const made = async () => (await s.call('POST', '/api/view', { view: 'inbox' })).body.sections[0].tasks.map((y) => y.made);
+  assert.deepEqual(await made(), ['github', null, null]);
+  await s.call('POST', '/api/act', { id: x.id, raw: x.raw, action: 'tier', value: 'now' });
+  assert.equal((await s.call('POST', '/api/view', { view: 'focus' })).body.sections[0].tasks[0].made, null);
+});
+
+test('snoozing a task of GitHub’s neither counts nor asks for a first small step', async (t) => {
+  const s = await setup(t);
+  s.asks.review = [review(1)];
+  await s.later();
+  for (const day of ['2026-12-20', '2026-12-21', '2026-12-22']) {
+    const [x] = s.vault.tasks();
+    const { body } = await s.call('POST', '/api/act', { id: x.id, raw: x.raw, action: 'start', value: day, steps: true });
+    assert.equal(body.step, null);
+  }
+  assert.doesNotMatch((await s.lines())[0], /\^/);
+});

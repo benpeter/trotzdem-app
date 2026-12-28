@@ -860,6 +860,41 @@ test('a waiting task that is back stays back when another app saves its note', a
   assert.equal((await s.find('Header')).back, 'merged');
 });
 
+test('s hides a waiting task until its day, whatever happens; on that day it says what did', async (t) => {
+  const s = await setup(t, waiting, { nodes: { 'acme/web#1': pr() }, tokens: one().tokens });
+  const news = [comment('c1', 'mira', '2026-12-15T09:03:00Z')];
+  s.nodes['acme/web#1'] = pr({ news });
+  await s.later(5);
+  assert.equal((await s.find('Header')).back, '1 comment');
+  await s.act('Header', 'start', '2026-12-22');
+  assert.equal((await s.find('Header')).back, null);
+  news.push(comment('c2', 'mira', '2026-12-15T09:08:00Z'));
+  s.nodes['acme/web#1'] = pr({ news, reviewDecision: 'CHANGES_REQUESTED' });
+  await s.later(5);
+  assert.equal((await s.find('Header')).back, null);
+  // Another change to it leaves it asleep, and so does a restart.
+  await s.act('Header', 'priority', '1');
+  await s.later(5);
+  assert.equal((await s.find('Header')).back, null);
+  s.today = '2026-12-22';
+  s.clock.now = Date.parse('2026-12-22T09:00:00Z');
+  await s.later(5);
+  assert.equal((await s.find('Header')).back, 'changes requested');
+});
+
+test('w until a day listens all the while, also on a task that was snoozed; undo brings back how it was', async (t) => {
+  const s = await setup(t, waiting, { nodes: { 'acme/web#1': pr() }, tokens: one().tokens });
+  await s.act('Header', 'start', '2026-12-22');
+  await s.act('Header', 'until', '2026-12-22');
+  s.nodes['acme/web#1'] = pr({ news: [comment('c1', 'mira', '2026-12-15T09:03:00Z')] });
+  await s.later(5);
+  assert.equal((await s.find('Header')).back, '1 comment');
+  await s.act('Header', 'start', '2026-12-22');
+  assert.equal((await s.find('Header')).back, null);
+  await s.post('/api/undo', {});
+  assert.equal((await s.find('Header')).back, '1 comment');
+});
+
 const TWO = `- [ ] Header ${link('acme/web#1')} #now\n- [ ] Footer ${link('acme/web#2')} #now #git/own\n- [ ] Bread #now\n`;
 const READY = '#git/ready-to-merge';
 
