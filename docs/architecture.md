@@ -45,7 +45,7 @@ note), so it is two patches that undo together.
 
 | Route | Does |
 | --- | --- |
-| `GET /api/view?view=&area=&project=&tag=&q=&group=&done=&period=` | a view (`focus`, `all`, `inbox`, `daily`, `weekly`, `monthly`, `done`): active task, sections (pinned first), counts; narrowed by the filter and the search words `q` if given; `group` (`due`, `area`, `project`, `tag`, `person`) puts its tasks in groups instead of its sections |
+| `GET /api/view?view=&area=&project=&tag=&q=&group=&done=&period=` | a view (`focus`, `all`, `inbox`, `daily`, `weekly`, `monthly`, `done`): active task, sections (pinned first), counts (of all its tasks, shown or not), and for `focus` the ids `home.waiting` and `home.snoozed` for the counters; narrowed by the filter and the search words `q` if given; `group` (`due`, `area`, `project`, `tag`, `person`) puts its tasks in groups instead of its sections |
 | `POST /api/view` | the same with `{ view, filter }`. The filter there, as in every action, can have `held`: `[{ id, raw }]` of tasks the page keeps in their place; the answer's `held` has `{ was, now }` for each: the id asked for, and the task as it is now, or `null` when it is done or gone |
 | `GET /api/inbox` | the inbox view: unprocessed tasks, one section per file |
 | `GET /api/facets` | the areas, projects and free tags of open tasks, with counts, most used first; `git`: the labels their pull requests give them, to filter by and not to give |
@@ -113,6 +113,8 @@ The copies of `⌘D` are held in the same way, below their originals (`place`).
 
 A copy has the same text in the same note, and on the day a task was made the same line. Where that would mix them up, for a task a source made (`copied` in `server/sources.js`) or one that
 is remembered (`apart` in `server/memory.js`), the copy gets a block id.
+
+`web/home.js` counts the rows of the main view for the counters top right, as the page may keep or pick rows the gateway doesn't know of.
 
 `web/fit.js` says which labels of a row give way when the title has too little room; `fitRows` in `web/app.js` measures the rows after each
 drawing and when the window's size changes.

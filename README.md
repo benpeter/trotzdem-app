@@ -143,7 +143,14 @@ Waiting for. A pin keeps its place. Their text is a shade fainter. A due date ha
 in front and a colour for how close it is: red when overdue, green today, a paler green in the next
 two days, a hint of it within the week, grey after that.
 
-The counters top right say in red which reviews are due (daily if not done today, weekly after 7
+The counters top right say what the list shows: `6 now · 2 waiting · 16 snoozed · 3 inbox`.
+
+- **now**: the open tasks in it, whatever their tier, the one you work on included. A subtask listed under its parent counts with it.
+- **waiting**: those under Waiting for. A waiting task that stands higher up, because it is due or in the top 3 for example, is in "now" instead.
+- **snoozed**: `#now` tasks that aren't in the list because they start later, also those that wait for someone. The daily review has them too.
+- **inbox**: what is left to [process](#the-inbox).
+
+They follow a filter and the macOS Focus like the list does, and only "now" shows when it is 0. They also say in red which reviews are due (daily if not done today, weekly after 7
 days, monthly after 30), once there is something to review: a review you never did waits until a task in it is as old as
 that.
 
@@ -283,7 +290,7 @@ A task on an indented line under another one is its subtask, as in Obsidian:
 In the lists the open subtasks stand indented under their parent, which says how many are done: `1/3`. A subtask takes its tier, area and
 project from the parent where it has none itself; that is for showing and filtering, and nothing is added to your note. It also stands
 by itself, with the parent's name in grey, when it is due, pinned or in the top 3, or has another tier than its parent. While you work
-on a task, its open subtasks are right below it. A subtask is no inbox item, and counts in the title line only with a tier of its own.
+on a task, its open subtasks are right below it. A subtask is no inbox item, and counts in the title line only where it stands by itself.
 
 `b` adds a subtask at the end, indented the way the note does it; days, people and projects work as in a [new task](#a-task-in-one-go). `⏎` saves it and is ready for
 the next, `esc` or an empty line ends it.

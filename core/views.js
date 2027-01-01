@@ -185,10 +185,12 @@ export function nest(sections, { pool, known, stands }) {
 
 // Where a task belongs by its tier, whatever else it has.
 const placeOf = (t) => (t.tags.includes(WF_TAG) ? 'wf' : ownTier(t) ?? (t.inherited?.wf ? 'wf' : tierOf(t) ?? 'inbox'));
+// A subtask that no row of its parent stands for: it has another tier, or the filter leaves the parent out.
+const byItself = (t, up, filter) => placeOf(t) !== placeOf(up) || !matchesFilter(up, filter);
 // The sections of a view as items, subtasks under their parents. claims: the sections where a subtask has a place of its own;
 // so it has with a tier other than its parent's, and when the filter leaves the parent out.
 function settled(sections, { pool, all, item, filter = {}, claims = [] }) {
-  const stands = (t, s, up) => Boolean(s.meeting) || claims.includes(s.id) || placeOf(t) !== placeOf(up) || !matchesFilter(up, filter);
+  const stands = (t, s, up) => Boolean(s.meeting) || claims.includes(s.id) || byItself(t, up, filter);
   return nest(waitingLast(sections), { pool, known: [...pool, ...all], stands })
     .map(({ rows, ...s }) => ({ ...s, tasks: rows.map(({ t, depth, of }) => ({ ...item(t), depth, of, ...(depth ? {} : s.more?.(t)) })) }))
     .filter((s) => s.tasks.length).map(({ more, ...s }) => s);
@@ -255,7 +257,15 @@ export function focusView(all, today, { pins = [], filter = {}, github = null, s
   }
   const known = [...all, ...listed];
   const shown = settled(sections, { pool: showing.filter((t) => t !== active || t.parents?.length), all: known, item, filter, claims: ['subtasks', 'pinned', 'top3', 'overdue', 'today'] });
-  return { today, active: active && item(active), sections: shown, counts: countsOf(tasks, all, today) };
+  // For the counters (web/home.js): what waits without a place above, and what is #now and not here, as it starts later.
+  const seen = new Set([active, ...shown.flatMap((s) => s.tasks)].map((t) => t?.id));
+  const byId = new Map(all.map((t) => [t.id, t]));
+  const snoozed = tasks.filter((t) => {
+    const up = t.parents?.map((id) => byId.get(id)).find(Boolean);
+    return tierOf(t) === 'now' && !started(t, today) && !seen.has(t.id) && (!up || byItself(t, up, filter));
+  });
+  const home = { waiting: waiting.map((t) => t.id), snoozed: snoozed.map((t) => t.id) };
+  return { today, active: active && item(active), sections: shown, counts: countsOf(tasks, all, today), home };
 }
 
 // A subtask counts with its parent, unless it has a tier of its own.

@@ -39,7 +39,7 @@ test('what starts later and shows all the same is now, not snoozed: pinned, back
   const tasks = open(['- [ ] Pinned #now 🛫 2026-12-20 ^tro-a', '- [ ] Back #now #wf 🛫 2026-12-20', '- [ ] Mira #now #wf #agenda/mira 🛫 2026-12-20', '- [ ] Away #now 🛫 2026-12-20']);
   const github = { back: (t) => (t.description.startsWith('Back') ? { done: true } : null), refs: () => [], news: () => null };
   const both = [{ tag: 'mira', name: 'Mira', tasks: [tasks[2]] }, { tag: 'leo', name: 'Leo', tasks: [tasks[2]] }];
-  const v = focusView(tasks, today, { pins: [{ path: 'a.md', blockId: 'tro-a' }], github, meetings: [{ id: 'm', groups: both }] });
+  const v = focusView(tasks, today, { pins: [{ path: 'a.md', id: 'tro-a' }], github, meetings: [{ id: 'm', groups: both }] });
   assert.ok(v.sections.some((s) => s.meeting));
   // One under two people is one task.
   assert.deepEqual(count(v), [3, 0, 1]);
@@ -80,6 +80,10 @@ test('a row the page keeps or picked counts as it shows: a task just snoozed is 
   const row = (n, tier) => ({ item: { id: `a.md:${n}`, tier, depth: 0 }, section: 'now' });
   assert.deepEqual(homeCounts([...rowsOf(v), row(1, 'now')], v), { now: 2, waiting: 0, snoozed: 1 });
   assert.deepEqual(homeCounts([...rowsOf(v), { ...row(3, 'later'), section: 'picked' }], v), { now: 2, waiting: 0, snoozed: 2 });
+});
+
+test('until the main view is there, the answer of another screen is counted without an error', () => {
+  assert.deepEqual(homeCounts([{ item: { id: 'a.md:0', depth: 0 }, section: 'Inbox.md' }], {}), { now: 1, waiting: 0, snoozed: 0 });
 });
 
 test('the line: waiting, snoozed and inbox only when there are any', () => {
