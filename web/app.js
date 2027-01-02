@@ -8,6 +8,7 @@ import { ON_DONE, PERIOD_KEYS, PERIOD_LABELS, doneText, nothingIn } from '/done.
 import { away, gitLabel, keeps, readable } from '/fit.js';
 import { focusLabel } from '/focus.js';
 import { createHeld, withSubtasks } from '/held.js';
+import { emptyHome, homeCounts, homeLine } from '/home.js';
 import { createIdle } from '/idle.js';
 import { linkStep, linkStops, linkWords } from '/links.js';
 import { moveOffers } from '/move.js';
@@ -773,7 +774,7 @@ function renderList() {
   else if (inInbox() && !list.length) html += '<div class="empty-list">Inbox zero. <b>esc</b> goes back.</div>';
   else if (inDone() && !list.length) html += `<div class="empty-list">${nothingIn(state.period)}</div>`;
   else if (inReview() && !list.length) html += '<div class="empty-list">Nothing to review. <b>⌘⏎</b> marks it done.</div>';
-  else if (!onScreen() && list.length === (v.active ? 1 : 0)) html += offered() ? '' : `<div class="empty-list">${emptyHome(v.counts)}</div>`;
+  else if (!onScreen() && list.length === (v.active ? 1 : 0)) html += offered() ? '' : `<div class="empty-list">${emptyHome(v.counts, homeCounts(list, v))}</div>`;
   if (!onScreen() && v.tour?.left?.length) html += '<div class="empty-list">These first tasks show the keys. <button data-tour="end">Remove them all</button></div>';
   el.list.innerHTML = html;
   fitRows();
@@ -900,7 +901,7 @@ function renderFull() {
   const v = state.view;
   const c = v.counts;
   const q = state.prompt?.kind !== 'find' ? state.query.trim() : '';
-  el.date.innerHTML = esc(onScreen() ? SCREENS[state.screen] : dateTitle(v.today))
+  el.date.innerHTML = `<span class="day">${esc(onScreen() ? SCREENS[state.screen] : dateTitle(v.today))}</span>`
     + (inDone() ? ` <span class="filter">${PERIOD_LABELS[state.period]}</span>` : '')
     + (state.filter ? ` <span class="filter">${esc(filterLabel(state.filter))}</span>` : '')
     + (inFocus() ? ` <span class="filter">${esc(focusLabel(state.view.focus))}</span>` : '')
@@ -919,8 +920,7 @@ function renderFull() {
   } else {
     const due = v.reviewsDue?.length ? [`<span class="due">${esc(v.reviewsDue.join(', '))} review due</span>`] : [];
     if (v.noAccount) due.push('<span class="due">GitHub needs an account: ⌘,</span>');
-    el.counts.innerHTML = [`${c.now} now`, c.wf && `${c.wf} waiting`, c.inbox && `${c.inbox} inbox`].filter(Boolean)
-      .concat(due).join(' · ');
+    el.counts.innerHTML = homeLine(homeCounts(rows(), v), c.inbox).concat(due).join(' · ');
   }
   renderList();
   reveal();
@@ -2097,12 +2097,6 @@ async function tour(step) {
 }
 const FIRST = '<div class="first"><h1>No tasks here yet</h1><p>Five small tasks can show you how Trotzdem works, and you can remove them all at once. Press ⌘K anytime: the command palette finds any command or setting.</p>'
   + '<button data-tour="start">Show me how it works <b>⏎</b></button><button data-tour="skip">Start empty <b>esc</b></button></div>';
-// What an empty home view says.
-function emptyHome({ now, next, later, wf, inbox }) {
-  if (inbox) return `<b>${inbox}</b> ${inbox === 1 ? 'task' : 'tasks'} in the inbox. <b>i</b> shows ${inbox === 1 ? 'it' : 'them'}.`;
-  return now + next + later + wf ? 'All clear. <b>⌘/</b> shows all tasks.' : 'No tasks yet. <b>n</b> adds one.';
-}
-
 // Settings (settings.js): ⌘, opens them on the last page, or the one that is asked for. The field on top finds one; from it
 // ↑ ↓ go to the rows, where space or ⏎ switches and ← → change a value. ⌘1 to ⌘6 and tab change the page, esc closes. on:
 // the id of the row one is on, null in the field; sel: where that row is.

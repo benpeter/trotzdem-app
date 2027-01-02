@@ -77,9 +77,11 @@ html[data-mode="full"] #floater, html[data-mode="floater"] #full { display: none
   align-items: baseline;
   padding: 13px 18px 9px;
   flex: none;
+  gap: 12px;
 }
 
 .bar .date { font-weight: 600; font-size: 13px; letter-spacing: 0.01em; }
+.bar .day { white-space: nowrap; }
 .bar .counts { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 
 .prompt {
