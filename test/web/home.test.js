@@ -89,7 +89,7 @@ test('until the main view is there, the answer of another screen is counted with
 test('notes that can\'t be read are named over the list', () => {
   const says = (paths, complete = true) => unreadLine({ paths, complete });
   assert.equal(says(['Areas/Trip.md']), 'Trotzdem can’t read “Trip” right now. It tries again every minute, and until then its tasks can’t be changed.');
-  assert.equal(says(['a.md', 'b.md'], false), 'Trotzdem can’t read “a” and “b” right now. It tries again every minute, and until then their tasks are missing, and GitHub and Reminders wait.');
+  assert.equal(says(['a.md', 'b.md'], false), 'Trotzdem can’t read “a” and “b” right now. It tries again every minute, and until then their tasks are missing, and GitHub, Reminders and plugins wait.');
   assert.equal(says(['Work', 'a.md', 'b.md', 'c.md', 'd.md']), 'Trotzdem can’t read the folder “Work”, “a”, “b” and 2 more right now. It tries again every minute, and until then their tasks can’t be changed.');
   assert.equal(says([''], false), 'Trotzdem can’t get to the folder with your notes right now. It tries again every few seconds, and until then nothing can be changed.');
 });

@@ -136,6 +136,118 @@ test('the watcher fails: that is said, and it watches anew', async (t) => {
   await until(() => texts().length === 4);
 });
 
+// Reads of these notes wait until they are let go. early: what was said while tasks were missing, though all were said to be known.
+function held(vault, paths, count) {
+  const waits = new Map();
+  const see = vault.see.bind(vault);
+  const early = [];
+  vault.see = async (path) => {
+    if (paths.includes(path)) await new Promise((ok) => { waits.set(path, [...(waits.get(path) ?? []), ok]); });
+    return see(path);
+  };
+  const check = (what) => { if (vault.complete() && vault.tasks().length < count) early.push(what); };
+  vault.on('change', (path) => check(`change ${path}`));
+  vault.on('unread', (path) => check(`unread ${path}`));
+  return { early, reading: (path) => until(() => waits.has(path)), go(path) { paths.splice(paths.indexOf(path), 1); for (const ok of waits.get(path) ?? []) ok(); waits.delete(path); } };
+}
+
+test('a folder that can be listed again counts as known once its notes are read, and is said then', async (t) => {
+  const { vault, log, back } = await open(t, NOTES, ({ shut }) => shut('sub'));
+  const h = held(vault, ['sub/c.md'], 3);
+  await back();
+  const scan = vault.rescan();
+  await h.reading('sub/c.md');
+  assert.deepEqual([vault.complete(), [...vault.unread.keys()], log.length], [false, ['sub'], 1]);
+  h.go('sub/c.md');
+  await scan;
+  assert.deepEqual([vault.complete(), vault.unread.size, vault.tasks().length, h.early], [true, 0, 3, []]);
+});
+
+test('the whole folder that comes back counts as known once all its notes are read', async (t) => {
+  const { vault, back } = await open(t, NOTES, async (f) => { await rename(f.root, `${f.root}-away`); return () => rename(`${f.root}-away`, f.root); });
+  const h = held(vault, ['b.md', 'sub/c.md'], 3);
+  await back();
+  const scan = vault.rescan();
+  for (const path of ['b.md', 'sub/c.md']) {
+    await h.reading(path);
+    assert.deepEqual([vault.complete(), vault.unread.has('')], [false, true]);
+    h.go(path);
+  }
+  await scan;
+  assert.deepEqual([vault.complete(), vault.unread.size, vault.tasks().length, h.early], [true, 0, 3, []]);
+});
+
+test('folders in a folder: the outer one is said once all in it is read, or is itself one that can\'t be', async (t) => {
+  const files = { 'a.md': '- [ ] One', 'out/b.md': '- [ ] Two', 'out/in/c.md': '- [ ] Three', 'out/no/d.md': '- [ ] Four' };
+  const { root, vault, log, back } = await open(t, files, async ({ shut }) => { const no = await shut('out/no'); const out = await shut('out'); return { no, out }; });
+  const h = held(vault, ['out/in/c.md'], 4);
+  await back.out();
+  const scan = vault.rescan();
+  await h.reading('out/in/c.md');
+  assert.deepEqual([vault.complete(), vault.unread.has('out')], [false, true]);
+  h.go('out/in/c.md');
+  await scan;
+  assert.deepEqual([vault.complete(), [...vault.unread.keys()], vault.tasks().length], [false, ['out/no'], 3]);
+  assert.deepEqual(log, [['out', 'EACCES'], ['out/no', 'EACCES'], ['out', null]]);
+  await chmod(join(root, 'out/no'), 0o755);
+  await vault.rescan();
+  assert.deepEqual([vault.complete(), vault.tasks().length, h.early], [true, 4, []]);
+});
+
+test('a second look while the first still reads: neither says too early that all is known', async (t) => {
+  const { root, shut, vault, back } = await open(t, NOTES, ({ shut: s }) => s('sub'));
+  const h = held(vault, ['sub/c.md'], 3);
+  await back();
+  const first = vault.rescan();
+  await h.reading('sub/c.md');
+  const second = vault.rescan();
+  const third = vault.rescan();
+  await sleep(30);
+  assert.deepEqual([vault.complete(), [...vault.unread.keys()]], [false, ['sub']]);
+  h.go('sub/c.md');
+  await Promise.all([first, second, third]);
+  assert.deepEqual([vault.complete(), vault.unread.size, h.early], [true, 0, []]);
+
+  // It can't be listed again before the first look is through with it.
+  await shut('sub');
+  await vault.rescan();
+  await chmod(join(root, 'sub'), 0o755);
+  await writeFile(join(root, 'sub/d.md'), '- [ ] Four #now\n');
+  const g = held(vault, ['sub/d.md'], 4);
+  const one = vault.rescan();
+  await g.reading('sub/d.md');
+  await shut('sub');
+  await vault.rescan();
+  g.go('sub/d.md');
+  await one;
+  assert.deepEqual([...vault.unread.keys()], ['sub']);
+});
+
+test('a note is known only once its tasks are there', async (t) => {
+  const { vault, back } = await open(t, NOTES, ({ shut }) => shut('a.md'));
+  const h = held(vault, [], 3);
+  await back();
+  await vault.refresh('a.md');
+  assert.deepEqual([vault.complete(), vault.tasks().length, h.early], [true, 3, []]);
+});
+
+test('a note that was never read stays one of them when its folder can\'t be listed either', async (t) => {
+  const { root, shut, vault, log } = await open(t, { ...NOTES, 'sub/d.md': '- [ ] Four #now\n' }, ({ shut: s }) => s('sub/d.md'));
+  assert.equal(vault.complete(), false);
+  await shut('sub');
+  await vault.rescan();
+  assert.equal(vault.complete(), false);
+  const api = createApi({ vault, inbox: 'Inbox.md', pinsFile: 'pins.md' });
+  assert.deepEqual((await api.handle({ method: 'GET', path: '/api/view', query: {} })).body.unread, { paths: ['sub'], complete: false });
+  await chmod(join(root, 'sub'), 0o755);
+  await vault.rescan();
+  assert.deepEqual([vault.complete(), [...vault.unread.keys()]], [false, ['sub/d.md']]);
+  await chmod(join(root, 'sub/d.md'), 0o644);
+  await vault.rescan();
+  assert.deepEqual([vault.complete(), vault.tasks().length], [true, 4]);
+  assert.deepEqual(log, [['sub/d.md', 'EACCES'], ['sub', 'EACCES'], ['sub', null], ['sub/d.md', null]]);
+});
+
 test('a change that is refused says so on the page at once, and a folder that is away is looked for soon', async (t) => {
   const { root, vault, log } = await open(t, NOTES);
   vault.rescanMs = 1200;
