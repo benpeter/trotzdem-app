@@ -123,3 +123,11 @@ test('GitHub’s logo is in front of a task it made or brought back, else among 
   assert.match(js, /if \(t\.hub && !byGithub\(t\)\) out\.push\(/);
   assert.equal([...js.matchAll(/\$\{podium\(t\)\}\$\{hubFirst\(t\)\}/g)].length, 2);
 });
+
+test('a blocked undo stays to be read: ⌘Z held down does not skip the step, and in the settings the next ⌘Z does', () => {
+  const js = readFileSync(new URL('../../web/app.js', import.meta.url), 'utf8');
+  const [, undo] = js.match(/^async function undo\(e\) \{(.*?)^\}/ms) ?? [];
+  assert.match(undo ?? '', /^\s*if \(e\?\.repeat && undoing\) return;\n\s*undoing = true;/);
+  assert.ok(undo.indexOf('undoing = false') > undo.indexOf("'/api/undo'") && undo.indexOf('undoing = false') < undo.indexOf('catch'));
+  assert.match(js, /undo\(\)\.then\(\(done\) => \{\n\s*if \(state\.settings\) state\.settings\.confirmed = !done;/);
+});

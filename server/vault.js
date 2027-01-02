@@ -31,8 +31,12 @@ export async function scanVault(root) {
 
 // Lines with their own terminators, so untouched lines are written back byte for byte.
 const splitLines = (text) => text.match(/[^\n]*\n|[^\n]+$/g) ?? [];
-const content = (piece) => piece.replace(/\r?\n$/, '');
+const content = (piece) => piece.replace(/\r?\n$|\r$/, '');
+// What ends the line: for the last one of a note it may be nothing, or a lone carriage return.
+const endOf = (piece) => piece.slice(content(piece).length);
 const eolOf = (piece, fallback) => piece.match(/\r?\n$/)?.[0] ?? fallback;
+// What the last line of a note lacks for another one to follow.
+const missing = (piece, eol) => (piece.endsWith('\n') ? '' : piece.endsWith('\r') ? '\n' : eol);
 
 function conflict(message) {
   return Object.assign(new Error(message), { code: 'CONFLICT' });
@@ -58,6 +62,44 @@ function placeOf(pieces, { line, around }) {
     if (hits.length === 1) return hits[0];
   }
   return Math.min(line, pieces.length);
+}
+
+// The line end at piece i, which may be the last one and have none.
+const eolAt = (pieces, i) => eolOf(pieces[i] ?? '', eolOf(pieces[i - 1] ?? '', eolOf(pieces[0] ?? '', '\n')));
+
+// Puts the lines `after` in the place of `before`, from piece i on. from: for each line of `after`, which one of `before` it was, so
+// it keeps its line end. Returns what undo needs: for lines that go the ones around them, as nothing else says where they were, and
+// their line ends (and the one next to them) when they are not all like that one.
+function swap(pieces, i, before, after, from = before.map((_, k) => k)) {
+  const eol = eolOf(pieces[i], eolOf(pieces[0], '\n'));
+  const ends = pieces.slice(i, i + before.length).map(endOf);
+  const now = after.map((_, k) => ends[from[k]] ?? eol);
+  // Only the last line of a note has no line end.
+  if (after.length && !ends.at(-1).endsWith('\n')) {
+    const k = from.indexOf(before.length - 1);
+    if (k >= 0) now[k] = now.at(-1);
+    now[now.length - 1] = ends.at(-1);
+  }
+  pieces.splice(i, before.length, ...after.map((l, k) => l + now[k]));
+  const near = eolAt(pieces, i + after.length - 1);
+  return {
+    ...(after.length ? {} : { around: [pieces[i - 1], pieces[i]].map((p) => (p === undefined ? null : content(p))) }),
+    ...(ends.every((x) => x === near) ? {} : { ends, eol: near }),
+  };
+}
+
+// Puts the lines of a patch back, or throws a conflict.
+function swapBack(pieces, { line, before, after, around, ends, eol: then, added }) {
+  const i = after.length ? locate(pieces, line, after) : placeOf(pieces, { line, around });
+  const eol = eolAt(pieces, i + after.length - 1);
+  // Another app may have given the whole note other line ends since.
+  const back = before.map((_, k) => (ends && (then === eol || !ends[k].endsWith('\n')) ? ends[k] : eol));
+  const last = pieces[i + after.length - 1];
+  if (before.length && after.length && !last.endsWith('\n')) back[back.length - 1] = endOf(last);
+  pieces.splice(i, after.length, ...before.map((l, k) => l + back[k]));
+  // Lines at the end of the note may have to be between others now, and the other way round.
+  for (const k of [i - 1, i + before.length - 1]) if (k >= 0 && k < pieces.length - 1) pieces[k] += missing(pieces[k], eol);
+  if (added && i && i === pieces.length && pieces[i - 1].endsWith(added)) pieces[i - 1] = pieces[i - 1].slice(0, -added.length);
 }
 
 export class Vault extends EventEmitter {
@@ -272,26 +314,20 @@ export class Vault extends EventEmitter {
       const i = locate(pieces, Number(id.slice(cut + 1)), [raw]);
       const out = await fn(raw, { path });
       const after = Array.isArray(out) ? out : [out];
-      const eol = eolOf(pieces[i], '');
-      const lineEol = eolOf(pieces[i], eolOf(pieces[0], '\n'));
-      pieces.splice(i, 1, ...after.map((l, k) => l + (k === after.length - 1 ? eol : lineEol)));
+      const more = swap(pieces, i, [raw], after);
       await this.write(path, pieces);
-      return { path, line: i, before: [raw], after };
+      return { path, line: i, before: [raw], after, ...more };
     });
   }
 
-  // Swap a block of lines that must still read `before` (else CONFLICT) for `after`.
-  replace(path, line, before, after) {
+  // Swap a block of lines that must still read `before` (else CONFLICT) for `after`. from: see swap.
+  replace(path, line, before, after, from) {
     return this.run(async () => {
       const pieces = splitLines(await this.read(path));
       const i = locate(pieces, line, before);
-      const eol = eolOf(pieces[i + before.length - 1], '');
-      const lineEol = eolOf(pieces[i], eolOf(pieces[0], '\n'));
-      pieces.splice(i, before.length, ...after.map((l, k) => l + (k === after.length - 1 ? eol : lineEol)));
+      const more = swap(pieces, i, before, after, from);
       await this.write(path, pieces);
-      // Lines that go leave nothing to find their place by but the ones around them.
-      const gone = after.length ? {} : { eol, around: [pieces[i - 1], pieces[i]].map((p) => (p === undefined ? null : content(p))) };
-      return { path, line: i, before, after, ...gone };
+      return { path, line: i, before, after, ...more };
     });
   }
 
@@ -299,13 +335,13 @@ export class Vault extends EventEmitter {
     const after = Array.isArray(lines) ? lines : [lines];
     return this.run(async () => {
       const pieces = splitLines(await this.read(path));
-      const last = pieces.length - 1;
-      if (last >= 0 && !/\n$/.test(pieces[last])) pieces[last] += eolOf(pieces[0], '\n');
-      const eol = pieces.length ? eolOf(pieces[0], '\n') : '\n';
       const line = pieces.length;
+      const eol = eolOf(pieces[0] ?? '', '\n');
+      const added = line ? missing(pieces[line - 1], eol) : '';
+      if (added) pieces[line - 1] += added;
       pieces.push(...after.map((l) => l + eol));
       await this.write(path, pieces);
-      return { path, line, before: [], after };
+      return { path, line, before: [], after, ...(added && { added }) };
     });
   }
 
@@ -314,17 +350,31 @@ export class Vault extends EventEmitter {
     return this.texts.get(path) ?? null;
   }
 
+  // All of the patches or none. An error has the note it is about.
   undo(patches) {
     return this.run(async () => {
+      // The notes in the order of their last change, so lines that moved are back in the one before they go from the other.
+      const notes = new Map();
       for (const p of [...patches].reverse()) {
-        const pieces = splitLines(await this.read(p.path));
-        const i = p.after.length ? locate(pieces, p.line, p.after) : placeOf(pieces, p);
-        const last = pieces[i + p.after.length - 1];
-        const eol = eolOf(last ?? pieces[0] ?? '', '\n');
-        const endEol = p.after.length ? eolOf(last, '') : i === pieces.length ? p.eol ?? eol : eol;
-        if (!p.after.length && i === pieces.length && i && !/\n$/.test(last)) pieces[i - 1] += eol;
-        pieces.splice(i, p.after.length, ...p.before.map((l, k) => l + (k === p.before.length - 1 ? endEol : eol)));
-        await this.write(p.path, pieces);
+        const note = notes.get(p.path) ?? await this.read(p.path).then((text) => ({ text, pieces: splitLines(text) }));
+        notes.delete(p.path);
+        notes.set(p.path, note);
+        try {
+          swapBack(note.pieces, p);
+        } catch (e) {
+          throw Object.assign(e, { note: p.path });
+        }
+      }
+      const written = [];
+      for (const [path, { text, pieces }] of notes) {
+        try {
+          if (((await this.look(path)).text ?? '') !== text) throw conflict('The note changed meanwhile.');
+          await this.write(path, pieces);
+          written.push(path);
+        } catch (e) {
+          for (const x of written) if ((await this.look(x)).text === notes.get(x).pieces.join('')) await this.write(x, [notes.get(x).text]);
+          throw Object.assign(e, { note: path });
+        }
       }
     });
   }

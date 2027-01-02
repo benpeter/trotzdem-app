@@ -77,6 +77,7 @@ const APP_ID_RE = /^tro-/;
 // So long after a key (ms), ⌘Z is meant for it.
 const JUST_NOW = 15_000;
 const pathOf = (id) => id.slice(0, id.lastIndexOf(':'));
+const noteName = (path) => path.split('/').pop().replace(/\.md$/, '');
 
 export function createApi({
   vault, inbox = '_org/Inbox/_Tasks.md', pinsFile = '_org/tro-pins.md', stateFile = '_org/tro-state.md', peopleFile = '_org/tro-people.md',
@@ -88,6 +89,8 @@ export function createApi({
 }) {
   const memory = remembered ?? createMemory(today);
   const undoStack = [];
+  // The step the last undo could not take back, as its note was changed since: the next one skips it.
+  let blocked = null;
   // When the person last did something, and the task a source took out of the notes last.
   let acted = -Infinity;
   let went = null;
@@ -254,25 +257,48 @@ export function createApi({
     },
   };
 
+  // An action that says it failed has changed nothing: what it did before the error goes back.
+  async function giveBack(patches, e) {
+    await takeBack(patches).catch(() => {
+      const notes = [...new Set(patches.filter((p) => !p.undo).map((p) => `“${noteName(p.path)}”`))];
+      throw new ApiError(500, `This was done only in part, and that could not be taken back. Please look at the note${notes.length > 1 ? 's' : ''} ${notes.join(', ')}.`);
+    });
+    throw e;
+  }
+  // The next part of an action that made these changes already.
+  const orBack = async (patches, next) => {
+    try {
+      return await next();
+    } catch (e) {
+      return giveBack(patches, e);
+    }
+  };
+
+  // The text of a note before something is added to it: one that is not known yet may be there.
+  async function textNow(path) {
+    if (!vault.text(path)?.trim()) await vault.refresh(path);
+    return vault.text(path) ?? '';
+  }
+
   // A change to a task nobody pressed a key on: a snoozed one sleeps on. Returns the patches.
   async function editAside(t, fn) {
     const patch = await vault.edit(t.id, t.raw, fn);
     const after = vault.allTasks().find((x) => x.id === t.id);
-    const undo = after && await github?.changed(t, after);
+    const undo = after && await orBack([patch], () => github?.changed(t, after));
     return [patch, ...(undo ? [{ undo, path: t.path, before: [], after: [] }] : [])];
   }
 
   async function clearActive(exceptId) {
     const patches = [];
     for (const t of vault.tasks().filter((x) => x.tags.includes(ACTIVE_TAG) && x.id !== exceptId)) {
-      patches.push(...await editAside(t, (l) => setTag(l, ACTIVE_TAG, false)));
+      patches.push(...await orBack(patches, () => editAside(t, (l) => setTag(l, ACTIVE_TAG, false))));
     }
     return patches;
   }
 
   async function activate(id, raw) {
     const patch = await vault.edit(id, raw, (l) => setTag(l, ACTIVE_TAG, true));
-    return [patch, ...(await clearActive(id))];
+    return [patch, ...(await orBack([patch], () => clearActive(id)))];
   }
 
   async function done(id, raw) {
@@ -296,11 +322,13 @@ export function createApi({
     const block = all.slice(line, line + 1 + nested(all, line));
     const [first, ...rest] = lines;
     if (block.length === 1 || parseTaskLine(lines.at(-1) ?? '')?.status === 'x') return [await vault.edit(id, raw, () => lines)];
-    const left = block.filter((_, i) => i && line + i !== where?.line);
+    const from = block.map((_, i) => i).filter((i) => i && line + i !== where?.line);
+    const left = from.map((i) => block[i]);
     if (first && parseTaskLine(first).status === 'x') {
-      return [await vault.replace(path, line, block, subs ? [first, ...block.slice(1), ...rest] : [first, ...(where ? [where.raw] : []), ...rest, ...left])];
+      if (subs) return [await vault.replace(path, line, block, [first, ...block.slice(1), ...rest])];
+      return [await vault.replace(path, line, block, [first, ...(where ? [where.raw] : []), ...rest, ...left], [0, ...(where ? [where.line - line] : []), ...rest.map(() => null), ...from])];
     }
-    return [await vault.replace(path, line, block, [...lines, ...(lines.length ? left : outdent(left, indent))])];
+    return [await vault.replace(path, line, block, [...lines, ...(lines.length ? left : outdent(left, indent))], [...lines.keys(), ...from])];
   }
 
   const linesOf = (path) => (vault.text(path) ?? '').split('\n').map((l) => l.replace(/\r$/, ''));
@@ -330,11 +358,12 @@ export function createApi({
     const t = taskAt(id, raw);
     const lines = linesOf(t.path);
     const block = lines.slice(t.line, t.line + 1 + nested(lines, t.line));
-    const rest = block.filter((_, i) => i && t.line + i !== t.where?.line);
+    const from = block.map((_, i) => i).filter((i) => i && t.line + i !== t.where?.line);
+    const rest = from.map((i) => block[i]);
     // The unpinning reads the task, so it comes first.
     const patches = await unpin(t.id, raw, { keepId: true });
-    patches.push({ ...(await vault.replace(t.path, t.line, block, outdent(rest, t.indent))), raw });
-    if (processed && isInbox(t)) patches.push(...(await stamp('process')));
+    patches.push({ ...(await orBack(patches, () => vault.replace(t.path, t.line, block, outdent(rest, t.indent), from))), raw });
+    if (processed && isInbox(t)) patches.push(...(await orBack(patches, () => stamp('process'))));
     return { patches, touched: null };
   }
 
@@ -379,8 +408,9 @@ export function createApi({
       const lo = Math.min(t.line, at);
       const hi = Math.max(t.line + size, at);
       first = at <= t.line ? at : at - size;
-      const after = at <= t.line ? [...block, ...lines.slice(at, t.line)] : [...lines.slice(t.line + size, at), ...block];
-      patches.push({ ...(await vault.replace(t.path, lo, lines.slice(lo, hi), after)), raw });
+      const order = (own, others) => (at <= t.line ? [...own, ...others.slice(at, t.line)] : [...others.slice(t.line + size, at), ...own]);
+      const all = [...lines.keys()].map((i) => i - lo);
+      patches.push({ ...(await vault.replace(t.path, lo, lines.slice(lo, hi), order(block, lines), order(all.slice(t.line, t.line + size), all))), raw });
     } else {
       const ids = block.map(blockIdOf).filter(Boolean);
       const taken = ids.find((x) => there.some((l) => blockIdOf(l) === x));
@@ -389,20 +419,17 @@ export function createApi({
       // A link within the note to what stays there has to say the note now.
       block = block.map((l) => relink(l, '', (x) => !ids.includes(x), t.path));
       patches.push(await vault.replace(p.path, at - 1, [there[at - 1]], [there[at - 1], ...block]));
-      try {
-        patches.push({ ...(await vault.replace(t.path, t.line, lines.slice(t.line, t.line + size), [])), raw });
-        if (ids.length) patches.push(...await follow(ids, t.path, p.path));
-      } catch (e) {
-        await vault.undo(patches);
-        throw e;
-      }
-    }
-    for (const x of moved) {
-      const now = vault.allTasks().find((y) => y.path === p.path && y.line === first + x.line - t.line);
-      if (now) await memory.follow(x, now);
+      patches.push({ ...(await orBack(patches, () => vault.replace(t.path, t.line, lines.slice(t.line, t.line + size), []))), raw });
+      if (ids.length) patches.push(...await orBack(patches, () => follow(ids, t.path, p.path)));
     }
     const now = vault.allTasks().find((x) => x.id === `${p.path}:${first}`);
-    if (isInbox(t) && now && !isInbox(now)) patches.push(...(await stamp('process')));
+    if (isInbox(t) && now && !isInbox(now)) patches.push(...(await orBack(patches, () => stamp('process'))));
+    await orBack(patches, async () => {
+      for (const x of moved) {
+        const to = vault.allTasks().find((y) => y.path === p.path && y.line === first + x.line - t.line);
+        if (to) await memory.follow(x, to);
+      }
+    });
     return { patches, touched: `${p.path}:${first}` };
   }
 
@@ -434,18 +461,13 @@ export function createApi({
   async function follow(ids, from, to) {
     const patches = [];
     const meant = (id) => ids.includes(id);
-    try {
-      for (const [path, text] of [...vault.texts]) {
-        if (!ids.some((id) => text.includes(`#^${id}`))) continue;
-        for (const [i, line] of linesOf(path).entries()) {
-          const out = path === from ? relink(line, '', meant, to) : line;
-          const now = relink(out, from, meant, to);
-          if (now !== line) patches.push(await vault.replace(path, i, [line], [now]));
-        }
+    for (const [path, text] of [...vault.texts]) {
+      if (!ids.some((id) => text.includes(`#^${id}`))) continue;
+      for (const [i, line] of linesOf(path).entries()) {
+        const out = path === from ? relink(line, '', meant, to) : line;
+        const now = relink(out, from, meant, to);
+        if (now !== line) patches.push(await orBack(patches, () => vault.replace(path, i, [line], [now])));
       }
-    } catch (e) {
-      await vault.undo(patches);
-      throw e;
     }
     return patches;
   }
@@ -458,10 +480,10 @@ export function createApi({
 
   async function unpin(id, raw, { keepId = false } = {}) {
     const patches = [];
-    for (const p of pinsOf(id, raw)) patches.push(await vault.replace(pinsFile, p.line, [p.raw], []));
+    for (const p of pinsOf(id, raw)) patches.push(await orBack(patches, () => vault.replace(pinsFile, p.line, [p.raw], [])));
     const { blockId } = parseTaskLine(raw);
     if (!keepId && patches.length && APP_ID_RE.test(blockId)) {
-      patches.unshift(await vault.edit(id, raw, (l) => setBlockLink(l, null)));
+      patches.unshift(await orBack(patches, () => vault.edit(id, raw, (l) => setBlockLink(l, null))));
     }
     return patches;
   }
@@ -519,10 +541,10 @@ export function createApi({
 
   async function pin(id, raw) {
     need(parseTaskLine(raw), 'not a task line');
+    const header = (await textNow(pinsFile)).trim() ? [] : PINS_HEADER;
     if (pinsOf(id, raw).length) return unpin(id, raw, { keepId: mirrored(parseTaskLine(raw)) });
     const { blockId, patches } = await ensureBlockId(id, raw);
-    const header = (vault.text(pinsFile) ?? '').trim() ? [] : PINS_HEADER;
-    patches.push(await vault.append(pinsFile, [...header, pinLine(pathOf(id), blockId)]));
+    patches.push(await orBack(patches, () => vault.append(pinsFile, [...header, pinLine(pathOf(id), blockId)])));
     return patches;
   }
 
@@ -550,6 +572,7 @@ export function createApi({
   // Sets tro-last-<key> in the TRO state note to today, as the ceremonies do. A vault without
   // the note gets one; keys a note lacks stay out.
   async function stamp(key) {
+    await textNow(stateFile);
     const lines = stateLines();
     const end = lines[0] === '---' ? lines.indexOf('---', 1) : -1;
     const i = lines.findIndex((l, k) => k < end && l.startsWith(`tro-last-${key}:`));
@@ -566,18 +589,17 @@ export function createApi({
   async function startDaily() {
     const patches = [];
     for (const t of vault.tasks().filter((x) => x.tags.includes(TOP3_TAG))) {
-      if (t.due && t.due < today()) patches.push(...await editAside(t, (l) => setTag(l, TOP3_TAG, false)));
-      else if (!TIERS.some((x) => t.tags.includes(`#${x}`))) patches.push(...await editAside(t, (l) => setTag(l, '#now', true)));
+      if (t.due && t.due < today()) patches.push(...await orBack(patches, () => editAside(t, (l) => setTag(l, TOP3_TAG, false))));
+      else if (!TIERS.some((x) => t.tags.includes(`#${x}`))) patches.push(...await orBack(patches, () => editAside(t, (l) => setTag(l, '#now', true))));
     }
     return patches;
   }
 
   // What an action says about a task beyond its line (server/memory.js): one more snooze, that an old one is still wanted, or
-  // that it is over. Returns more patches, and the task's id when it is time to ask for its first small step.
-  async function note(before, action, value, touched) {
+  // that it is over. Adds to the patches, and returns the task's id when it is time to ask for its first small step.
+  async function note(before, action, value, touched, patches) {
     const back = (undo) => ({ undo, path: before.path, before: [], after: [] });
     const task = vault.allTasks().find((t) => t.id === touched) ?? null;
-    const patches = [];
     // One that a source made goes by itself, so nobody has to begin with it.
     const managed = Boolean(sources?.manages(before));
     if (task) {
@@ -590,10 +612,13 @@ export function createApi({
       if (undo) patches.push(back(undo));
     }
     const known = memory.get(before) ?? {};
-    if (action === 'done') return { patches: memory.get(before) || memory.picked(before) ? [...patches, back(await memory.set(before, null, { answered: true }))] : patches };
+    if (action === 'done') {
+      if (memory.get(before) || memory.picked(before)) patches.push(back(await memory.set(before, null, { answered: true })));
+      return null;
+    }
     const snoozed = action === 'start' && task && value > today() && value !== before.start && !before.tags.includes(WF_TAG) && !managed;
     const answered = ANSWERS.includes(action) && memory.picked(before);
-    if (!snoozed && !answered) return { patches };
+    if (!snoozed && !answered) return null;
     const snoozes = (known.snoozes ?? 0) + (snoozed ? 1 : 0);
     const entry = { ...known, ...(snoozes ? { snoozes } : {}), ...(answered ? { kept: today() } : {}) };
     // Put off a second time, it gets a block id, so the count stays with it whatever happens to its line.
@@ -604,7 +629,7 @@ export function createApi({
       await memory.follow(before, now);
     }
     patches.push(back(await memory.set(now, entry, { answered })));
-    return { patches, ask: snoozed && snoozes >= SNOOZES && !known.step ? touched : null };
+    return snoozed && snoozes >= SNOOZES && !known.step ? touched : null;
   }
 
   // The old tasks this week's review asks about: the same until it is done, for up to a week.
@@ -627,8 +652,8 @@ export function createApi({
     const r = await change(what);
     // What is remembered of a task stays with the original.
     if (!before || what.action === 'duplicate') return r;
-    const { patches, ask = null } = await note(before, what.action, what.value, r.touched);
-    return { ...r, patches: [...r.patches, ...patches], ask };
+    const ask = await orBack(r.patches, () => note(before, what.action, what.value, r.touched, r.patches));
+    return { ...r, ask };
   }
 
   async function change({ id, raw, action, value, create = false, set = [] } = {}) {
@@ -666,12 +691,12 @@ export function createApi({
       need(fn, `unknown action: ${action}`);
       patches = [await vault.edit(id, raw, (l) => withArea(fn(l, value, { create }), l, !isSub && areaFromPath(pathOf(id), vault.folders)))];
     }
-    if (action === 'done' || action === 'cancel') patches.push(...(await unpin(id, raw, { keepId: true })));
+    if (action === 'done' || action === 'cancel') patches.push(...(await orBack(patches, () => unpin(id, raw, { keepId: true }))));
     const [first] = patches;
     const touched = first.after.length === 1 ? `${first.path}:${first.line}` : null;
     const after = vault.tasks().find((t) => t.id === touched);
-    if (action === 'top3' && mirrored(after)) patches.push(...(await ensureBlockId(after.id, after.raw)).patches);
-    if (!isSub && isInbox(before) && !(after && isInbox(after))) patches.push(...(await stamp('process')));
+    if (action === 'top3' && mirrored(after)) patches.push(...(await orBack(patches, () => ensureBlockId(after.id, after.raw))).patches);
+    if (!isSub && isInbox(before) && !(after && isInbox(after))) patches.push(...(await orBack(patches, () => stamp('process'))));
     return { patches, touched };
   }
 
@@ -684,7 +709,7 @@ export function createApi({
         patches.push(...(await act({ id: t.id, raw: t.raw, action: 'done' })).patches);
         ticked.push(tourStep(t));
       } catch (e) {
-        if (e.code !== 'CONFLICT' && e.status !== 409) throw e;
+        if (e.code !== 'CONFLICT' && e.status !== 409) await giveBack(patches, e);
       }
     }
     return { patches, ticked };
@@ -702,7 +727,7 @@ export function createApi({
   // All of them out of the notes, the done ones too, from the last line up.
   async function endTour() {
     const patches = [];
-    for (const t of vault.allTasks().filter(tourStep).reverse()) patches.push(...(await remove(t.id, t.raw)).patches);
+    for (const t of vault.allTasks().filter(tourStep).reverse()) patches.push(...(await orBack(patches, () => remove(t.id, t.raw))).patches);
     return patches;
   }
 
@@ -724,7 +749,7 @@ export function createApi({
     const patches = [];
     const touched = [];
     const copies = [];
-    try {
+    await orBack(patches, async () => {
       for (const item of list) {
         const r = await act({ id: item?.id, raw: item?.raw, action, value: item && 'value' in item ? item.value : value, create });
         patches.push(...r.patches);
@@ -735,10 +760,7 @@ export function createApi({
         for (const x of copies.filter((y) => pathOf(y.id) === pathOf(copy.id))) for (const k of ['of', 'id']) x[k] = `${pathOf(x[k])}:${lineOf({ id: x[k] }) + size}`;
         copies.push(copy);
       }
-    } catch (e) {
-      await takeBack(patches);
-      throw e;
-    }
+    });
     if (action === 'duplicate') {
       const order = items.map((x) => pathOf(x.id));
       copies.sort((a, b) => order.indexOf(pathOf(a.id)) - order.indexOf(pathOf(b.id)) || lineOf(a) - lineOf(b));
@@ -769,7 +791,7 @@ export function createApi({
     line = typed(line, set);
     if (start) line = setTag(line, ACTIVE_TAG, true);
     const patch = await vault.append(inbox, line);
-    return [patch, ...(start ? await clearActive(`${inbox}:${patch.line}`) : [])];
+    return [patch, ...(start ? await orBack([patch], () => clearActive(`${inbox}:${patch.line}`)) : [])];
   }
 
   // The active task, and after a pause or a switch the same one again as the task you left (null when
@@ -780,15 +802,20 @@ export function createApi({
     return item && !item.active ? item : null;
   };
 
-  // Takes back what an action did: its changes to notes, and what it changed elsewhere (undo).
-  async function takeBack(patches) {
+  // Takes back what an action did: its changes to notes, all or none, and what it changed elsewhere (undo).
+  async function takeBack(patches, { failed = () => {} } = {}) {
     // `first`: what has to be back elsewhere before its lines go, and goes again when they can't.
     const first = patches.filter((p) => p.first);
-    for (const p of first) await p.undo();
     try {
-      await vault.undo(patches.filter((p) => !p.undo));
+      for (const p of first) await p.undo();
+      try {
+        await vault.undo(patches.filter((p) => !p.undo));
+      } catch (e) {
+        for (const p of first) await p.redo();
+        throw e;
+      }
     } catch (e) {
-      for (const p of first) await p.redo();
+      failed();
       throw e;
     }
     for (const p of patches.filter((x) => x.undo && !x.first)) await p.undo();
@@ -797,6 +824,7 @@ export function createApi({
   // join: the tasks as they were changed. They go into the step that left them so, if that is the last one.
   function remember(patches, join) {
     if (!patches.length) return;
+    blocked = null;
     const last = undoStack.at(-1) ?? [];
     if (join?.every((x) => last.some((p) => p.raw === x.raw || p.after?.includes(x.raw)))) {
       last.push(...patches.map((p) => ({ ...p, follow: true })));
@@ -805,6 +833,31 @@ export function createApi({
     acted = now();
     undoStack.push(patches);
     if (undoStack.length > 50) undoStack.shift();
+  }
+
+  // Takes back the last step and returns its patches. One that fails stays; when its note was changed since, the next undo tries it
+  // once more, and skips it for the step before if that fails too.
+  async function undoLast() {
+    const again = blocked;
+    blocked = null;
+    for (let skipped = false; ; skipped = true) {
+      const patches = undoStack.pop();
+      if (!patches) throw new ApiError(409, skipped ? 'That step was skipped. There is nothing else to undo.' : 'Nothing to undo.');
+      const at = undoStack.length;
+      try {
+        await takeBack(patches, { failed: () => undoStack.splice(at, 0, patches) });
+        return patches;
+      } catch (e) {
+        const changed = e.code === 'CONFLICT';
+        if (!e.note || (!changed && !e.syscall)) throw e;
+        if (!changed) throw new ApiError(500, `Nothing was undone: the note “${noteName(e.note)}” can’t be written. You can try again.`);
+        if (patches !== again) {
+          blocked = patches;
+          throw new ApiError(409, `Nothing was undone: the note “${noteName(e.note)}” was changed in the same place since. ⌘Z again skips this step.`);
+        }
+        undoStack.splice(undoStack.indexOf(patches), 1);
+      }
+    }
   }
 
   // The steps of undo that made a task what it was, once it is gone without a word: they have nothing to take back any more.
@@ -826,10 +879,10 @@ export function createApi({
     // A pin names a task by its block id, so the line gets it before it is written.
     ready: (line, set) => (set?.pin ? setBlockLink(line, newId()) : line),
     async add(line, set) {
-      await vault.append(inbox, line);
+      const patch = await vault.append(inbox, line);
       if (!set?.pin) return;
       const task = vault.tasks().find((t) => t.raw === line);
-      if (task) await pin(task.id, line);
+      if (task) await orBack([patch], () => pin(task.id, line));
     },
     // Takes a task out again. Undo brings it back and tells the source; right after a key ⌘Z is about that key first.
     // quiet: it is not in view, so nothing is said and ⌘Z has nothing to do with it.
@@ -933,7 +986,7 @@ export function createApi({
     'GET /api/facets': () => facets(vault.tasks(), github?.tag),
     // The open tasks another one can go under: { id, raw, text, note, of: the parent's name, parents }.
     'GET /api/tasks': () => ({
-      tasks: vault.tasks().map((t) => ({ id: t.id, raw: t.raw, text: displayText(t), note: t.path.split('/').pop().replace(/\.md$/, ''), of: t.parent?.text ?? null, parents: t.parents })),
+      tasks: vault.tasks().map((t) => ({ id: t.id, raw: t.raw, text: displayText(t), note: noteName(t.path), of: t.parent?.text ?? null, parents: t.parents })),
     }),
     // Labels the local model suggests for a task (server/suggest.js); raw guards against a stale line.
     'GET /api/suggest': async ({ query }) => {
@@ -1099,8 +1152,10 @@ export function createApi({
       const { patches, touched, ask, count, copies } = body?.items !== undefined ? await actAll(body) : await act(body ?? {});
       // steps: the page asks for the first small step. Once per task.
       const step = body?.steps && ask ? itemOf(ask) : null;
-      if (step) await memory.asked(vault.tasks().find((t) => t.id === ask));
-      const { patches: more, ticked } = await stepOf(body.action, touched);
+      const { patches: more, ticked } = await orBack(patches, async () => {
+        if (step) await memory.asked(vault.tasks().find((t) => t.id === ask));
+        return stepOf(body.action, touched);
+      });
       remember([...patches, ...more], body?.join ? body.items ?? [body] : null);
       return { ...viewWith(touched, body?.view, filterOf(body?.filter), patches), left: leftNow(before), ticked, step, ...(count && { count }), ...(copies && { copies: copies.map(({ of, id }) => ({ of, id })) }) };
     },
@@ -1118,9 +1173,11 @@ export function createApi({
       const offered = tour() === 'offer';
       const patches = await capture(body ?? {});
       const added = `${patches[0].path}:${patches[0].line}`;
-      // A task of one's own is an answer to the offer, too.
-      if (offered) await setToured();
-      const { patches: more, ticked } = await tick(body?.activate ? ['new', 'work'] : ['new']);
+      const { patches: more, ticked } = await orBack(patches, async () => {
+        // A task of one's own is an answer to the offer, too.
+        if (offered) await setToured();
+        return tick(body?.activate ? ['new', 'work'] : ['new']);
+      });
       remember([...patches, ...more]);
       return { ...viewWith(added, body?.view, filterOf(body?.filter)), left: leftNow(before), ticked };
     },
@@ -1225,7 +1282,7 @@ export function createApi({
         need(tag === null || (typeof tag === 'string' && TAG_RE.test(`#agenda/${tag}`)), 'a tag is one word, no spaces');
         const asked = meetingsNow().find((m) => m.id === id)?.questions.find((x) => ['name', 'address', 'slack', 'meeting', 'tag'].every((k) => x[k] === q?.[k]));
         if (!asked) throw new ApiError(409, 'That question is no longer there; refreshed.');
-        const change = addToPeople(vault.text(peopleFile) ?? '', tag, asked);
+        const change = addToPeople(await textNow(peopleFile), tag, asked);
         remember([change.append ? await vault.append(peopleFile, change.append) : await vault.replace(peopleFile, change.line, change.before, change.after)]);
         // Whoever answers is looking at it.
         meetings.notified(ids);
@@ -1242,15 +1299,7 @@ export function createApi({
     },
     'POST /api/undo': async ({ body }) => {
       viewName(body?.view);
-      const patches = undoStack.pop();
-      if (!patches) throw new ApiError(409, 'Nothing to undo.');
-      try {
-        await takeBack(patches);
-      } catch (e) {
-        // Reminders may answer the next time.
-        if (patches.some((p) => p.first)) undoStack.push(patches);
-        throw e;
-      }
+      const patches = await undoLast();
       // The tasks that left the list to wait and the ones that were deleted or moved, so the page selects them again: those before
       // the lines that changed around them.
       const was = patches.some((p) => p.undo || p.follow || p.raw) ? [...patches].sort((a, b) => Boolean(b.raw) - Boolean(a.raw)).flatMap((p) => (p.raw ? [p.raw] : p.before).map((raw) => ({ path: p.path, raw }))) : [];

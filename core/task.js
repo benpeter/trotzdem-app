@@ -2,10 +2,11 @@
 // (src/Task/Task.ts extractTaskComponents, src/TaskSerializer/DefaultTaskSerializer.ts deserialize)
 // and edit it in place, touching as little of the line as possible.
 
-const TASK_RE = /^([\s\t>]*)([-*+]|[0-9]+[.)]) +\[(.)\] *(.*)/u;
+// The text may have a line separator or a lone carriage return in it, which a dot doesn't match.
+const TASK_RE = /^([\s\t>]*)([-*+]|[0-9]+[.)]) +\[(.)\] *([^]*)/u;
 const STATUS_RE = /^([\s\t>]*(?:[-*+]|[0-9]+[.)]) +\[)./u;
 const BLOCK_LINK_RE = / \^[a-zA-Z0-9-]+$/u;
-export const TAG_CHARS = '[^ !@#$%^&*(),.?":{}|<>]';
+export const TAG_CHARS = '[^ \\r\\u2028\\u2029!@#$%^&*(),.?":{}|<>]';
 const HASHTAGS_RE = new RegExp(`(^|\\s)#${TAG_CHARS}+`, 'g');
 const HASHTAG_END_RE = new RegExp(`(^|\\s)#${TAG_CHARS}+$`);
 const DATE = '(\\d{4}-\\d{2}-\\d{2})';

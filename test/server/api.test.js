@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, readFile } from 'node:fs/promises';
+import { chmod, mkdtemp, mkdir, writeFile, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Vault } from '../../server/vault.js';
@@ -781,4 +781,114 @@ test('the daily review counts the top 3 of all areas', async () => {
   const { call } = await setup({ 'a.md': '- [ ] A #now #top3 #a/home\n- [ ] B #now #top3 #a/work\n- [x] C #now #top3 ✅ 2026-12-15\n- [ ] D #now' });
   assert.equal((await call('GET', '/api/view', undefined, { view: 'daily' })).body.counts.top3, 2);
   assert.equal((await call('GET', '/api/view', undefined, { view: 'daily', area: 'home' })).body.counts.top3, 2);
+});
+
+test('undo of several tasks, one of them changed since: none goes back, it says where, and the step stays', async () => {
+  const { call, find, file } = await setup({ 'a.md': '- [ ] A #now\n', 'Areas/b.md': '- [ ] B #now\n' });
+  const { root } = call.on;
+  await call('POST', '/api/act', { items: ['A', 'B'].map((x) => ({ id: find(x).id, raw: find(x).raw })), action: 'done' });
+  const done = await file('Areas/b.md');
+  await writeFile(join(root, 'Areas/b.md'), done.replace('B', 'B, and more'));
+  const r = await call('POST', '/api/undo');
+  assert.equal(r.status, 409);
+  assert.equal(r.body.error, 'Nothing was undone: the note “b” was changed in the same place since. ⌘Z again skips this step.');
+  assert.equal(await file('a.md'), `- [x] A #now ✅ ${today}\n`);
+  assert.equal((await call('GET', '/api/view')).body.undo, true);
+  await writeFile(join(root, 'Areas/b.md'), done);
+  assert.equal((await call('POST', '/api/undo')).status, 200);
+  assert.deepEqual([await file('a.md'), await file('Areas/b.md')], ['- [ ] A #now\n', '- [ ] B #now\n']);
+});
+
+const blocked = (note) => `Nothing was undone: the note “${note}” was changed in the same place since. ⌘Z again skips this step.`;
+
+test('undo again on a step that is still blocked skips it and undoes the one before', async () => {
+  const { call, act, file } = await setup({ 'a.md': '- [ ] A #now\n', 'b.md': '- [ ] B #now\n' });
+  await act('A', 'tier', 'next');
+  await act('B', 'tier', 'next');
+  await writeFile(join(call.on.root, 'b.md'), '- [ ] B, and more #next\n');
+  const r = await call('POST', '/api/undo');
+  assert.deepEqual([r.status, r.body.error], [409, blocked('b')]);
+  assert.equal(await file('a.md'), '- [ ] A #next\n');
+  const next = await call('POST', '/api/undo');
+  assert.deepEqual([next.status, next.body.undo], [200, false]);
+  assert.deepEqual([await file('a.md'), await file('b.md')], ['- [ ] A #now\n', '- [ ] B, and more #next\n']);
+});
+
+test('two blocked steps: each is said once, and after the last there is nothing to undo', async () => {
+  const { call, act, file } = await setup({ 'a.md': '- [ ] A #now\n', 'b.md': '- [ ] B #now\n' });
+  await act('A', 'tier', 'next');
+  await act('B', 'tier', 'next');
+  for (const x of ['a', 'b']) await writeFile(join(call.on.root, `${x}.md`), `- [ ] ${x}, and more #next\n`);
+  const said = [];
+  for (let i = 0; i < 4; i += 1) said.push((await call('POST', '/api/undo')).body.error);
+  assert.deepEqual(said, [blocked('b'), blocked('a'), 'That step was skipped. There is nothing else to undo.', 'Nothing to undo.']);
+  assert.equal((await call('GET', '/api/view')).body.undo, false);
+  assert.deepEqual([await file('a.md'), await file('b.md')], ['- [ ] a, and more #next\n', '- [ ] b, and more #next\n']);
+});
+
+test('a new action after a blocked undo: the first undo is about that one, and the blocked step is said anew', async () => {
+  const { call, act, file } = await setup({ 'a.md': '- [ ] A #now\n', 'b.md': '- [ ] B #now\n', 'c.md': '- [ ] C #now\n' });
+  await act('A', 'tier', 'next');
+  await act('B', 'tier', 'next');
+  await writeFile(join(call.on.root, 'b.md'), '- [ ] B, and more #next\n');
+  assert.equal((await call('POST', '/api/undo')).body.error, blocked('b'));
+  await act('C', 'tier', 'next');
+  assert.equal((await call('POST', '/api/undo')).status, 200);
+  assert.equal(await file('c.md'), '- [ ] C #now\n');
+  assert.equal((await call('POST', '/api/undo')).body.error, blocked('b'));
+  assert.equal(await file('a.md'), '- [ ] A #next\n');
+});
+
+test('undo in a note that can\'t be written says so, and the step stays', async () => {
+  const { call, act, file } = await setup({ 'a.md': '- [ ] A #now\n' });
+  const path = join(call.on.root, 'a.md');
+  await act('A', 'tier', 'next');
+  await chmod(path, 0o444);
+  const r = await call('POST', '/api/undo');
+  assert.deepEqual([r.status, r.body.error], [500, 'Nothing was undone: the note “a” can’t be written. You can try again.']);
+  assert.equal((await call('POST', '/api/undo')).body.error, r.body.error);
+  await chmod(path, 0o644);
+  assert.equal((await call('POST', '/api/undo')).status, 200);
+  assert.equal(await file('a.md'), '- [ ] A #now\n');
+});
+
+test('an action whose second note can\'t be written has changed nothing', async () => {
+  const note = '- [ ] A ^a1\n- [ ] B';
+  const pinned = '---\ndoNotTrackTasks: true\n---\n- [[Inbox#^a1]]\n';
+  const { call, act, file, find } = await setup({ 'Inbox.md': note, 'pins.md': pinned, 'c.md': '- [ ] C #doing', [STATE]: '---\ntro-last-process: "2026-12-01"\n---\n' }, { pinsFile: 'pins.md' });
+  const { root } = call.on;
+  const fails = async (path, run) => {
+    await chmod(join(root, path), 0o444);
+    await assert.rejects(run, { code: 'EACCES' });
+    await chmod(join(root, path), 0o644);
+    assert.deepEqual([await file('Inbox.md'), await file('pins.md')], [note, pinned]);
+    assert.equal((await call('GET', '/api/view')).body.undo, false);
+  };
+  await fails(STATE, () => act('B', 'tier', 'now'));
+  await fails(STATE, () => act('A', 'delete'));
+  await fails('pins.md', () => act('A', 'done'));
+  await fails('pins.md', () => act('B', 'pin'));
+  await fails('c.md', () => act('B', 'activate'));
+  await fails('c.md', () => call('POST', '/api/capture', { text: 'D', activate: true }));
+  assert.equal(find('B').raw, '- [ ] B');
+});
+
+test('an action that stays half done says in which note', async () => {
+  const { call, act } = await setup({ 'Inbox.md': '- [ ] A', [STATE]: '---\ntro-last-process: "2026-12-01"\n---\n' });
+  await chmod(join(call.on.root, STATE), 0o444);
+  call.on.vault.undo = () => Promise.reject(new Error('no'));
+  const r = await act('A', 'tier', 'now');
+  assert.deepEqual([r.status, r.body.error], [500, 'This was done only in part, and that could not be taken back. Please look at the note “Inbox”.']);
+});
+
+test('a note that came since the last look is written into, not taken for missing', async () => {
+  const { call, act, file } = await setup({ 'Inbox.md': '- [ ] A\n- [ ] B' }, { pinsFile: 'pins.md' });
+  const { root } = call.on;
+  await mkdir(join(root, '_org'), { recursive: true });
+  await writeFile(join(root, STATE), '---\ntro-last-process: "2026-12-01"\n---\nmine\n');
+  await writeFile(join(root, 'pins.md'), 'My pins\n');
+  await act('A', 'tier', 'now');
+  assert.equal(await file(STATE), `---\ntro-last-process: "${today}"\n---\nmine\n`);
+  await act('B', 'pin');
+  assert.equal(await file('pins.md'), 'My pins\n- [[Inbox#^tro-id1]]\n');
 });

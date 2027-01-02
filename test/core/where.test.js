@@ -39,3 +39,7 @@ test('a new one takes the indentation of the bullets under the task, else of the
   // Under a numbered item two spaces are not enough to be inside it.
   assert.equal(whereLine(['1. [ ] A', '- B', '  - note'], 0, 'x'), '   - ⏸️ x');
 });
+
+test('a line separator in where you stopped belongs to it', () => {
+  assert.equal(parseWhere('\t- ⏸️ page 4\u2028the table').text, 'page 4\u2028the table');
+});
