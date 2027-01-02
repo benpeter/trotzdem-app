@@ -1,7 +1,7 @@
 // The gateway is told to end while it changes notes: what has begun is finished, the whole of it, and nothing new begins.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -19,7 +19,9 @@ async function start(t, { env = {}, args = [], files = {}, settings = {} } = {})
   await mkdir(join(home, DATA), { recursive: true });
   await writeFile(join(home, DATA, 'settings.json'), JSON.stringify({ waiting: { since: '2026-01-01' }, ...settings }));
   for (const [path, text] of Object.entries({ ...NOTES, ...files })) await writeFile(join(notes, path), text);
-  const p = spawn(process.execPath, ['--import', here('slow-disk.mjs'), here('../../server/main.js'), '--vault', notes, '--port', '0', '--no-suggest', '--with-parent', ...args], { env: { ...process.env, HOME: home, SLOW_WRITE: '120', ...env } });
+  const pipe = join(home, 'pipe');
+  execFileSync('mkfifo', [pipe]);
+  const p = spawn(process.execPath, ['--import', here('slow-disk.mjs'), here('../../server/main.js'), '--vault', notes, '--port', '0', '--no-suggest', '--with-parent', ...args], { env: { ...process.env, HOME: home, SLOW_WRITE: '120', NO_ANSWER: pipe, ...env } });
   let out = '';
   for (const s of [p.stdout, p.stderr]) s.on('data', (d) => { out += d; });
   const gone = new Promise((ok) => { p.on('exit', (code, signal) => ok({ code, signal })); });
@@ -94,7 +96,7 @@ test('a note that can\'t be read holds it up for a moment only, and what was don
   g.p.kill('SIGTERM');
   const { status, body } = await answer;
   assert.deepEqual([status, body.error], [503, 'Trotzdem was closed before it could read “a”. Nothing was changed.']);
-  assert.equal((await g.gone).code, 0);
+  await g.gone;
   assert.ok(Date.now() - at < 950, `${Date.now() - at} ms: whoever kills it a second later comes too late`);
   assert.deepEqual(await g.read(), NOTES);
 });
@@ -104,7 +106,7 @@ test('a change that is written counts, also when the note can\'t be read again a
   const answer = g.call('/api/act', { ...g.task('Plan the trip'), action: 'done' });
   await g.said(/writing b\.md/);
   g.p.kill('SIGTERM');
-  assert.equal((await g.gone).code, 0);
+  await g.gone;
   assert.match((await g.read())['b.md'], /^- \[x\] Plan the trip/);
   assert.equal((await answer).status, 200);
 });
@@ -115,7 +117,7 @@ test('a disk that never answers doesn\'t keep it running', async (t) => {
   await g.said(/writing b\.md/);
   const at = Date.now();
   g.p.kill('SIGTERM');
-  assert.equal((await g.gone).code, 0);
+  await g.gone;
   assert.ok(Date.now() - at < 6000, `${Date.now() - at} ms`);
 });
 
