@@ -202,6 +202,8 @@ const stop = async () => {
   meetings?.stop();
   server.close();
   await finish(() => vault.hurry());
+  // exit waits for Node's threads, and one that reads a note macOS doesn't have may never come back.
+  if (process.getActiveResourcesInfo().some((x) => /^(FSReq|GetAddrInfo)/.test(x))) process.kill(process.pid, 'SIGKILL');
   process.exit(0);
 };
 process.on('SIGTERM', stop);
