@@ -791,12 +791,52 @@ test('undo of several tasks, one of them changed since: none goes back, it says 
   await writeFile(join(root, 'Areas/b.md'), done.replace('B', 'B, and more'));
   const r = await call('POST', '/api/undo');
   assert.equal(r.status, 409);
-  assert.equal(r.body.error, 'Nothing was undone: the note “b” was changed in the same place since. You can try again.');
+  assert.equal(r.body.error, 'Nothing was undone: the note “b” was changed in the same place since. ⌘Z again skips this step.');
   assert.equal(await file('a.md'), `- [x] A #now ✅ ${today}\n`);
   assert.equal((await call('GET', '/api/view')).body.undo, true);
   await writeFile(join(root, 'Areas/b.md'), done);
   assert.equal((await call('POST', '/api/undo')).status, 200);
   assert.deepEqual([await file('a.md'), await file('Areas/b.md')], ['- [ ] A #now\n', '- [ ] B #now\n']);
+});
+
+const blocked = (note) => `Nothing was undone: the note “${note}” was changed in the same place since. ⌘Z again skips this step.`;
+
+test('undo again on a step that is still blocked skips it and undoes the one before', async () => {
+  const { call, act, file } = await setup({ 'a.md': '- [ ] A #now\n', 'b.md': '- [ ] B #now\n' });
+  await act('A', 'tier', 'next');
+  await act('B', 'tier', 'next');
+  await writeFile(join(call.on.root, 'b.md'), '- [ ] B, and more #next\n');
+  const r = await call('POST', '/api/undo');
+  assert.deepEqual([r.status, r.body.error], [409, blocked('b')]);
+  assert.equal(await file('a.md'), '- [ ] A #next\n');
+  const next = await call('POST', '/api/undo');
+  assert.deepEqual([next.status, next.body.undo], [200, false]);
+  assert.deepEqual([await file('a.md'), await file('b.md')], ['- [ ] A #now\n', '- [ ] B, and more #next\n']);
+});
+
+test('two blocked steps: each is said once, and after the last there is nothing to undo', async () => {
+  const { call, act, file } = await setup({ 'a.md': '- [ ] A #now\n', 'b.md': '- [ ] B #now\n' });
+  await act('A', 'tier', 'next');
+  await act('B', 'tier', 'next');
+  for (const x of ['a', 'b']) await writeFile(join(call.on.root, `${x}.md`), `- [ ] ${x}, and more #next\n`);
+  const said = [];
+  for (let i = 0; i < 4; i += 1) said.push((await call('POST', '/api/undo')).body.error);
+  assert.deepEqual(said, [blocked('b'), blocked('a'), 'That step was skipped. There is nothing else to undo.', 'Nothing to undo.']);
+  assert.equal((await call('GET', '/api/view')).body.undo, false);
+  assert.deepEqual([await file('a.md'), await file('b.md')], ['- [ ] a, and more #next\n', '- [ ] b, and more #next\n']);
+});
+
+test('a new action after a blocked undo: the first undo is about that one, and the blocked step is said anew', async () => {
+  const { call, act, file } = await setup({ 'a.md': '- [ ] A #now\n', 'b.md': '- [ ] B #now\n', 'c.md': '- [ ] C #now\n' });
+  await act('A', 'tier', 'next');
+  await act('B', 'tier', 'next');
+  await writeFile(join(call.on.root, 'b.md'), '- [ ] B, and more #next\n');
+  assert.equal((await call('POST', '/api/undo')).body.error, blocked('b'));
+  await act('C', 'tier', 'next');
+  assert.equal((await call('POST', '/api/undo')).status, 200);
+  assert.equal(await file('c.md'), '- [ ] C #now\n');
+  assert.equal((await call('POST', '/api/undo')).body.error, blocked('b'));
+  assert.equal(await file('a.md'), '- [ ] A #next\n');
 });
 
 test('undo in a note that can\'t be written says so, and the step stays', async () => {
@@ -806,6 +846,7 @@ test('undo in a note that can\'t be written says so, and the step stays', async 
   await chmod(path, 0o444);
   const r = await call('POST', '/api/undo');
   assert.deepEqual([r.status, r.body.error], [500, 'Nothing was undone: the note “a” can’t be written. You can try again.']);
+  assert.equal((await call('POST', '/api/undo')).body.error, r.body.error);
   await chmod(path, 0o644);
   assert.equal((await call('POST', '/api/undo')).status, 200);
   assert.equal(await file('a.md'), '- [ ] A #now\n');
