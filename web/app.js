@@ -1204,7 +1204,11 @@ function movePin(item, action) {
   return act(item, action);
 }
 
-async function undo() {
+// Resolves with whether something was undone. When it is held down it stops at what can't be, so that is read before the next ⌘Z skips it.
+let undoing = false;
+async function undo(e) {
+  if (e?.repeat && undoing) return;
+  undoing = true;
   try {
     show(await request('/api/undo', { view: state.screen, filter: filterParams() }));
     const back = state.view.back.filter((id) => rows().some((r) => r.item.id === id));
@@ -1217,8 +1221,12 @@ async function undo() {
     }
     render();
     toast('Undone');
-  } catch (e) {
-    handleError(e);
+    undoing = false;
+    return true;
+  } catch (x) {
+    handleError(x);
+    toast(x.message, 6000);
+    return false;
   }
 }
 
@@ -2417,7 +2425,10 @@ function onSettingsKey(e) {
     e.preventDefault();
     if (e.repeat) return;
     state.settings.confirmed = false;
-    undo().then(() => request('/api/settings')).then(showSettings, handleError);
+    undo().then((done) => {
+      if (state.settings) state.settings.confirmed = !done;
+      return request('/api/settings');
+    }).then(showSettings, handleError);
     return;
   }
   if (e.metaKey || e.key === 'Shift' || e.isComposing) return;

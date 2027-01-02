@@ -89,6 +89,8 @@ export function createApi({
 }) {
   const memory = remembered ?? createMemory(today);
   const undoStack = [];
+  // The step the last undo could not take back, as its note was changed since: the next one skips it.
+  let blocked = null;
   // When the person last did something, and the task a source took out of the notes last.
   let acted = -Infinity;
   let went = null;
@@ -822,6 +824,7 @@ export function createApi({
   // join: the tasks as they were changed. They go into the step that left them so, if that is the last one.
   function remember(patches, join) {
     if (!patches.length) return;
+    blocked = null;
     const last = undoStack.at(-1) ?? [];
     if (join?.every((x) => last.some((p) => p.raw === x.raw || p.after?.includes(x.raw)))) {
       last.push(...patches.map((p) => ({ ...p, follow: true })));
@@ -830,6 +833,31 @@ export function createApi({
     acted = now();
     undoStack.push(patches);
     if (undoStack.length > 50) undoStack.shift();
+  }
+
+  // Takes back the last step and returns its patches. One that fails stays; when its note was changed since, the next undo tries it
+  // once more, and skips it for the step before if that fails too.
+  async function undoLast() {
+    const again = blocked;
+    blocked = null;
+    for (let skipped = false; ; skipped = true) {
+      const patches = undoStack.pop();
+      if (!patches) throw new ApiError(409, skipped ? 'That step was skipped. There is nothing else to undo.' : 'Nothing to undo.');
+      const at = undoStack.length;
+      try {
+        await takeBack(patches, { failed: () => undoStack.splice(at, 0, patches) });
+        return patches;
+      } catch (e) {
+        const changed = e.code === 'CONFLICT';
+        if (!e.note || (!changed && !e.syscall)) throw e;
+        if (!changed) throw new ApiError(500, `Nothing was undone: the note “${noteName(e.note)}” can’t be written. You can try again.`);
+        if (patches !== again) {
+          blocked = patches;
+          throw new ApiError(409, `Nothing was undone: the note “${noteName(e.note)}” was changed in the same place since. ⌘Z again skips this step.`);
+        }
+        undoStack.splice(undoStack.indexOf(patches), 1);
+      }
+    }
   }
 
   // The steps of undo that made a task what it was, once it is gone without a word: they have nothing to take back any more.
@@ -1271,17 +1299,7 @@ export function createApi({
     },
     'POST /api/undo': async ({ body }) => {
       viewName(body?.view);
-      const patches = undoStack.pop();
-      if (!patches) throw new ApiError(409, 'Nothing to undo.');
-      const at = undoStack.length;
-      try {
-        // It may work the next time.
-        await takeBack(patches, { failed: () => undoStack.splice(at, 0, patches) });
-      } catch (e) {
-        if (!e.note || (e.code !== 'CONFLICT' && !e.syscall)) throw e;
-        const why = e.code === 'CONFLICT' ? 'was changed in the same place since' : 'can’t be written';
-        throw new ApiError(e.code === 'CONFLICT' ? 409 : 500, `Nothing was undone: the note “${noteName(e.note)}” ${why}. You can try again.`);
-      }
+      const patches = await undoLast();
       // The tasks that left the list to wait and the ones that were deleted or moved, so the page selects them again: those before
       // the lines that changed around them.
       const was = patches.some((p) => p.undo || p.follow || p.raw) ? [...patches].sort((a, b) => Boolean(b.raw) - Boolean(a.raw)).flatMap((p) => (p.raw ? [p.raw] : p.before).map((raw) => ({ path: p.path, raw }))) : [];
