@@ -223,6 +223,19 @@ test('a second look while the first still reads: neither says too early that all
   assert.deepEqual([...vault.unread.keys()], ['sub']);
 });
 
+test('nothing is known before the notes are loaded, nor while they are', async (t) => {
+  const { root } = await open(t, NOTES, () => () => {});
+  const vault = new Vault(root);
+  const h = held(vault, ['sub/c.md'], 3);
+  assert.equal(vault.complete(), false);
+  const loading = vault.load();
+  await h.reading('sub/c.md');
+  assert.equal(vault.complete(), false);
+  h.go('sub/c.md');
+  await loading;
+  assert.deepEqual([vault.complete(), vault.tasks().length], [true, 3]);
+});
+
 test('a note is known only once its tasks are there', async (t) => {
   const { vault, back } = await open(t, NOTES, ({ shut }) => shut('a.md'));
   const h = held(vault, [], 3);
@@ -245,7 +258,7 @@ test('a note that was never read stays one of them when its folder can\'t be lis
   await chmod(join(root, 'sub/d.md'), 0o644);
   await vault.rescan();
   assert.deepEqual([vault.complete(), vault.tasks().length], [true, 4]);
-  assert.deepEqual(log, [['sub/d.md', 'EACCES'], ['sub', 'EACCES'], ['sub', null], ['sub/d.md', null]]);
+  assert.deepEqual(log, [['sub/d.md', 'EACCES'], ['sub', 'EACCES'], ['sub/d.md', 'EACCES'], ['sub', null], ['sub/d.md', null]]);
 });
 
 test('a change that is refused says so on the page at once, and a folder that is away is looked for soon', async (t) => {

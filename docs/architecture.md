@@ -325,6 +325,7 @@ another file of it: a new creation date, without its tags and other names.
 A note or a folder that can't be read (`unread` of the vault) keeps nothing else from working: its tasks stay as they were known,
 changes to them are refused, and each rescan tries again. While tasks are not known at all, or the whole folder is away, GitHub, plugins and the top 3 in
 Reminders wait (`complete`), as those tasks would look deleted.
+A folder counts as known, and is announced, only once every note in it was read or is itself one that can't be (`through` of the vault).
 
 When the gateway is told to end (SIGTERM, SIGINT, or stdin that closes), `server/finish.js` lets what has begun to change something
 finish as a whole: a request that changes something with its answer, tasks that a source makes, a round with Reminders, and the files with settings

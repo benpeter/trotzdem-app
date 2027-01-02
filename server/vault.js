@@ -122,7 +122,10 @@ export class Vault extends EventEmitter {
     this.looking = new Map();
     // What can't be read for now, a note or a folder ('' is the folder with the notes), with macOS's word for it.
     this.unread = new Map();
-    this.listed = new Set();
+    // Notes and folders that are there and were never read, folders that were, and those a scan (rescan) is reading.
+    this.unknown = new Set(['']);
+    this.opened = new Set();
+    this.reading = new Map();
     this.mtimes = new Map();
     this.files = new Map();
     this.texts = new Map();
@@ -155,20 +158,24 @@ export class Vault extends EventEmitter {
     // How repeating tasks are written (core/recurrence.js), where the Tasks plugin sets it.
     this.recurrence = Object.fromEntries(['setCreatedDate', 'recurrenceOnNextLine', 'removeScheduledDateOnRecurrence']
       .filter((k) => typeof settings[k] === 'boolean').map((k) => [k, settings[k]]));
-    const paths = [];
-    for await (const path of this.walk()) paths.push(path);
-    await Promise.all(paths.map((p) => this.refresh(p, { quiet: true })));
+    const scan = { listed: new Set(), looks: [] };
+    for await (const path of this.walk(scan)) {
+      this.unknown.add(path);
+      scan.looks.push([path, this.refresh(path, { quiet: true })]);
+    }
+    await this.through(scan);
   }
 
-  // The notes there are, but for those in a folder that can't be listed.
-  walk() {
-    this.listed.clear();
+  // The notes there are, but for those in a folder that can't be listed. scan: what a look at all of them met, { listed: the folders,
+  // looks: [path, its promise] }.
+  walk(scan) {
     return walk(this.root, this.root, async (dir) => {
       const path = relative(this.root, dir).split(sep).join('/');
       try {
         const list = await readdir(dir, { withFileTypes: true });
-        this.listed.add(path);
-        this.found(path);
+        scan.listed.add(path);
+        if (!this.opened.has(path)) this.unknown.add(path);
+        if (!this.opened.has(path) || this.unread.has(path)) this.reading.set(path, scan);
         return list;
       } catch (e) {
         if (!path || !NONE.includes(e.code)) this.miss(unreadable(path, e));
@@ -177,7 +184,26 @@ export class Vault extends EventEmitter {
     });
   }
 
+  // Resolves once all of a scan is read. A folder is known then, and said to be, and not with its list: its tasks would look deleted in between. A
+  // later scan that listed it again, or couldn't, decides in place of this one.
+  async through(scan) {
+    const inside = new Map([...this.reading].filter(([, x]) => x === scan).map(([dir]) => [dir, []]));
+    for (const [path, look] of scan.looks) for (let dir = path; dir;) {
+      dir = dir.slice(0, Math.max(0, dir.lastIndexOf('/')));
+      inside.get(dir)?.push(look);
+    }
+    await Promise.all([...scan.looks.map(([, look]) => look), ...[...inside].map(async ([dir, looks]) => {
+      await Promise.all(looks);
+      if (this.reading.get(dir) !== scan) return;
+      this.reading.delete(dir);
+      this.opened.add(dir);
+      if (this.found(dir)) this.emit('change', dir);
+    })]);
+  }
+
   miss({ at, cause: { code } }) {
+    this.reading.delete(at);
+    if (!this.texts.has(at) && !this.opened.has(at)) this.unknown.add(at);
     if (this.unread.get(at) === code || this.hides(at)) return;
     this.unread.set(at, code);
     // One folder says it for all that is in it.
@@ -187,20 +213,22 @@ export class Vault extends EventEmitter {
     this.emit('change', at);
   }
 
+  // What is in it is known by now, or it is gone. Returns whether that is news.
   found(path) {
-    if (!this.unread.delete(path)) return;
+    const news = this.unknown.delete(path);
+    if (!this.unread.delete(path)) return news;
     this.emit('unread', path, null);
-    this.emit('change', path);
+    return true;
   }
 
   // Whether it is in a folder that can't be read.
   hides(path) {
-    return path !== '' && [...this.unread.keys()].some((dir) => dir === '' || path.startsWith(`${dir}/`));
+    return path !== '' && [...this.unread.keys()].some((dir) => !this.reading.has(dir) && (dir === '' || path.startsWith(`${dir}/`)));
   }
 
   // Whether the tasks of all notes are known, also of those that can't be read for now.
   complete() {
-    return [...this.unread.keys()].every((at) => at !== '' && (this.texts.has(at) || [...this.texts.keys()].some((path) => path.startsWith(`${at}/`))));
+    return !this.unknown.size && !this.unread.has('');
   }
 
   tasks() {
@@ -310,40 +338,45 @@ export class Vault extends EventEmitter {
   }
 
   take(path, { text, mtime }, { quiet = false } = {}) {
-    this.found(path);
     if (text === null) this.mtimes.delete(path);
     else this.mtimes.set(path, mtime);
-    if (text === (this.texts.get(path) ?? null)) return;
-    this.named.delete(path);
-    this.known = null;
-    if (text === null) {
-      this.files.delete(path);
-      this.texts.delete(path);
-    } else {
-      this.files.set(path, parseFile(path, text, this.folders, this.statusTypes));
-      this.texts.set(path, text);
+    const changed = text !== (this.texts.get(path) ?? null);
+    if (changed) {
+      this.named.delete(path);
+      this.known = null;
+      if (text === null) {
+        this.files.delete(path);
+        this.texts.delete(path);
+      } else {
+        this.files.set(path, parseFile(path, text, this.folders, this.statusTypes));
+        this.texts.set(path, text);
+      }
+      this.cache = null;
+      this.all = null;
     }
-    this.cache = null;
-    this.all = null;
-    if (!quiet) this.emit('change', path);
+    // Only now, with its tasks there.
+    const news = this.found(path);
+    if ((changed || news) && !quiet) this.emit('change', path);
   }
 
   // Safety net for file events FSEvents drops (e.g. right after the watch starts).
   async rescan() {
     const seen = new Set();
-    const looks = [];
-    for await (const path of this.walk()) {
+    const scan = { listed: new Set(), looks: [] };
+    const look = (path) => scan.looks.push([path, this.refresh(path)]);
+    for await (const path of this.walk(scan)) {
       seen.add(path);
+      if (!this.texts.has(path)) this.unknown.add(path);
       const mtime = await stat(join(this.root, path)).then((s) => s.mtimeMs, () => null);
-      if (mtime !== this.mtimes.get(path) || this.unread.has(path)) looks.push(this.refresh(path));
+      if (mtime !== this.mtimes.get(path) || this.unread.has(path)) look(path);
     }
-    // Gone while it couldn't be read.
-    for (const path of [...this.unread.keys()]) {
-      if (!path || seen.has(path) || this.listed.has(path) || this.hides(path)) continue;
-      await stat(join(this.root, path)).catch((e) => { if (NONE.includes(e.code)) this.found(path); });
+    // Gone before they could be read, folders before what was in them.
+    for (const path of [...new Set([...this.unread.keys(), ...this.unknown])].sort()) {
+      if (!path || seen.has(path) || scan.listed.has(path) || this.hides(path)) continue;
+      await stat(join(this.root, path)).catch((e) => { if (NONE.includes(e.code) && this.found(path)) this.emit('change', path); });
     }
-    for (const path of this.files.keys()) if (!seen.has(path) && !this.hides(path)) looks.push(this.refresh(path));
-    await Promise.all(looks);
+    for (const path of this.files.keys()) if (!seen.has(path) && !this.hides(path)) look(path);
+    await this.through(scan);
   }
 
   watch() {

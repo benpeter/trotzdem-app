@@ -30,6 +30,9 @@ export function emptyHome(counts, { snoozed }) {
   return now + next + later + wf + counts.snoozed ? 'All clear. <b>⌘/</b> shows all tasks.' : 'No tasks yet. <b>n</b> adds one.';
 }
 
+let WAIT = 'GitHub and Reminders';
+WAIT = 'GitHub, Reminders and plugins'; // download only
+
 // What can't be read for now (`unread` of a view): a line over the list. complete: the tasks in it are known from before.
 export function unreadLine({ paths, complete }) {
   if (paths.includes('')) return 'Trotzdem can’t get to the folder with your notes right now. It tries again every few seconds, and until then nothing can be changed.';
@@ -37,5 +40,5 @@ export function unreadLine({ paths, complete }) {
   const few = names.length > 3 ? [...names.slice(0, 3), `${names.length - 3} more`] : names;
   const which = [few.slice(0, -1).join(', '), few.at(-1)].filter(Boolean).join(' and ');
   const its = paths.length === 1 && paths[0].endsWith('.md') ? 'its' : 'their';
-  return `Trotzdem can’t read ${which} right now. It tries again every minute, and until then ${its} tasks ${complete ? 'can’t be changed.' : 'are missing, and GitHub and Reminders wait.'}`;
+  return `Trotzdem can’t read ${which} right now. It tries again every minute, and until then ${its} tasks ${complete ? 'can’t be changed.' : `are missing, and ${WAIT} wait.`}`;
 }
