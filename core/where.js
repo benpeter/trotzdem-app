@@ -1,7 +1,7 @@
 // Where you stopped on a task, as one bullet under its line: "- ⏸️ page 4, the table". Without a
 // checkbox it is no task, and any Markdown app shows it as a note on the task. The first small step of a task that was put
 // off again and again stands in the same place: "- 👣 find the key".
-const WHERE_RE = /^([\s>]*)[-*+] +(⏸\uFE0F?|👣)(?: +(.*?))?\s*$/u;
+const WHERE_RE = /^([\s>]*)[-*+] +(⏸\uFE0F?|👣)(?: +([^]*?))?\s*$/u;
 const ITEM_RE = /^([\s>]*)([-*+]|[0-9]+[.)])(?: |$)/;
 
 // { indent, marker } of a list item, else null.

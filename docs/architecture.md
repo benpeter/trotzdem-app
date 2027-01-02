@@ -37,7 +37,7 @@ an mtime rescan every minute (FSEvents can drop events). A note that is suddenly
 is just saving or a sync is moving: that counts only once it stays so for 0.3 s, or 2 s when empty or gone. What Trotzdem
 writes itself counts at once. Writes go through a queue and wait for such a note too: read the file,
 check the lines still match what the caller saw, replace them, write. Each write returns a patch that
-undo applies in reverse. A pin changes two files (a block id on the task line, a link in the pins
+undo applies in reverse, all of them or none; a step that can't be undone stays. A pin changes two files (a block id on the task line, a link in the pins
 note), so it is two patches that undo together.
 
 `server/api.js` is the API as a plain function, `handle({ method, path, query, body })` returning
@@ -76,7 +76,7 @@ note), so it is two patches that undo together.
 | `POST /api/meetings/huddle` | `{ people: [{ name, slack }] }` from the Mac app every 5 seconds during a Slack huddle, `people: null` once it is over |
 | `POST /api/update` | `{ step }`, only in the download: `answer` with `yes` (look once a day or not), `check`, `get` (fetch and check the version on offer), `install` (hand over to `swap.js`; the app then quits) or `hide` (put this version away). Answers like `GET /api/settings`; the view's `update` is the line over the list |
 | `POST /api/plugins` | `{ step, … }`, only in the download: `look` (`repo`), `install` (`commit`), `no` or `opened` (the page is there: looks for new versions), then with `id` `set` (`enabled`, `allowed`, `settings`, `row`), `check`, `all`, `signIn` (the answer's `open` is for the browser), `token`, `signOut`, `lookForUpdate`, `later` (`commit`: no line over the list for that version), `update` (`commit`) and `remove` (`tasks`: `keep` or `take`). Answers like `GET /api/settings`, whose `plugins` has them all |
-| `POST /api/undo` | revert the last change |
+| `POST /api/undo` | revert the last change; 409 with the note when that was changed since, and the step stays |
 | `GET /api/health` | vault name, task count, today |
 
 `id` is `path:line` and `raw` the line as the caller saw it. A line that changed in between makes

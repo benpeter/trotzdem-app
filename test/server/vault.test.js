@@ -284,6 +284,11 @@ test('undo in a note whose line ends another app changed since gives the lines t
   await writeFile(join(root, 'a.md'), 'one\nfour\n');
   await v.undo([patch]);
   assert.equal(await readFile(join(root, 'a.md'), 'utf8'), 'one\ntwo\nthree\nfour\n');
+  await writeFile(join(root, 'a.md'), 'one\r\ntwo\r\n');
+  const edited = await v.edit('a.md:1', 'two', () => 'zwei');
+  await writeFile(join(root, 'a.md'), 'new\none\r\nzwei\r\n');
+  await v.undo([edited]);
+  assert.equal(await readFile(join(root, 'a.md'), 'utf8'), 'new\none\r\ntwo\r\n');
 });
 
 test('a note that ends in a lone carriage return: its last task can be changed, and lines go below it', async () => {

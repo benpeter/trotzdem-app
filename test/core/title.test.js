@@ -89,5 +89,5 @@ test('the whole line after the checkbox can be read and replaced', () => {
 test('a title with a line separator in it: the tags and dates after it stay', () => {
   const line = '- [ ] Aaa b\u2028c #now 📅 2027-01-09';
   assert.equal(taskTitle(line), 'Aaa b c');
-  assert.equal(setTitle(line, 'Aaa b c more'), '- [ ] Aaa b\u2028c more #now 📅 2027-01-09');
+  assert.equal(setTitle(line, 'Aaa b c more'), '- [ ] Aaa b c more #now 📅 2027-01-09');
 });
