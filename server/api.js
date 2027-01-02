@@ -104,7 +104,7 @@ export function createApi({
   const tour = () => {
     const steps = vault.allTasks().filter(tourStep);
     if (steps.length) return { left: steps.filter((t) => vault.tasks().includes(t)).map(tourStep), lines: steps.length };
-    return vault.hasTasks() || toured() ? null : 'offer';
+    return vault.hasTasks() || toured() || !vault.complete() ? null : 'offer';
   };
   const setToured = () => settings.set({ tour: { folders: [...settings.get().tour.folders, vault.root] } });
   // Something asks a server now and then, less often while nobody is at the computer.
@@ -158,7 +158,7 @@ export function createApi({
     // A review and what got done are about all of it.
     if (focus && !focus.lifted && ['focus', 'inbox', 'all'].includes(viewName(name))) filter = { ...filter, focus };
     filter = { ...filter, gitTag: github?.tag };
-    const v = { undo: undoStack.length > 0, went, update: updates?.line() ?? null, updates: updates?.info().available ?? false, tour: tour(), presence: watching(), focus, huddles: Boolean(meetings && settings.get().meetings.enabled && settings.get().meetings.slack), meetings: met.map(({ groups, size, people, me, ...m }) => ({ ...m, names: groups.map((g) => g.name) })), github: github?.on() ?? false, ...groupView(views[viewName(name)](vault.tasks(), today(), { pins: pins(), filter, github, sources, repos: vault.repos(), asks: asks(), meetings: met, old: memory.picked, ...(filter.done ? { done: doneTasks(today()) } : {}) }), group, today()) };
+    const v = { unread: vault.unread.size ? { paths: [...vault.unread.keys()].sort(), complete: vault.complete() } : null, undo: undoStack.length > 0, went, update: updates?.line() ?? null, updates: updates?.info().available ?? false, tour: tour(), presence: watching(), focus, huddles: Boolean(meetings && settings.get().meetings.enabled && settings.get().meetings.slack), meetings: met.map(({ groups, size, people, me, ...m }) => ({ ...m, names: groups.map((g) => g.name) })), github: github?.on() ?? false, ...groupView(views[viewName(name)](vault.tasks(), today(), { pins: pins(), filter, github, sources, repos: vault.repos(), asks: asks(), meetings: met, old: memory.picked, ...(filter.done ? { done: doneTasks(today()) } : {}) }), group, today()) };
     v.update ??= github?.line() ?? null;
     v.update ??= plugins?.line() ?? null; // download only
     // The app's own inbox note goes by what it is, whatever its file is called.
@@ -276,7 +276,7 @@ export function createApi({
 
   // The text of a note before something is added to it: one that is not known yet may be there.
   async function textNow(path) {
-    if (!vault.text(path)?.trim()) await vault.refresh(path);
+    if (!vault.text(path)?.trim()) await vault.refresh(path, { must: true });
     return vault.text(path) ?? '';
   }
 
@@ -513,6 +513,7 @@ export function createApi({
     settings: () => settings.get().reminders.top3,
     save: (patch) => settings.set({ reminders: { top3: patch } }),
     top3: top3Tasks,
+    complete: () => vault.complete(),
     async link() {
       for (const t of top3Tasks().filter((x) => !x.blockId)) {
         try {
@@ -520,7 +521,7 @@ export function createApi({
           // Part of the last undo step: that one's lines read without the id.
           undoStack.at(-1)?.push(...patches);
         } catch (e) {
-          if (e.code !== 'CONFLICT') throw e;
+          if (e.code !== 'CONFLICT' && e.status !== 409) throw e;
         }
       }
       return top3Tasks().filter((t) => t.blockId);
@@ -1260,6 +1261,7 @@ export function createApi({
       let patches = [];
       let ticked = [];
       if (step === 'start' || step === 'skip') {
+        if (!vault.complete()) throw new ApiError(409, 'Some of your notes can’t be read right now. Try again once they can.');
         need(tour() === 'offer', 'the first tasks are for a folder without tasks, once');
         await setToured();
         if (step === 'start') patches = [await vault.append(inbox, tourLines(today()))];
@@ -1318,7 +1320,7 @@ export function createApi({
     try {
       return { status: 200, body: await route(req) };
     } catch (e) {
-      if (e instanceof ApiError) return { status: e.status, body: { error: e.message } };
+      if (e instanceof ApiError || e.code === 'UNREAD') return { status: e.status, body: { error: e.message } };
       if (e.code === 'CONFLICT') return { status: 409, body: { error: e.message } };
       if (/not a task line/.test(e.message)) return { status: 400, body: { error: e.message } };
       throw e;

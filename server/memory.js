@@ -5,6 +5,7 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { dayDiff } from '../core/dates.js';
 import { taskTitle } from '../core/title.js';
+import { whole } from './finish.js';
 
 const FORGET_AFTER = 400;
 export const keysOf = ({ path, raw, blockId }) => [...(blockId ? [`^${blockId}`] : []), `${path}\n${taskTitle(raw)}`];
@@ -28,11 +29,11 @@ export function createMemory(today, { saved = {}, file = null } = {}) {
     for (const [key, x] of Object.entries(data.tasks)) if (dayDiff(today(), x.at) > FORGET_AFTER) delete data.tasks[key];
     if (!file) return last;
     const text = JSON.stringify(data);
-    last = last.catch(() => {}).then(async () => {
+    last = whole(() => last.catch(() => {}).then(async () => {
       await mkdir(dirname(file), { recursive: true });
       await writeFile(`${file}.new`, text);
       await rename(`${file}.new`, file);
-    });
+    }));
     return last;
   };
   const keys = (task) => (task.blockId && data.tasks[`^${task.blockId}`]?.apart ? [`^${task.blockId}`] : keysOf(task));

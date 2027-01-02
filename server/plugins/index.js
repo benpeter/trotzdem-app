@@ -15,6 +15,7 @@ import { join } from 'node:path';
 import { encodeParens } from '../../core/links.js';
 import { ymd } from '../../core/dates.js';
 import { githubText } from '../../core/mentions.js';
+import { whole } from '../finish.js';
 import { openAnswers } from './answers.js';
 import { createBroker } from './broker.js';
 import { FILE, broken, clean, doesOf, fieldsOf, newRights, readManifest, refuse, rightsOf, rowOf, valueOf } from './manifest.js';
@@ -49,7 +50,7 @@ const hash = (text) => createHash('sha256').update(text).digest('hex');
 
 // github: (path, { accept, most }) => text, or null when nobody may read it (server/github.js); tasks: () => the open ones;
 // answers: the file for what was suggested (answers.js); app: the id of this app; run, insecure, home, titleTime: for tests.
-export async function createPlugins({ dir, answers = null, github, keychain = null, sources, tasks, now = Date.now, log = () => {}, onChange = () => {}, run = runPlugin, insecure = false, app = 'trotzdem', home = homedir(), titleTime = TITLE }) {
+export async function createPlugins({ dir, answers = null, github, keychain = null, sources, tasks, complete = () => true, now = Date.now, log = () => {}, onChange = () => {}, run = runPlugin, insecure = false, app = 'trotzdem', home = homedir(), titleTime = TITLE }) {
   const file = join(dir, 'plugins.json');
   const hostOk = insecure ? (h) => /^127\.0\.0\.1:\d+$/.test(h) : undefined;
   const kept = { plugins: {} };
@@ -61,11 +62,11 @@ export async function createPlugins({ dir, answers = null, github, keychain = nu
 
   let last = Promise.resolve();
   const save = () => {
-    last = last.catch(() => {}).then(async () => {
+    last = whole(() => last.catch(() => {}).then(async () => {
       await mkdir(dir, { recursive: true });
       await writeFile(`${file}.new`, JSON.stringify(kept), { mode: 0o600 });
       await rename(`${file}.new`, file);
-    });
+    }));
     return last;
   };
 
@@ -260,6 +261,8 @@ export async function createPlugins({ dir, answers = null, github, keychain = nu
   const optionsIn = (list) => (Array.isArray(list) ? list.slice(0, 1000) : []).map((o) => ({ value: clean(o?.value ?? o, 200), label: clean(o?.label ?? o?.value ?? o, 100) })).filter((o) => o.value && o.label);
 
   async function round(id) {
+    // A task in a note that can't be read yet would look deleted.
+    if (!complete()) return;
     const p = the(id);
     const l = live.get(id);
     l.tried = now();

@@ -318,6 +318,20 @@ and the gateway. The plan:
 Writes from any surface go through the gateway, so they get the same stale-line check, undo and
 recurrence handling as the Mac app.
 
+`server/write.js` writes a note over the old one, in one go, and never empties it first: killed at any moment, or with a full disk, the old
+text or the new one is there. Until a shorter text is cut, empty lines follow it. A rename over the note would be as safe, but makes
+another file of it: a new creation date, without its tags and other names.
+
+A note or a folder that can't be read (`unread` of the vault) keeps nothing else from working: its tasks stay as they were known,
+changes to them are refused, and each rescan tries again. While tasks are not known at all, or the whole folder is away, GitHub, plugins and the top 3 in
+Reminders wait (`complete`), as those tasks would look deleted.
+A folder counts as known, and is announced, only once every note in it was read or is itself one that can't be (`through` of the vault).
+
+When the gateway is told to end (SIGTERM, SIGINT, or stdin that closes), `server/finish.js` lets what has begun to change something
+finish as a whole: a request that changes something with its answer, tasks that a source makes, a round with Reminders, and the files with settings
+and state. What comes later gets a 503. After 0.4 s nothing waits for a note that can't be read any more, and what was done before
+goes back; after 5 s the gateway ends whatever is left. The app waits for it when it quits.
+
 ## Meetings
 
 A meeting is the same whatever says it: `{ source, id, title, start, end, size, people: [{ name, address?, slack? }] }`

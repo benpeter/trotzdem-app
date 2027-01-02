@@ -16,6 +16,7 @@ import { parseArgs } from 'node:util';
 import { Vault } from './vault.js';
 import { createApi } from './api.js';
 import { createServer } from './http.js';
+import { ending, finish } from './finish.js';
 import { findGh, ghCli } from './gh.js';
 import { createGithub, GITHUB, openState } from './github.js';
 import { keychainBridge } from './keychain.js';
@@ -62,9 +63,10 @@ const settings = await openSettings(settingsFile);
 if (!settings.get().waiting.since) await settings.set({ waiting: { since: ymd(new Date()) } }).catch((e) => console.error('settings:', e.message));
 const root = resolve(values.vault);
 const vault = new Vault(root, { folders: settings.get().areas });
+vault.on('error', (e) => console.error('vault:', e.message));
+vault.on('unread', (path, why) => console.error(`vault: ${path || root} ${why ? `can't be read (${why}), it is tried again` : 'can be read again'}`));
 await vault.load();
 vault.watch();
-vault.on('error', (e) => console.error('vault:', e.message));
 
 const vaultName = values['vault-name'] ?? basename(root);
 // Label suggestions with the model the settings pick (in the gateway by default; models and
@@ -116,6 +118,7 @@ const github = createGithub({
   keychain: values.keychain ? keychainBridge(values.keychain) : null,
   cli: gh ? ghCli(gh) : null,
   sources,
+  complete: () => vault.complete(),
   log: (line) => console.log(line),
   onChange: () => vault.emit('change', null),
 });
@@ -144,6 +147,7 @@ const plugins = store ? null : await (await import('./plugins/index.js')).create
   keychain: values.keychain ? keychainBridge(values.keychain) : null,
   sources,
   tasks: () => vault.tasks(),
+  complete: () => vault.complete(),
   ...(values.id ? { app: values.id } : {}),
   log: (line) => console.log(line),
   onChange: () => vault.emit('change', null),
@@ -195,12 +199,20 @@ server.once('error', (e) => {
 });
 server.listen(Number(values.port), '127.0.0.1');
 
-const stop = () => {
+const stop = async () => {
+  if (ending()) return;
   vault.close();
   meetings?.stop();
-  server.closeAllConnections();
-  server.close(() => process.exit(0));
+  server.close();
+  await finish(() => vault.hurry());
+  // exit waits for Node's threads, and one that reads a note macOS doesn't have may never come back.
+  if (process.getActiveResourcesInfo().some((x) => /^(FSReq|GetAddrInfo)/.test(x))) process.kill(process.pid, 'SIGKILL');
+  process.exit(0);
 };
 process.on('SIGTERM', stop);
 process.on('SIGINT', stop);
-if (values['with-parent']) process.stdin.on('end', stop).resume();
+if (values['with-parent']) {
+  process.stdin.on('end', stop).resume();
+  // Nobody reads along any more when the app is gone, and the rest still has to be finished.
+  for (const out of [process.stdout, process.stderr]) out.on('error', () => {});
+}

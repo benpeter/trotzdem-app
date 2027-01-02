@@ -2,6 +2,7 @@
 // The Mac app ships the helper that talks to Reminders (mac/reminders.swift); the gateway runs it.
 import { execFile } from 'node:child_process';
 import { reminderLine } from '../core/reminders.js';
+import { ending, whole } from './finish.js';
 
 // The helper prints JSON; on a failure its message (stderr) is the error. The first run may wait
 // for macOS to ask whether Trotzdem may use Reminders.
@@ -47,6 +48,11 @@ export function createHarvester({ bridge, settings, append, today, log = () => {
     } catch (e) {
       return { added: 0, skipped: 0, error: e.message };
     }
+    if (ending()) return { added: 0, skipped: 0 };
+    return whole(() => take(items, after));
+  }
+
+  async function take(items, after) {
     // A repeating reminder stays: completing it makes the next one, which the next harvest would take.
     const skipped = items.filter((r) => r.recurring).length;
     const fresh = items.filter((r) => !r.recurring && !unfinished.has(r.id));

@@ -8,7 +8,7 @@ import { ON_DONE, PERIOD_KEYS, PERIOD_LABELS, doneText, nothingIn } from '/done.
 import { away, gitLabel, keeps, readable } from '/fit.js';
 import { focusLabel } from '/focus.js';
 import { createHeld, withSubtasks } from '/held.js';
-import { emptyHome, homeCounts, homeLine } from '/home.js';
+import { emptyHome, homeCounts, homeLine, unreadLine } from '/home.js';
 import { createIdle } from '/idle.js';
 import { linkStep, linkStops, linkWords } from '/links.js';
 import { moveOffers } from '/move.js';
@@ -744,6 +744,7 @@ function renderList() {
       : `<div class="active-card empty"><div class="eyebrow">Working on</div><div class="title">${v.sections.length ? 'Nothing yet. Pick a task and press ⏎' : 'Nothing yet'}</div></div>`;
   }
   if (offered()) html = FIRST;
+  if (v.unread) html = `<div class="notes">${esc(unreadLine(v.unread))}</div>${html}`;
   html = updateHtml() + html;
   let section = null;
   const heads = meetingsHere();
@@ -774,7 +775,7 @@ function renderList() {
   else if (inInbox() && !list.length) html += '<div class="empty-list">Inbox zero. <b>esc</b> goes back.</div>';
   else if (inDone() && !list.length) html += `<div class="empty-list">${nothingIn(state.period)}</div>`;
   else if (inReview() && !list.length) html += '<div class="empty-list">Nothing to review. <b>⌘⏎</b> marks it done.</div>';
-  else if (!onScreen() && list.length === (v.active ? 1 : 0)) html += offered() ? '' : `<div class="empty-list">${emptyHome(v.counts, homeCounts(list, v))}</div>`;
+  else if (!onScreen() && list.length === (v.active ? 1 : 0) && !v.unread) html += offered() ? '' : `<div class="empty-list">${emptyHome(v.counts, homeCounts(list, v))}</div>`;
   if (!onScreen() && v.tour?.left?.length) html += '<div class="empty-list">These first tasks show the keys. <button data-tour="end">Remove them all</button></div>';
   el.list.innerHTML = html;
   fitRows();

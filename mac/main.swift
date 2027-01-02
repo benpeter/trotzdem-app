@@ -165,9 +165,14 @@ final class Gateway {
         do { try p.run() } catch { note("the gateway did not start: \(error.localizedDescription)") }
     }
 
+    // Trotzdem quits only when the gateway has finished what it is writing (server/finish.js), which takes it 5 s at most, so
+    // whoever opens the notes next, as a new version does after an update, finds them whole.
     func stop() {
         stopping = true
-        process?.terminate()
+        guard let process, process.isRunning else { return }
+        process.terminate()
+        let end = Date().addingTimeInterval(6)
+        while process.isRunning, Date() < end { usleep(10_000) }
     }
 }
 
