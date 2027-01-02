@@ -182,6 +182,7 @@ export class Vault extends EventEmitter {
     this.unread.set(at, code);
     // One folder says it for all that is in it.
     for (const path of this.unread.keys()) if (this.hides(path)) this.unread.delete(path);
+    if (at === '') this.again?.(this.rescanMs / 12);
     this.emit('unread', at, code);
     this.emit('change', at);
   }
@@ -371,7 +372,10 @@ export class Vault extends EventEmitter {
       this.watcher = watch(this.root, { recursive: true }, (_, name) => {
         if (!name) return;
         const path = name.split(sep).join('/');
-        if (!path.endsWith('.md') || hidden(path)) return;
+        if (!path.endsWith('.md') || hidden(path)) {
+          if (!existsSync(this.root)) this.again(0);
+          return;
+        }
         clearTimeout(this.timers.get(path));
         this.timers.set(path, setTimeout(() => {
           this.timers.delete(path);
@@ -416,7 +420,11 @@ export class Vault extends EventEmitter {
 
   // For a write: never what another app has only half saved.
   async read(path) {
-    return (await this.settled(path)).text ?? '';
+    const { text } = await this.settled(path).catch((e) => {
+      if (e.code === 'UNREAD') this.miss(e);
+      throw e;
+    });
+    return text ?? '';
   }
 
   // fn(line, {path}) returns the new line, or several lines, or none.

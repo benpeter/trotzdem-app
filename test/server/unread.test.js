@@ -136,6 +136,21 @@ test('the watcher fails: that is said, and it watches anew', async (t) => {
   await until(() => texts().length === 4);
 });
 
+test('a change that is refused says so on the page at once, and a folder that is away is looked for soon', async (t) => {
+  const { root, vault, log } = await open(t, NOTES);
+  vault.rescanMs = 1200;
+  vault.follow = () => {};
+  vault.watch();
+  await sleep(1100);
+  const [one] = vault.tasks();
+  await rename(root, `${root}-away`);
+  await assert.rejects(vault.edit(one.id, one.raw, (l) => `${l} x`), { status: 409 });
+  assert.deepEqual(log, [['', 'ENOENT']]);
+  await rename(`${root}-away`, root);
+  await sleep(350);
+  assert.equal(vault.unread.size, 0);
+});
+
 test('what is written counts, also when the note can\'t be read right after it', async (t) => {
   const { root, vault, texts } = await open(t, NOTES);
   const [one] = vault.tasks();
