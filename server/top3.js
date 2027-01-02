@@ -12,7 +12,7 @@ const LIST_TITLE = 'Trotzdem Top 3';
 // settings: () => { enabled, list, items: { <reminder id>: <link to its task> } }; save: (patch) => kept.
 // top3: () => the open #top3 tasks; link: () => the same, each with a block id; find: (link) => the open
 // task it points at, or null; finish: (task) => done, as x does it.
-export function createTop3({ bridge, settings, save, top3, link, find, finish }) {
+export function createTop3({ bridge, settings, save, top3, link, find, finish, complete = () => true }) {
   // Done here already, but not yet out of Reminders: never done twice, not even after an undo.
   const handled = new Set();
   let running = null;
@@ -25,7 +25,8 @@ export function createTop3({ bridge, settings, save, top3, link, find, finish })
 
   async function run() {
     const { enabled, list: known, items: saved } = settings();
-    if (!enabled && (!known || cleared)) return { done: 0 };
+    // A task in a note that can't be read yet would look deleted.
+    if (!complete() || (!enabled && (!known || cleared))) return { done: 0 };
     let done = 0;
     let error;
     seen = signature();

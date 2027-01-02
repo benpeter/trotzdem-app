@@ -7,16 +7,26 @@ import { syncBuiltinESMExports } from 'node:module';
 import { basename } from 'node:path';
 
 const { SLOW_WRITE = '0', HANG_WRITE, HANG_READ, NO_ANSWER } = process.env;
-const { writeFile, readFile } = fsp;
+const { writeFile, readFile, open } = fsp;
 const never = () => readFile(NO_ANSWER);
 let written = false;
-fsp.writeFile = async (file, text, options) => {
-  await writeFile(file, '', options);
+const begin = async (file) => {
   written = true;
   process.stderr.write(`writing ${basename(file)}\n`);
   if (HANG_WRITE && file.endsWith('.md')) return never();
-  await new Promise((ok) => { setTimeout(ok, Number(SLOW_WRITE)); });
+  return new Promise((ok) => { setTimeout(ok, Number(SLOW_WRITE)); });
+};
+fsp.writeFile = async (file, text, options) => {
+  await writeFile(file, '', options);
+  await begin(file);
   return writeFile(file, text, options);
 };
 fsp.readFile = (file, ...more) => (HANG_READ && written && basename(String(file)) === HANG_READ ? never() : readFile(file, ...more));
+// Notes are written over (server/write.js): the same wait, then the text.
+fsp.open = async (file, ...more) => {
+  const handle = await open(file, ...more);
+  const { write } = handle;
+  handle.write = async (...args) => { await begin(file); return write.apply(handle, args); };
+  return handle;
+};
 syncBuiltinESMExports();

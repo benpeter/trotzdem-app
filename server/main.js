@@ -63,9 +63,10 @@ const settings = await openSettings(settingsFile);
 if (!settings.get().waiting.since) await settings.set({ waiting: { since: ymd(new Date()) } }).catch((e) => console.error('settings:', e.message));
 const root = resolve(values.vault);
 const vault = new Vault(root, { folders: settings.get().areas });
+vault.on('error', (e) => console.error('vault:', e.message));
+vault.on('unread', (path, why) => console.error(`vault: ${path || root} ${why ? `can't be read (${why}), it is tried again` : 'can be read again'}`));
 await vault.load();
 vault.watch();
-vault.on('error', (e) => console.error('vault:', e.message));
 
 const vaultName = values['vault-name'] ?? basename(root);
 // Label suggestions with the model the settings pick (in the gateway by default; models and
@@ -117,6 +118,7 @@ const github = createGithub({
   keychain: values.keychain ? keychainBridge(values.keychain) : null,
   cli: gh ? ghCli(gh) : null,
   sources,
+  complete: () => vault.complete(),
   log: (line) => console.log(line),
   onChange: () => vault.emit('change', null),
 });
@@ -145,6 +147,7 @@ const plugins = store ? null : await (await import('./plugins/index.js')).create
   keychain: values.keychain ? keychainBridge(values.keychain) : null,
   sources,
   tasks: () => vault.tasks(),
+  complete: () => vault.complete(),
   ...(values.id ? { app: values.id } : {}),
   log: (line) => console.log(line),
   onChange: () => vault.emit('change', null),

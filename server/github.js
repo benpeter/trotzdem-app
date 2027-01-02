@@ -93,7 +93,7 @@ const lineOf = (t) => t.raw.trimStart().replace(/ \^[a-zA-Z0-9-]+\s*$/, '');
 // tasks: () => the open tasks; settings: () => { enabled, every, away, cli, accounts: [{ id, login }] }; save: (patch) => kept.
 // keychain: { get(id), set(id, token), remove(id) }, or null without the Mac app; cli: the accounts of GitHub CLI
 // (server/gh.js), or null. sources: where what someone wants becomes a task (server/sources.js). onChange: after a round.
-export function createGithub({ api = GITHUB, tasks, repos, settings, save, state, keychain = null, cli = null, sources = null, patience = 20_000, now = Date.now, log = () => {}, onChange = () => {} }) {
+export function createGithub({ api = GITHUB, tasks, repos, settings, save, state, keychain = null, cli = null, sources = null, complete = () => true, patience = 20_000, now = Date.now, log = () => {}, onChange = () => {} }) {
   const refsOf = (t) => githubRefs(t, repos());
   sources?.add('github', (t) => refsOf(t).map((r) => r.key), () => on() && settings().make.enabled);
   // What is known of each account since the start: { state, sso, refusedBy, expires, fails, until, limited }; of its
@@ -315,7 +315,8 @@ export function createGithub({ api = GITHUB, tasks, repos, settings, save, state
   }
 
   async function round({ all = false, force = all } = {}) {
-    if (!settings().enabled) return;
+    // A task in a note that can't be read yet would look deleted.
+    if (!settings().enabled || !complete()) return;
     tried = now();
     noticed();
     const wanted = [...new Set(tasks().flatMap((t) => refsOf(t).map((r) => r.key)))];
@@ -592,7 +593,7 @@ export function createGithub({ api = GITHUB, tasks, repos, settings, save, state
   // that brings it back on the day.
   const starts = (t) => Boolean(t.start && t.start > ymd(new Date(now())));
   function noticed() {
-    if (!on()) return;
+    if (!on() || !complete()) return;
     const time = new Date(now()).toISOString();
     const lines = tasks().filter((t) => t.tags.includes(WF_TAG) && starts(t) && refsOf(t).length).map(lineOf);
     const asleep = Object.fromEntries(lines.map((line) => [line, state.asleep[line] ?? time]));

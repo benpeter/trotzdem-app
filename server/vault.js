@@ -2,12 +2,13 @@
 // check the line is still what the caller saw before writing.
 import { EventEmitter } from 'node:events';
 import { existsSync, watch } from 'node:fs';
-import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, stat } from 'node:fs/promises';
 import { basename, dirname, join, relative, sep } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { parseFile } from '../core/file.js';
 import { mergeRepos, reposIn } from '../core/mentions.js';
 import { isTroTask, statusTypesFromSettings, DEFAULT_STATUS_TYPES } from '../core/rules.js';
+import { overwrite } from './write.js';
 
 const CHECKBOX_RE = /^[\s>]*(?:[-*+]|\d+[.)]) +\[.\]/mu;
 // How long a note must stay shorter, or empty or gone, before that counts (settled), in ms.
@@ -16,11 +17,11 @@ const PAUSES = { shorter: 300, gone: 2000 };
 const PATIENCE = 200;
 const hidden = (path) => path.split('/').some((p) => p.startsWith('.'));
 
-async function* walk(root, dir = root) {
-  for (const e of await readdir(dir, { withFileTypes: true })) {
+async function* walk(root, dir = root, list = (d) => readdir(d, { withFileTypes: true })) {
+  for (const e of await list(dir)) {
     if (e.name.startsWith('.')) continue;
     const p = join(dir, e.name);
-    if (e.isDirectory()) yield* walk(root, p);
+    if (e.isDirectory()) yield* walk(root, p, list);
     else if (e.isFile() && e.name.endsWith('.md')) yield relative(root, p).split(sep).join('/');
   }
 }
@@ -45,6 +46,11 @@ function conflict(message) {
 }
 
 const closed = (path) => Object.assign(new Error(`Trotzdem was closed before it could read “${basename(path, '.md')}”. Nothing was changed.`), { status: 503 });
+
+// What is no note, or not there.
+const NONE = ['ENOENT', 'ENOTDIR', 'EISDIR'];
+// at: what can't be read, '' for the folder with the notes.
+const unreadable = (at, cause) => Object.assign(new Error(`${at ? `“${basename(at, '.md')}” can’t be read` : 'The folder with your notes can’t be read'} right now. Nothing was changed.`), { status: 409, code: 'UNREAD', at, cause });
 
 function locate(pieces, index, lines) {
   const at = (i) => lines.every((l, k) => pieces[i + k] !== undefined && content(pieces[i + k]) === l);
@@ -114,6 +120,9 @@ export class Vault extends EventEmitter {
     this.rescanMs = rescanMs;
     this.pauses = pauses;
     this.looking = new Map();
+    // What can't be read for now, a note or a folder ('' is the folder with the notes), with macOS's word for it.
+    this.unread = new Map();
+    this.listed = new Set();
     this.mtimes = new Map();
     this.files = new Map();
     this.texts = new Map();
@@ -147,8 +156,50 @@ export class Vault extends EventEmitter {
     this.recurrence = Object.fromEntries(['setCreatedDate', 'recurrenceOnNextLine', 'removeScheduledDateOnRecurrence']
       .filter((k) => typeof settings[k] === 'boolean').map((k) => [k, settings[k]]));
     const paths = [];
-    for await (const path of walk(this.root)) paths.push(path);
+    for await (const path of this.walk()) paths.push(path);
     await Promise.all(paths.map((p) => this.refresh(p, { quiet: true })));
+  }
+
+  // The notes there are, but for those in a folder that can't be listed.
+  walk() {
+    this.listed.clear();
+    return walk(this.root, this.root, async (dir) => {
+      const path = relative(this.root, dir).split(sep).join('/');
+      try {
+        const list = await readdir(dir, { withFileTypes: true });
+        this.listed.add(path);
+        this.found(path);
+        return list;
+      } catch (e) {
+        if (!path || !NONE.includes(e.code)) this.miss(unreadable(path, e));
+        return [];
+      }
+    });
+  }
+
+  miss({ at, cause: { code } }) {
+    if (this.unread.get(at) === code || this.hides(at)) return;
+    this.unread.set(at, code);
+    // One folder says it for all that is in it.
+    for (const path of this.unread.keys()) if (this.hides(path)) this.unread.delete(path);
+    this.emit('unread', at, code);
+    this.emit('change', at);
+  }
+
+  found(path) {
+    if (!this.unread.delete(path)) return;
+    this.emit('unread', path, null);
+    this.emit('change', path);
+  }
+
+  // Whether it is in a folder that can't be read.
+  hides(path) {
+    return path !== '' && [...this.unread.keys()].some((dir) => dir === '' || path.startsWith(`${dir}/`));
+  }
+
+  // Whether the tasks of all notes are known, also of those that can't be read for now.
+  complete() {
+    return [...this.unread.keys()].every((at) => at !== '' && (this.texts.has(at) || [...this.texts.keys()].some((path) => path.startsWith(`${at}/`))));
   }
 
   tasks() {
@@ -206,7 +257,9 @@ export class Vault extends EventEmitter {
       const { mtimeMs } = await stat(file);
       return { text: await readFile(file, 'utf8'), mtime: mtimeMs };
     } catch (e) {
-      if (e.code !== 'ENOENT') throw e;
+      // A folder that was renamed, or is on a disk that isn't connected: its notes are not gone.
+      if (!existsSync(this.root)) throw unreadable('', e);
+      if (!NONE.includes(e.code)) throw unreadable(path, e);
       return { text: null, mtime: null };
     }
   }
@@ -236,8 +289,8 @@ export class Vault extends EventEmitter {
     return seen;
   }
 
-  // One look at a note after the other, so an older one never comes last.
-  refresh(path, options) {
+  // One look at a note after the other, so an older one never comes last. must: fails when the note can't be read.
+  refresh(path, { must = false, ...options } = {}) {
     const mine = (this.looking.get(path) ?? Promise.resolve()).catch(() => {}).then(async () => {
       let known;
       let seen;
@@ -246,12 +299,17 @@ export class Vault extends EventEmitter {
         seen = await this.settled(path);
       } while (this.texts.get(path) !== known); // written here meanwhile
       this.take(path, seen, options);
+    }).catch((e) => {
+      if (e.code !== 'UNREAD') throw e;
+      this.miss(e);
+      if (must) throw e;
     }).finally(() => { if (this.looking.get(path) === mine) this.looking.delete(path); });
     this.looking.set(path, mine);
     return mine;
   }
 
   take(path, { text, mtime }, { quiet = false } = {}) {
+    this.found(path);
     if (text === null) this.mtimes.delete(path);
     else this.mtimes.set(path, mtime);
     if (text === (this.texts.get(path) ?? null)) return;
@@ -273,34 +331,64 @@ export class Vault extends EventEmitter {
   async rescan() {
     const seen = new Set();
     const looks = [];
-    for await (const path of walk(this.root)) {
+    for await (const path of this.walk()) {
       seen.add(path);
       const mtime = await stat(join(this.root, path)).then((s) => s.mtimeMs, () => null);
-      if (mtime !== this.mtimes.get(path)) looks.push(this.refresh(path));
+      if (mtime !== this.mtimes.get(path) || this.unread.has(path)) looks.push(this.refresh(path));
     }
-    for (const path of this.files.keys()) if (!seen.has(path)) looks.push(this.refresh(path));
+    // Gone while it couldn't be read.
+    for (const path of [...this.unread.keys()]) {
+      if (!path || seen.has(path) || this.listed.has(path) || this.hides(path)) continue;
+      await stat(join(this.root, path)).catch((e) => { if (NONE.includes(e.code)) this.found(path); });
+    }
+    for (const path of this.files.keys()) if (!seen.has(path) && !this.hides(path)) looks.push(this.refresh(path));
     await Promise.all(looks);
   }
 
   watch() {
-    const rescan = () => this.rescan().catch((e) => this.emit('error', e));
-    this.rescanTimers = [setTimeout(rescan, 1000), setInterval(rescan, this.rescanMs)];
-    this.rescanTimers.forEach((t) => t.unref());
-    this.watcher = watch(this.root, { recursive: true }, (_, name) => {
-      if (!name) return;
-      const path = name.split(sep).join('/');
-      if (!path.endsWith('.md') || hidden(path)) return;
-      clearTimeout(this.timers.get(path));
-      this.timers.set(path, setTimeout(() => {
-        this.timers.delete(path);
-        this.refresh(path).catch((e) => this.emit('error', e));
-      }, 60));
-    });
+    const round = async () => {
+      // Also when this one never ends.
+      this.again(this.rescanMs);
+      await this.rescan().catch((e) => this.emit('error', e));
+      if (this.closed) return;
+      if (!this.watcher) this.follow();
+      if (this.unread.has('') || !this.watcher) this.again(this.rescanMs / 12);
+    };
+    this.again = (ms) => { clearTimeout(this.rescanTimer); this.rescanTimer = setTimeout(round, ms).unref(); };
+    this.follow();
+    this.again(Math.min(1000, this.rescanMs));
+  }
+
+  // Hears of changes in the folder. When that fails, the next round tries again.
+  follow() {
+    const failed = (e) => {
+      this.watcher?.close();
+      this.watcher = null;
+      if (this.deaf !== e.code) this.emit('error', e);
+      this.deaf = e.code;
+    };
+    try {
+      this.watcher = watch(this.root, { recursive: true }, (_, name) => {
+        if (!name) return;
+        const path = name.split(sep).join('/');
+        if (!path.endsWith('.md') || hidden(path)) return;
+        clearTimeout(this.timers.get(path));
+        this.timers.set(path, setTimeout(() => {
+          this.timers.delete(path);
+          this.refresh(path).catch((e) => this.emit('error', e));
+        }, 60));
+      });
+      this.watcher.on('error', (e) => { failed(e); this.again(this.rescanMs / 12); });
+      this.deaf = null;
+    } catch (e) {
+      failed(e);
+    }
   }
 
   close() {
+    this.closed = true;
     this.watcher?.close();
-    for (const t of this.rescanTimers ?? []) clearInterval(t);
+    clearTimeout(this.rescanTimer);
     for (const t of this.timers.values()) clearTimeout(t);
     this.timers.clear();
   }
@@ -316,10 +404,10 @@ export class Vault extends EventEmitter {
     const file = join(this.root, path);
     await mkdir(dirname(file), { recursive: true });
     const text = pieces.join('');
-    await writeFile(file, text);
+    await overwrite(file, text);
     // What was written here counts at once.
     const seen = await this.look(path).catch((e) => {
-      if (e.status !== 503) throw e;
+      if (e.status !== 503 && e.code !== 'UNREAD') throw e;
       return { text, mtime: null };
     });
     if (seen.text === text) this.take(path, seen);

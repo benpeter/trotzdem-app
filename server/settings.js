@@ -4,7 +4,7 @@
 // ids of Slack's workspaces by domain as the Mac app learns them from Slack's window, GitHub's accounts
 // without their tokens (server/github.js), the areas the vault's folders stand for,
 // since when a waiting task asks again on its start date, and the folders that had or declined the first tasks (core/tour.js).
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { DEFAULT_BARS } from '../core/suggest.js';
 import { isAreaName } from '../core/rules.js';
@@ -132,7 +132,8 @@ export async function openSettings(file) {
       current = changed;
       written = whole(() => written.catch(() => {}).then(async () => {
         await mkdir(dirname(file), { recursive: true });
-        await writeFile(file, `${JSON.stringify(current, null, 2)}\n`);
+        await writeFile(`${file}.new`, `${JSON.stringify(current, null, 2)}\n`);
+        await rename(`${file}.new`, file);
       }));
       await written;
       return structuredClone(current);

@@ -138,8 +138,17 @@ export function createSources({ notes, tasks, state, today, now = Date.now, log 
         continue;
       }
       const line = notes().ready?.(lineFor(item, today()), item.set) ?? lineFor(item, today());
+      const was = made[item.key];
       made[item.key] = { line, ids: [item.id], kinds: { [item.id]: item.kind ?? null }, gone: null };
-      await notes().add(line, item.set);
+      try {
+        await notes().add(line, item.set);
+      } catch (e) {
+        // The inbox can't be written now: it is new again the next time.
+        delete offered[item.id];
+        if (was) made[item.key] = was;
+        else delete made[item.key];
+        throw e;
+      }
       written += 1;
       // The next request about the same is this task's too.
       const task = tasks().find((t) => t.raw === line);

@@ -50,7 +50,7 @@ const hash = (text) => createHash('sha256').update(text).digest('hex');
 
 // github: (path, { accept, most }) => text, or null when nobody may read it (server/github.js); tasks: () => the open ones;
 // answers: the file for what was suggested (answers.js); app: the id of this app; run, insecure, home, titleTime: for tests.
-export async function createPlugins({ dir, answers = null, github, keychain = null, sources, tasks, now = Date.now, log = () => {}, onChange = () => {}, run = runPlugin, insecure = false, app = 'trotzdem', home = homedir(), titleTime = TITLE }) {
+export async function createPlugins({ dir, answers = null, github, keychain = null, sources, tasks, complete = () => true, now = Date.now, log = () => {}, onChange = () => {}, run = runPlugin, insecure = false, app = 'trotzdem', home = homedir(), titleTime = TITLE }) {
   const file = join(dir, 'plugins.json');
   const hostOk = insecure ? (h) => /^127\.0\.0\.1:\d+$/.test(h) : undefined;
   const kept = { plugins: {} };
@@ -261,6 +261,8 @@ export async function createPlugins({ dir, answers = null, github, keychain = nu
   const optionsIn = (list) => (Array.isArray(list) ? list.slice(0, 1000) : []).map((o) => ({ value: clean(o?.value ?? o, 200), label: clean(o?.label ?? o?.value ?? o, 100) })).filter((o) => o.value && o.label);
 
   async function round(id) {
+    // A task in a note that can't be read yet would look deleted.
+    if (!complete()) return;
     const p = the(id);
     const l = live.get(id);
     l.tried = now();

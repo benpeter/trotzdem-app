@@ -136,6 +136,30 @@ test('the watcher fails: that is said, and it watches anew', async (t) => {
   await until(() => texts().length === 4);
 });
 
+test('what is written counts, also when the note can\'t be read right after it', async (t) => {
+  const { root, vault, texts } = await open(t, NOTES);
+  const [one] = vault.tasks();
+  const look = vault.look.bind(vault);
+  let looks = 0;
+  vault.look = async (path) => {
+    looks += 1;
+    if (looks === 2) throw Object.assign(new Error('no'), { code: 'UNREAD', status: 409, at: path, cause: { code: 'EIO' } });
+    return look(path);
+  };
+  const patch = await vault.edit(one.id, one.raw, (l) => `${l} x`);
+  assert.equal(patch.after[0], '- [ ] One #now x');
+  assert.equal(await readFile(join(root, 'a.md'), 'utf8'), '- [ ] One #now x\n');
+  assert.ok(texts().includes('One #now x'));
+});
+
+test('a look at all notes that never ends doesn\'t stop the next ones', async (t) => {
+  const { vault } = await open(t, NOTES);
+  let rounds = 0;
+  vault.rescan = () => { rounds += 1; return new Promise(() => {}); };
+  vault.watch();
+  await until(() => rounds > 2);
+});
+
 test('the page is told which, is offered no first tasks, and hears why a change is refused', async (t) => {
   const { root, shut, vault, back } = await open(t, { 'a.md': '- [ ] One #now\n' }, ({ shut: s }) => s('a.md'));
   const api = createApi({ vault, today: () => '2027-01-02', inbox: 'Inbox.md', pinsFile: 'pins.md' });
