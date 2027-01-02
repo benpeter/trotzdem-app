@@ -8,6 +8,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { DEFAULT_BARS } from '../core/suggest.js';
 import { isAreaName } from '../core/rules.js';
+import { whole } from './finish.js';
 import { MODELS } from './suggest.js';
 
 const DEFAULTS = {
@@ -129,10 +130,10 @@ export async function openSettings(file) {
       const changed = merge(current, patch);
       apart(changed);
       current = changed;
-      written = written.catch(() => {}).then(async () => {
+      written = whole(() => written.catch(() => {}).then(async () => {
         await mkdir(dirname(file), { recursive: true });
         await writeFile(file, `${JSON.stringify(current, null, 2)}\n`);
-      });
+      }));
       await written;
       return structuredClone(current);
     },

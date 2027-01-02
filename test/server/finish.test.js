@@ -99,6 +99,16 @@ test('a note that can\'t be read holds it up for a moment only, and what was don
   assert.deepEqual(await g.read(), NOTES);
 });
 
+test('a change that is written counts, also when the note can\'t be read again after it', async (t) => {
+  const g = await start(t, { env: { HANG_READ: 'b.md', SLOW_WRITE: '20' } });
+  const answer = g.call('/api/act', { ...g.task('Plan the trip'), action: 'done' });
+  await g.said(/writing b\.md/);
+  g.p.kill('SIGTERM');
+  assert.equal((await g.gone).code, 0);
+  assert.match((await g.read())['b.md'], /^- \[x\] Plan the trip/);
+  assert.equal((await answer).status, 200);
+});
+
 test('a disk that never answers doesn\'t keep it running', async (t) => {
   const g = await start(t, { env: { HANG_WRITE: '1' } });
   g.call('/api/act', { ...g.task('Plan the trip'), action: 'done' });

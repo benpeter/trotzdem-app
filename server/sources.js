@@ -10,6 +10,7 @@ import { dirname } from 'node:path';
 import { escapeLabel, escapeText, encodeParens } from '../core/links.js';
 import { newTaskLine, setArea, setDate, setPriority, setProject, setTag } from '../core/task.js';
 import { TIERS, TOP3_TAG, WF_TAG } from '../core/views.js';
+import { ending, whole } from './finish.js';
 
 const LONGEST = 200;
 const DAY = 24 * 60 * 60_000;
@@ -51,7 +52,7 @@ export async function openOffers(file) {
   };
   let last = Promise.resolve();
   state.save = () => {
-    last = last.catch(() => {}).then(write);
+    last = whole(() => last.catch(() => {}).then(write));
     return last;
   };
   return state;
@@ -198,7 +199,8 @@ export function createSources({ notes, tasks, state, today, now = Date.now, log 
     },
     // One after the other. Resolves with { met: the new requests about tasks that are there already, [{ item, task }], each of several }.
     take(source, news) {
-      const mine = last.catch(() => {}).then(() => round(source, news));
+      // When the gateway ends they keep their turn for the next start.
+      const mine = last.catch(() => {}).then(() => (ending() ? { met: [] } : whole(() => round(source, news))));
       last = mine;
       return mine;
     },

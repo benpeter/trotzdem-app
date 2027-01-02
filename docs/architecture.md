@@ -318,6 +318,11 @@ and the gateway. The plan:
 Writes from any surface go through the gateway, so they get the same stale-line check, undo and
 recurrence handling as the Mac app.
 
+When the gateway is told to end (SIGTERM, SIGINT, or stdin that closes), `server/finish.js` lets what has begun to change something
+finish as a whole: a request that changes something with its answer, tasks that a source makes, a round with Reminders, and the files with settings
+and state. What comes later gets a 503. After 0.4 s nothing waits for a note that can't be read any more, and what was done before
+goes back; after 5 s the gateway ends whatever is left. The app waits for it when it quits.
+
 ## Meetings
 
 A meeting is the same whatever says it: `{ source, id, title, start, end, size, people: [{ name, address?, slack? }] }`

@@ -7,6 +7,7 @@ import { readFile } from 'node:fs/promises';
 import { extname, join, normalize, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { timingSafeEqual } from 'node:crypto';
+import { ending, whole } from './finish.js';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const TYPES = {
@@ -18,10 +19,18 @@ const TYPES = {
   '.png': 'image/png',
 };
 
+// Resolves once it is on its way.
 function json(res, status, body) {
-  res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
-  res.end(JSON.stringify(body));
+  return new Promise((sent) => {
+    if (res.destroyed) return sent();
+    res.once('close', sent);
+    res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+    res.end(JSON.stringify(body), sent);
+  });
 }
+
+// What only looks, or asks someone who may take long: nothing is lost when that ends half way.
+const LOOKS = ['/api/view', '/api/suggest', '/api/github/check', '/api/reminders/harvest', '/api/update'];
 
 async function readBody(req) {
   let size = 0;
@@ -98,8 +107,14 @@ export function createServer({ api, vault, secret = null }) {
           return;
         }
         const body = req.method === 'GET' ? null : await readBody(req);
-        const out = await api.handle({ method: req.method, path: url.pathname, query: Object.fromEntries(url.searchParams), body });
-        json(res, out.status, out.body);
+        const answer = async () => {
+          const out = await api.handle({ method: req.method, path: url.pathname, query: Object.fromEntries(url.searchParams), body })
+            .catch((e) => ({ status: e.status ?? 500, body: { error: e.message } }));
+          await json(res, out.status, out.body);
+        };
+        if (req.method === 'GET' || LOOKS.includes(url.pathname)) await answer();
+        else if (ending()) json(res, 503, { error: 'Trotzdem is closing. Nothing was changed.' });
+        else await whole(answer);
         return;
       }
       const file = req.method === 'GET' && staticPath(url.pathname);

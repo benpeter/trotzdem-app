@@ -5,6 +5,7 @@
 // still has to reach the notes.
 import { taskUrl } from '../core/links.js';
 import { displayText } from '../core/task.js';
+import { ending, whole } from './finish.js';
 
 const LIST_TITLE = 'Trotzdem Top 3';
 
@@ -110,7 +111,7 @@ export function createTop3({ bridge, settings, save, top3, link, find, finish })
   }
 
   const start = () => {
-    running = run().finally(() => { running = null; });
+    running = (ending() ? Promise.resolve({ done: 0 }) : whole(run)).finally(() => { running = null; });
     return running;
   };
 

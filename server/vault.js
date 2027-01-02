@@ -3,7 +3,7 @@
 import { EventEmitter } from 'node:events';
 import { existsSync, watch } from 'node:fs';
 import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
-import { dirname, join, relative, sep } from 'node:path';
+import { basename, dirname, join, relative, sep } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { parseFile } from '../core/file.js';
 import { mergeRepos, reposIn } from '../core/mentions.js';
@@ -12,6 +12,8 @@ import { isTroTask, statusTypesFromSettings, DEFAULT_STATUS_TYPES } from '../cor
 const CHECKBOX_RE = /^[\s>]*(?:[-*+]|\d+[.)]) +\[.\]/mu;
 // How long a note must stay shorter, or empty or gone, before that counts (settled), in ms.
 const PAUSES = { shorter: 300, gone: 2000 };
+// How long a read may take once the gateway ends, in ms.
+const PATIENCE = 200;
 const hidden = (path) => path.split('/').some((p) => p.startsWith('.'));
 
 async function* walk(root, dir = root) {
@@ -41,6 +43,8 @@ const missing = (piece, eol) => (piece.endsWith('\n') ? '' : piece.endsWith('\r'
 function conflict(message) {
   return Object.assign(new Error(message), { code: 'CONFLICT' });
 }
+
+const closed = (path) => Object.assign(new Error(`Trotzdem was closed before it could read “${basename(path, '.md')}”. Nothing was changed.`), { status: 503 });
 
 function locate(pieces, index, lines) {
   const at = (i) => lines.every((l, k) => pieces[i + k] !== undefined && content(pieces[i + k]) === l);
@@ -118,6 +122,8 @@ export class Vault extends EventEmitter {
     this.statusTypes = DEFAULT_STATUS_TYPES;
     this.recurrence = {};
     this.queue = Promise.resolve();
+    this.looks = new Set();
+    this.hurried = false;
     this.timers = new Map();
     this.cache = null;
     this.all = null;
@@ -178,7 +184,23 @@ export class Vault extends EventEmitter {
   }
 
   // The file as it is right now; text and mtime are null when there is none.
-  async look(path) {
+  look(path) {
+    return new Promise((ok, no) => {
+      let timer;
+      const hurry = () => { timer = setTimeout(no, PATIENCE, closed(path)); };
+      if (this.hurried) hurry();
+      this.looks.add(hurry);
+      this.see(path).then(ok, no).finally(() => { clearTimeout(timer); this.looks.delete(hurry); });
+    });
+  }
+
+  // The gateway ends (finish.js): whoever waits for a note that can't be read fails soon, so what was done before can go back.
+  hurry() {
+    this.hurried = true;
+    for (const hurry of this.looks) hurry();
+  }
+
+  async see(path) {
     try {
       const file = join(this.root, path);
       const { mtimeMs } = await stat(file);
@@ -205,6 +227,7 @@ export class Vault extends EventEmitter {
     while (this.less(path, seen.text) && !moved()) {
       const left = since + (seen.text?.trim() ? this.pauses.shorter : this.pauses.gone) - Date.now();
       if (left <= 0) break;
+      if (this.hurried) throw closed(path);
       await sleep(Math.min(left, 100));
       const next = await this.look(path);
       if (next.text !== seen.text) since = Date.now();
@@ -295,7 +318,10 @@ export class Vault extends EventEmitter {
     const text = pieces.join('');
     await writeFile(file, text);
     // What was written here counts at once.
-    const seen = await this.look(path);
+    const seen = await this.look(path).catch((e) => {
+      if (e.status !== 503) throw e;
+      return { text, mtime: null };
+    });
     if (seen.text === text) this.take(path, seen);
     else await this.refresh(path);
   }

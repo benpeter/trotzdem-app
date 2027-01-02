@@ -16,6 +16,7 @@ import { parseArgs } from 'node:util';
 import { Vault } from './vault.js';
 import { createApi } from './api.js';
 import { createServer } from './http.js';
+import { ending, finish } from './finish.js';
 import { findGh, ghCli } from './gh.js';
 import { createGithub, GITHUB, openState } from './github.js';
 import { keychainBridge } from './keychain.js';
@@ -195,12 +196,18 @@ server.once('error', (e) => {
 });
 server.listen(Number(values.port), '127.0.0.1');
 
-const stop = () => {
+const stop = async () => {
+  if (ending()) return;
   vault.close();
   meetings?.stop();
-  server.closeAllConnections();
-  server.close(() => process.exit(0));
+  server.close();
+  await finish(() => vault.hurry());
+  process.exit(0);
 };
 process.on('SIGTERM', stop);
 process.on('SIGINT', stop);
-if (values['with-parent']) process.stdin.on('end', stop).resume();
+if (values['with-parent']) {
+  process.stdin.on('end', stop).resume();
+  // Nobody reads along any more when the app is gone, and the rest still has to be finished.
+  for (const out of [process.stdout, process.stderr]) out.on('error', () => {});
+}

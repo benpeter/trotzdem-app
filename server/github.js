@@ -10,6 +10,7 @@ import { finished, gitTag, mayPush, statusOf } from '../core/github.js';
 import { githubRefs } from '../core/mentions.js';
 import { KINDS, STANDING, learn, reasons } from '../core/news.js';
 import { WF_TAG } from '../core/views.js';
+import { whole } from './finish.js';
 import { withoutCommits } from './sources.js';
 import { MAKES, OWED, RULES, kindsOf, lackOf, lacksIn, laterWord, lookup, overWord, requestsIn, searches } from './github-requests.js';
 
@@ -78,7 +79,7 @@ export async function openState(file) {
   // One after the other: a round and a key can both save.
   let last = Promise.resolve();
   state.save = () => {
-    last = last.catch(() => {}).then(write);
+    last = whole(() => last.catch(() => {}).then(write));
     return last;
   };
   return state;

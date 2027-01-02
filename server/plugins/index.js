@@ -15,6 +15,7 @@ import { join } from 'node:path';
 import { encodeParens } from '../../core/links.js';
 import { ymd } from '../../core/dates.js';
 import { githubText } from '../../core/mentions.js';
+import { whole } from '../finish.js';
 import { openAnswers } from './answers.js';
 import { createBroker } from './broker.js';
 import { FILE, broken, clean, doesOf, fieldsOf, newRights, readManifest, refuse, rightsOf, rowOf, valueOf } from './manifest.js';
@@ -61,11 +62,11 @@ export async function createPlugins({ dir, answers = null, github, keychain = nu
 
   let last = Promise.resolve();
   const save = () => {
-    last = last.catch(() => {}).then(async () => {
+    last = whole(() => last.catch(() => {}).then(async () => {
       await mkdir(dir, { recursive: true });
       await writeFile(`${file}.new`, JSON.stringify(kept), { mode: 0o600 });
       await rename(`${file}.new`, file);
-    });
+    }));
     return last;
   };
 
