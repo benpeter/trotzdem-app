@@ -166,3 +166,36 @@ test('a task that goes when it is done (🏁) leaves its open subtasks one level
   await s.undo();
   assert.deepEqual(await s.file('a.md'), note);
 });
+
+test('undo of a move whose task was changed in the new note since: it stays there, and only there', async () => {
+  const s = await setup({ 'a.md': ['- [ ] Room #now', '\t- detail', ''], 'b.md': ['- [ ] Plan #now', ''] });
+  await s.move('Room', 'Plan');
+  const moved = (await s.file('b.md')).join('\n');
+  await writeFile(join(s.root, 'b.md'), moved.replace('detail', 'detail, more'));
+  assert.equal((await s.undo()).status, 409);
+  assert.deepEqual(await s.file('a.md'), ['']);
+  await writeFile(join(s.root, 'b.md'), moved);
+  assert.equal((await s.undo()).status, 200);
+  assert.deepEqual([await s.file('a.md'), await s.file('b.md')], [['- [ ] Room #now', '\t- detail', ''], ['- [ ] Plan #now', '']]);
+});
+
+test('moving, deleting and finishing leave the line ends of the other lines alone, and undo does too', async () => {
+  const note = '- [ ] Plan #now\r\none\r\ntwo\n\nthree\r\n- [ ] Room #now\n\n\t- [ ] Chairs\r\n\t- ⏸️ page 4\n\t- a note\r\n\nend\r\n';
+  const s = await setup({ 'a.md': note });
+  const text = () => readFile(join(s.root, 'a.md'), 'utf8');
+  await s.move('Room', 'Plan');
+  assert.equal(await text(), '- [ ] Plan #now\r\n\t- [ ] Room #now\n\n\t\t- [ ] Chairs\r\n\t\t- ⏸️ page 4\n\t\t- a note\r\none\r\ntwo\n\nthree\r\n\nend\r\n');
+  await s.undo();
+  assert.equal(await text(), note);
+  await s.act('Room', 'delete');
+  assert.equal(await text(), '- [ ] Plan #now\r\none\r\ntwo\n\nthree\r\n\n- [ ] Chairs\r\n- a note\r\n\nend\r\n');
+  await s.undo();
+  assert.equal(await text(), note);
+  await s.act('Room', 'repeat', 'every week');
+  const repeats = await text();
+  await s.act('Room', 'done');
+  const left = (await text()).split(/(?<=\n)/).filter((l) => !l.includes('Room'));
+  assert.deepEqual(left, note.split(/(?<=\n)/).filter((l) => !l.includes('Room')));
+  await s.undo();
+  assert.equal(await text(), repeats);
+});

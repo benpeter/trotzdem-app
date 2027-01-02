@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, readFile, rename, rm } from 'node:fs/promises';
+import { chmod, mkdtemp, mkdir, writeFile, readFile, rename, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -221,4 +221,92 @@ test('whether the folder is an Obsidian vault, and one with the Advanced URI plu
     const root = await fixture({ 'a.md': '- [ ] A #now', ...files });
     assert.equal(new Vault(root).obsidian(), want);
   }
+});
+
+test('undo takes back all of it or nothing: a note that changed since leaves the others as they are', async () => {
+  const root = await fixture({ 'a.md': '- [ ] a\n', 'b.md': '- [ ] b\n' });
+  const v = new Vault(root);
+  await v.load();
+  const patches = [await v.edit('a.md:0', '- [ ] a', (l) => `${l} #now`), await v.edit('b.md:0', '- [ ] b', (l) => `${l} #now`)];
+  await writeFile(join(root, 'a.md'), '- [ ] a #now, and more\n');
+  await assert.rejects(v.undo(patches), { code: 'CONFLICT' });
+  assert.equal(await readFile(join(root, 'b.md'), 'utf8'), '- [ ] b #now\n');
+  await writeFile(join(root, 'a.md'), '- [ ] a #now\n');
+  await v.undo(patches);
+  assert.equal(await readFile(join(root, 'a.md'), 'utf8'), '- [ ] a\n');
+  assert.equal(await readFile(join(root, 'b.md'), 'utf8'), '- [ ] b\n');
+});
+
+test('undo takes back all of it or nothing: a note that can\'t be written puts the others back', async () => {
+  const root = await fixture({ 'a.md': '- [ ] a\n', 'b.md': '- [ ] b\n' });
+  const v = new Vault(root);
+  await v.load();
+  const patches = [await v.edit('a.md:0', '- [ ] a', (l) => `${l} #now`), await v.edit('b.md:0', '- [ ] b', (l) => `${l} #now`)];
+  await chmod(join(root, 'a.md'), 0o444);
+  await assert.rejects(v.undo(patches), { code: 'EACCES' });
+  assert.equal(await readFile(join(root, 'a.md'), 'utf8'), '- [ ] a #now\n');
+  assert.equal(await readFile(join(root, 'b.md'), 'utf8'), '- [ ] b #now\n');
+});
+
+test('in a note with both kinds of line ends every line keeps its own, after undo too', async () => {
+  const note = 'one\r\ntwo\nthree\r\nfour\nfive';
+  const root = await fixture({ 'a.md': note });
+  const v = new Vault(root);
+  await v.load();
+  const swapped = await v.replace('a.md', 0, ['one', 'two', 'three'], ['three', 'one', 'two'], [2, 0, 1]);
+  assert.equal(await readFile(join(root, 'a.md'), 'utf8'), 'three\r\none\r\ntwo\nfour\nfive');
+  await v.undo([swapped]);
+  assert.equal(await readFile(join(root, 'a.md'), 'utf8'), note);
+  const gone = await v.replace('a.md', 1, ['two', 'three', 'four'], ['four'], [2]);
+  assert.equal(await readFile(join(root, 'a.md'), 'utf8'), 'one\r\nfour\nfive');
+  await v.undo([gone]);
+  assert.equal(await readFile(join(root, 'a.md'), 'utf8'), note);
+  const all = await v.replace('a.md', 1, ['two', 'three'], []);
+  await v.undo([all]);
+  assert.equal(await readFile(join(root, 'a.md'), 'utf8'), note);
+});
+
+test('the last line, without a line end, can go up: it gets one, and the line that is last then has none', async () => {
+  const root = await fixture({ 'a.md': 'one\r\ntwo\r\nthree' });
+  const v = new Vault(root);
+  await v.load();
+  const patch = await v.replace('a.md', 0, ['one', 'two', 'three'], ['three', 'one', 'two'], [2, 0, 1]);
+  assert.equal(await readFile(join(root, 'a.md'), 'utf8'), 'three\r\none\r\ntwo');
+  await v.undo([patch]);
+  assert.equal(await readFile(join(root, 'a.md'), 'utf8'), 'one\r\ntwo\r\nthree');
+});
+
+test('undo in a note whose line ends another app changed since gives the lines the new ones', async () => {
+  const root = await fixture({ 'a.md': 'one\r\ntwo\r\nthree\nfour\r\n' });
+  const v = new Vault(root);
+  await v.load();
+  const patch = await v.replace('a.md', 1, ['two', 'three'], []);
+  await writeFile(join(root, 'a.md'), 'one\nfour\n');
+  await v.undo([patch]);
+  assert.equal(await readFile(join(root, 'a.md'), 'utf8'), 'one\ntwo\nthree\nfour\n');
+});
+
+test('a note that ends in a lone carriage return: its last task can be changed, and lines go below it', async () => {
+  const root = await fixture({ 'a.md': 'x\r\n- [ ] a\r' });
+  const v = new Vault(root);
+  await v.load();
+  const [t] = v.tasks();
+  const edited = await v.edit(t.id, t.raw, (l) => `${l} #now`);
+  assert.equal(await readFile(join(root, 'a.md'), 'utf8'), 'x\r\n- [ ] a #now\r');
+  const added = await v.append('a.md', '- [ ] b');
+  assert.equal(await readFile(join(root, 'a.md'), 'utf8'), 'x\r\n- [ ] a #now\r\n- [ ] b\r\n');
+  await v.undo([edited, added]);
+  assert.equal(await readFile(join(root, 'a.md'), 'utf8'), 'x\r\n- [ ] a\r');
+});
+
+test('undo of an added line takes the line end before it back too, unless something follows by now', async () => {
+  const root = await fixture({ 'a.md': '# Inbox\n- [ ] a' });
+  const v = new Vault(root);
+  await v.load();
+  await v.undo([await v.append('a.md', '- [ ] b')]);
+  assert.equal(await readFile(join(root, 'a.md'), 'utf8'), '# Inbox\n- [ ] a');
+  const patch = await v.append('a.md', '- [ ] b');
+  await writeFile(join(root, 'a.md'), '# Inbox\n- [ ] a\n- [ ] b\nmore\n');
+  await v.undo([patch]);
+  assert.equal(await readFile(join(root, 'a.md'), 'utf8'), '# Inbox\n- [ ] a\nmore\n');
 });

@@ -143,3 +143,23 @@ test('setRecurrence adds, replaces or clears the 🔁 rule', () => {
   assert.equal(setRecurrence('- [ ] A #now 🔁 every day ^b1', null), '- [ ] A #now ^b1');
   assert.equal(parseTaskLine(setRecurrence('- [ ] A #now', 'every weekday')).recurrence, 'every weekday');
 });
+
+test('a line separator or a lone carriage return in the text belongs to it: what comes after it stays as it is', () => {
+  for (const sep of ['\u2028', '\u2029', '\r']) {
+    const line = `- [ ] Aaa b${sep}c #now 📅 2027-01-09`;
+    const t = parseTaskLine(line);
+    assert.deepEqual([t.core, t.tags, t.due], [`Aaa b${sep}c`, ['#now'], '2027-01-09']);
+    assert.equal(setTier(line, 'next'), `- [ ] Aaa b${sep}c #next 📅 2027-01-09`);
+    assert.equal(setDate(line, 'due', '2027-02-02'), `- [ ] Aaa b${sep}c #now 📅 2027-02-02`);
+    assert.equal(complete(line, '2027-01-02'), `- [x] Aaa b${sep}c #now 📅 2027-01-09 ✅ 2027-01-02`);
+    assert.equal(setTag(line, '#x', true), `- [ ] Aaa b${sep}c #now #x 📅 2027-01-09`);
+    assert.equal(setBlockLink(line, 'tro-1'), `${line} ^tro-1`);
+    assert.equal(setText(line, 'Ddd'), '- [ ] Ddd #now 📅 2027-01-09');
+  }
+});
+
+test('a tag ends at a line separator, and one at the end of the line stays there', () => {
+  assert.deepEqual(parseTaskLine('- [ ] Aaa #now\u2028more #a/home').tags, ['#now', '#a/home']);
+  assert.equal(setTier('- [ ] Aaa #now\u2028more', 'next'), '- [ ] Aaa\u2028more #next');
+  assert.equal(setTier('- [ ] Aaa #now\r', 'next'), '- [ ] Aaa #next\r');
+});
