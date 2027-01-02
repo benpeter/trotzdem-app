@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { parseFile } from '../../core/file.js';
 import { finished, focusView, groupView } from '../../core/views.js';
 import { setup } from '../server/night.js';
-import { emptyHome, homeCounts, homeLine } from '../../web/home.js';
+import { emptyHome, homeCounts, homeLine, unreadLine } from '../../web/home.js';
 
 const today = '2026-12-15';
 const parse = (lines, path = 'a.md') => parseFile(path, lines.join('\n'), { 'Areas/Home': 'home' }).tasks;
@@ -84,6 +84,14 @@ test('a row the page keeps or picked counts as it shows: a task just snoozed is 
 
 test('until the main view is there, the answer of another screen is counted without an error', () => {
   assert.deepEqual(homeCounts([{ item: { id: 'a.md:0', depth: 0 }, section: 'Inbox.md' }], {}), { now: 1, waiting: 0, snoozed: 0 });
+});
+
+test('notes that can\'t be read are named over the list', () => {
+  const says = (paths, complete = true) => unreadLine({ paths, complete });
+  assert.equal(says(['Areas/Trip.md']), 'Trotzdem can’t read “Trip” right now. It tries again every minute, and until then its tasks can’t be changed.');
+  assert.equal(says(['a.md', 'b.md'], false), 'Trotzdem can’t read “a” and “b” right now. It tries again every minute, and until then their tasks are missing, and GitHub and Reminders wait.');
+  assert.equal(says(['Work', 'a.md', 'b.md', 'c.md', 'd.md']), 'Trotzdem can’t read the folder “Work”, “a”, “b” and 2 more right now. It tries again every minute, and until then their tasks can’t be changed.');
+  assert.equal(says([''], false), 'Trotzdem can’t get to the folder with your notes right now. It tries again every few seconds, and until then nothing can be changed.');
 });
 
 test('the line: waiting, snoozed and inbox only when there are any', () => {

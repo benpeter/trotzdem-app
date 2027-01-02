@@ -153,6 +153,16 @@ test('the settings are written to the end', async (t) => {
   assert.deepEqual(JSON.parse(await readFile(join(g.home, DATA, 'settings.json'), 'utf8')).areas, { Garden: 'home' });
 });
 
+test('killed hard in the middle of writing the settings, they are as before', async (t) => {
+  const g = await start(t);
+  const before = await readFile(join(g.home, DATA, 'settings.json'), 'utf8');
+  g.call('/api/settings', { areas: { Garden: 'home' } });
+  await g.said(/writing settings\.json/);
+  g.p.kill('SIGKILL');
+  await g.gone;
+  assert.equal(await readFile(join(g.home, DATA, 'settings.json'), 'utf8'), before);
+});
+
 test('reminders that are in the inbox by now are completed too, also when the app that read along is gone', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'tro-helper-'));
   t.after(() => rm(dir, { recursive: true, force: true }));

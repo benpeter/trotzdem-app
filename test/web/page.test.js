@@ -96,7 +96,7 @@ test('a token is made for the owner that needs it, and the page says what GitHub
 
 test('what an empty home view says is on the home view only, not under the one task of the inbox', () => {
   const js = readFileSync(new URL('../../web/app.js', import.meta.url), 'utf8');
-  assert.match(js, /else if \(!onScreen\(\) && list\.length === \(v\.active \? 1 : 0\)\) html \+= offered\(\) \? '' : `<div class="empty-list">\$\{emptyHome\(v\.counts, homeCounts\(list, v\)\)\}/);
+  assert.match(js, /else if \(!onScreen\(\) && list\.length === \(v\.active \? 1 : 0\) && !v\.unread\) html \+= offered\(\) \? '' : `<div class="empty-list">\$\{emptyHome\(v\.counts, homeCounts\(list, v\)\)\}/);
 });
 
 test('the counters of the main view count its rows, and a click on them opens the inbox', () => {
